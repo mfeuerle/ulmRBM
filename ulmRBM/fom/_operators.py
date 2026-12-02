@@ -51,6 +51,8 @@ class ParametricOperator(Generic[Mu]):
     _continuity_solver: Callable[[Mu, ParametricOperator[Mu]],float] | str
     """Optional explicit function to compute the continuity constant, bypassing the default eigenvalue-based computation."""
     
+    _solver: Solver
+    
     _take_square_root_eigenvalues: bool = True
     """needed for the Petrov-Galerkin and Galerkin cases"""
     
@@ -79,6 +81,14 @@ class ParametricOperator(Generic[Mu]):
     def shape(self):
         return self.B.shape
     
+    @property
+    def solver(self) -> Solver:
+        r"""Solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`, e.g. used to compute the stability and continuity constants."""
+        return self._solver
+    @solver.setter
+    def solver(self, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]):
+        self._solver = wrap_solver(solver)
+    
     
     def __init__(self,
                  B: AffineLinear[Mu, Matrix] | Matrix,
@@ -86,7 +96,8 @@ class ParametricOperator(Generic[Mu]):
                  V: InnerProduct[Mu],
                  stability:  Callable[[Mu, ParametricOperator[Mu]], float] | float | str = None,
                  continuity: Callable[[Mu, ParametricOperator[Mu]], float] | float | str = None,
-                 supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
+                 supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None):
         r"""
         Args:
             B:
@@ -106,6 +117,8 @@ class ParametricOperator(Generic[Mu]):
                 See the description of the ``stability`` parameter, with the only difference, that the continuity constant is given by the squareroot of the largest eigenvalue instead of the smallest. Thus, if ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\sqrt{\|M^{-1}A\|_1}`.  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
             supremizer:
                 Custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`.
+            solver:
+                Solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
         """
         
         if stability is None: stability = 'iterative'
@@ -134,6 +147,7 @@ class ParametricOperator(Generic[Mu]):
         self._stability_solver = stability
         self._continuity_solver = continuity
         self._supremizer_func = supremizer
+        self.solver = solver if solver is not None else DirectSolver(factorize=True)
         self._eigsh_options_stability  = self._eigsh_options_stability.copy()
         self._eigsh_options_continuity = self._eigsh_options_continuity.copy()
         
@@ -260,11 +274,8 @@ class ParametricOperator(Generic[Mu]):
         M = self.U(mu)
         Minv = self.U.dual(mu)
         if self.B.shape[0] == self.B.shape[1]:
-            if hasattr(self, '_solver'):
-                solver = self._solver
-            else:
-                solver = DirectSolver()
-            A = OperatorInnerProduct(self.B, self.V.dual, solver)
+            # evaluate B(mu) once, such that the solver can reuse a factorization for all solves with B(mu) and B(mu)^T
+            A = OperatorInnerProduct(self.B(mu), self.V.dual, self.solver)
             return A(mu), M, A.dual(mu), Minv
         else:
             A = self.V.dual.restrict(self.B(mu))
@@ -388,7 +399,8 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
                  U: InnerProduct[Mu],
                  stability:  Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None,
                  continuity: Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None,
-                 supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
+                 supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None):
         r"""
         Args:
             B:
@@ -406,8 +418,10 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
                 See the description of the ``stability`` parameter, with the only difference, that the continuity constant is given by the largest eigenvalue instead of the smallest. Thus, if ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\|M^{-1}A\|_1`.  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
             supremizer:
                 Custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`. For Galerkin models, the supremizer is normally not needed.
+            solver:
+                Solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
         """
-        super().__init__(B, U, U, stability, continuity, supremizer)
+        super().__init__(B, U, U, stability, continuity, supremizer, solver)
     
     def _get_eigenvalue_operators(self, mu: Mu):
         B = self.B(mu)

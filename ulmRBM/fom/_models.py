@@ -84,7 +84,7 @@ class _Model(ParametricOperator[Mu]):
     
         self.f = wrap_affinelinear(f).compress()
         self.l = wrap_affinelinear(l).compress() if l is not None else None
-        self._solver = wrap_solver(solver)
+        self.solver = solver
     
     def solve(self, mu: Mu, u0=None) -> Vector:
         r"""
@@ -161,7 +161,7 @@ class FOM(_Model[Mu], ParametricOperator[Mu]):
             stability, continuity:
                 See `ParametricOperator`.
             solver:
-                Solver for the linear system. Defaults to `IterativeSolver`.
+                Solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to `IterativeSolver`, or to the solver of ``B`` if ``B`` is a `ParametricOperator`.
             supremizer:
                 See `ParametricOperator`.
         """
@@ -172,6 +172,7 @@ class FOM(_Model[Mu], ParametricOperator[Mu]):
             stability  = stability if stability   is not None else B._stability_solver
             continuity = continuity if continuity is not None else B._continuity_solver
             supremizer = supremizer if supremizer is not None else B._supremizer_func
+            solver = solver if solver is not None else B.solver
             B = B.B
         elif U is None or V is None:
             raise ValueError("Inner products U and V must be provided when B is not a ParametricOperator.")
@@ -218,7 +219,7 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
             stability, continuity:
                 See `ParametricGalerkinOperator`.
             solver:
-                Solver for the linear system. Defaults to `IterativeSolver`.
+                Solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to `IterativeSolver`, or to the solver of ``B`` if ``B`` is a `ParametricOperator`.
             supremizer:
                 See `ParametricGalerkinOperator`.
         """
@@ -230,6 +231,7 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
             stability  = stability if stability   is not None else B._stability_solver
             continuity = continuity if continuity is not None else B._continuity_solver
             supremizer = supremizer if supremizer is not None else B._supremizer_func
+            solver = solver if solver is not None else B.solver
             B = B.B
         elif U is None:
             raise ValueError("Inner product U must be provided when B is not a ParametricOperator.")

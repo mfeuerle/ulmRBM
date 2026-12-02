@@ -11,6 +11,7 @@ import pytest
 
 from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
 from ulmRBM.products import MatrixInnerProduct
+from ulmRBM.solver import DirectSolver
 from tests.problems import StationaryProblem, as_dense
 
 MU = np.array([0.7, 1.6])
@@ -110,6 +111,23 @@ class OperatorContract:
         _, problem = case
         op = self.make(problem, supremizer=lambda u, op: 2 * u)
         np.testing.assert_array_equal(op.supremizer(np.ones(problem.n)), 2 * np.ones(problem.n))
+
+    def test_default_solver(self, case):
+        op, _ = case
+        assert isinstance(op.solver, DirectSolver) and op.solver.factorize
+
+    @pytest.mark.parametrize('method', ['direct', 'iterative'])
+    def test_constants_use_solver(self, problem, method):
+        """The given solver is used for the constants, and calls are counted to check that it is really used."""
+        problem.fmt = 'sparse'
+        calls = []
+        def solver(A, b, x0):
+            calls.append(1)
+            return np.linalg.solve(as_dense(A), b)
+        op = self.make_seeded(problem, solver=solver, stability=method)
+        np.testing.assert_allclose(op.stability(MU), problem.stability(MU), rtol=1e-6)
+        if not isinstance(op, ParametricGalerkinOperator):
+            assert len(calls) > 0
 
 
 class TestParametricOperator(OperatorContract):

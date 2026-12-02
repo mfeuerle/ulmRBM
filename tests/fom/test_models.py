@@ -212,3 +212,13 @@ class TestPrimalDualGalerkinFOM(TestGalerkinFOM, PrimalDualContract):
         np.testing.assert_allclose(model.dual.solve(mu), problem.dual_solution(mu), rtol=RTOL)
 
     test_output_requires_functional = None
+
+
+def test_fom_takes_solver_of_operator():
+    """A `ParametricOperator` given as ``B`` brings its solver along, unless a solver is given explicitly."""
+    problem = StationaryProblem(galerkin=False)
+    solver = DirectSolver()
+    op = ParametricOperator(problem.B, problem.U, problem.V, solver=solver)
+    assert FOM(op, problem.f).solver is solver
+    other = DirectSolver()
+    assert FOM(op, problem.f, solver=other).solver is other

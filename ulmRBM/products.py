@@ -541,7 +541,7 @@ class _InverseOperatorInnerProduct(InverseInnerProduct[Mu]):
         
     def riesz(self, mu: Mu, u: Vector) -> Vector:
         B = self._ip._basis(mu)
-        Binv_u = self.solver(B.T, u)
+        Binv_u = self.solver(B, u, transpose=True)
         Vinv = self._ip._ip._inverse
         Vinv_Binv_u = Vinv.riesz(mu, Binv_u)
         return self.solver(B, Vinv_Binv_u)
@@ -549,9 +549,9 @@ class _InverseOperatorInnerProduct(InverseInnerProduct[Mu]):
     def inner(self, mu: Mu, u: Vector, v: Vector = None) -> np.ndarray | float:
         B = self._ip._basis(mu)
         Vinv = self._ip._ip._inverse
-        Binv_u = self.solver(B.T, u)
+        Binv_u = self.solver(B, u, transpose=True)
         if v is not None:
-            Binv_v = self.solver(B.T, v)
+            Binv_v = self.solver(B, v, transpose=True)
             return Vinv.inner(mu, Binv_u, Binv_v)
         return Vinv.inner(mu, Binv_u)
     
