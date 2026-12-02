@@ -22,6 +22,7 @@ from ulmRBM.fom import ParametricGalerkinOperator, TimeSteppingSolution, Station
 from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
 
 from ._constants import StabilityEstimator, ContinuityEstimator
+from ._models import _update_estimators
 from ._residuals import TimeSteppingResidualNormEvaluator, FullTimeSteppingResidualNormEvaluator, AffineTimeSteppingResidualNormEvaluator
 
     
@@ -156,6 +157,24 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
         else:
             raise ValueError("Invalid option for 'residual'. Must be either 'affine' or 'full' or None.")
         
+        
+    def update_estimators(self, mu: Mu, LI_stability: bool = False, LE_continuity: bool = False):
+        r"""
+        Update the selected estimators with the offline sample :math:`\mu`, see `ConstantEstimator.update`.
+        
+        Estimators shared between the selected ones are updated only once.
+        
+        Args:
+            mu:
+                Parameter value :math:`\mu`.
+            LI_stability:
+                If ``True``, update the stability estimator of ``fom.LI``.
+            LE_continuity:
+                If ``True``, update the continuity estimator of ``fom.LE``.
+        """
+        _update_estimators(mu, [(name, estimator) for name, estimator, flag in [
+            ('LI stability',  self._LI_stability_estimator,  LI_stability),
+            ('LE continuity', self._LE_continuity_estimator, LE_continuity)] if flag])
         
     def assemble(self):
         r"""Assemble the reduced-order model based on the reduced basis.

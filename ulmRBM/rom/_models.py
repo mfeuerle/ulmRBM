@@ -22,8 +22,20 @@ from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
-from ._constants import StabilityEstimator, ContinuityEstimator, OutputConstantEstimator
+from ._constants import ConstantEstimator, StabilityEstimator, ContinuityEstimator, OutputConstantEstimator
 from ._residuals import ResidualNormEvaluator, AffineResidualNormEvaluator, FullResidualNormEvaluator
+
+def _update_estimators(mu: Mu, selected: list[tuple[str, ConstantEstimator | None]]):
+    r"""Update the targets of the given estimators once each (by identity); raise if a selected estimator is missing."""
+    targets = {}
+    for name, estimator in selected:
+        if estimator is None:
+            raise ValueError(f"Cannot update the {name} estimator, as none was given to the reduced-order model.")
+        for target in estimator._update_targets():
+            targets.setdefault(id(target), target)
+    for target in targets.values():
+        target.update(mu)
+
 
 def _primal_dual_pair(value, message: str) -> list:
     r"""Return ``[primal, dual]`` for a list of two values, otherwise use the single ``value`` for both."""
@@ -192,6 +204,27 @@ class ROM(FOM[Mu]):
         else:
             raise ValueError("Invalid option for 'residual'. Must be either 'affine' or 'full' or None.")
         
+    def update_estimators(self, mu: Mu, stability: bool = False, continuity: bool = False, output: bool = False):
+        r"""
+        Update the selected estimators with the offline sample :math:`\mu`, see `ConstantEstimator.update`.
+        
+        Estimators shared between the selected ones (e.g. the stability estimator of a `StabilityOutput`) are updated only once. Non-selected estimators sharing data with selected ones are thus enriched as well.
+        
+        Args:
+            mu:
+                Parameter value :math:`\mu`.
+            stability:
+                If ``True``, update the stability estimator.
+            continuity:
+                If ``True``, update the continuity estimator.
+            output:
+                If ``True``, update the output estimator.
+        """
+        _update_estimators(mu, [(name, estimator) for name, estimator, flag in [
+            ('stability',  self._fom_stability_estimator,  stability),
+            ('continuity', self._fom_continuity_estimator, continuity),
+            ('output',     self._fom_output_estimator,     output)] if flag])
+    
     @staticmethod
     def _require(estimator, name: str, purpose: str):
         r"""Return ``estimator`` or raise a ``ValueError`` if it is missing."""

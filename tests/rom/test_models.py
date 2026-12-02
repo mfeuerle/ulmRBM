@@ -436,3 +436,60 @@ class TestPrimalDualGalerkinROM(PrimalDualROMContract, TestGalerkinROM):
         fom = PrimalDualFOM(problem.B, problem.f, problem.U, problem.V, problem.l)
         with pytest.raises(ValueError):
             PrimalDualGalerkinROM(fom, ExactStability(fom))
+
+
+class CountingStability(ExactStability):
+    def update(self, mu):
+        self.calls = getattr(self, 'calls', 0) + 1
+        super().update(mu)
+
+
+class CountingContinuity(ExactContinuity):
+    def update(self, mu):
+        self.calls = getattr(self, 'calls', 0) + 1
+        super().update(mu)
+
+
+class TestUpdateEstimators:
+    """`ROM.update_estimators` updates the targets of the selected estimators once each."""
+
+    @pytest.fixture
+    def fom(self):
+        problem = StationaryProblem()
+        return GalerkinFOM(problem.B, problem.f, problem.U, l=problem.l, stability='direct', continuity='direct', solver=DirectSolver())
+
+    def calls(self, *estimators):
+        return [getattr(estimator, 'calls', 0) for estimator in estimators]
+
+    def test_shared_stability_is_updated_once(self, fom):
+        stability, continuity = CountingStability(fom), CountingContinuity(fom)
+        rom = GalerkinROM(fom, stability, continuity, output=StabilityOutput(fom))
+        rom.update_estimators(TEST_MUS[0], stability=True, output=True)
+        assert self.calls(stability, continuity) == [1, 0]
+        rom.update_estimators(TEST_MUS[1], output=True)
+        assert self.calls(stability, continuity) == [2, 0]
+        rom.update_estimators(TEST_MUS[2], continuity=True)
+        assert self.calls(stability, continuity) == [2, 1]
+        rom.update_estimators(TEST_MUS[3])
+        assert self.calls(stability, continuity) == [2, 1]
+
+    def test_own_stability_of_output_estimator(self, fom):
+        stability, own = CountingStability(fom), CountingStability(fom)
+        rom = GalerkinROM(fom, stability, output=StabilityOutput(fom, own))
+        rom.update_estimators(TEST_MUS[0], output=True)
+        assert self.calls(stability, own) == [0, 1]
+        rom.update_estimators(TEST_MUS[1], stability=True, output=True)
+        assert self.calls(stability, own) == [1, 2]
+
+    def test_exact_output_has_no_targets(self, fom):
+        stability = CountingStability(fom)
+        rom = GalerkinROM(fom, stability, output=ExactOutput(fom))
+        rom.update_estimators(TEST_MUS[0], output=True)
+        assert self.calls(stability) == [0] and rom._fom_output_estimator.n == 0
+
+    def test_missing_selected_estimator(self, fom):
+        rom = GalerkinROM(fom, ExactStability(fom))
+        with pytest.raises(ValueError, match="continuity"):
+            rom.update_estimators(TEST_MUS[0], continuity=True)
+        with pytest.raises(ValueError, match="output"):
+            rom.update_estimators(TEST_MUS[0], output=True)

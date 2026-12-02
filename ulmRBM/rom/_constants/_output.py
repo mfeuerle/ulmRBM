@@ -101,7 +101,12 @@ class ExactOutput(_ExactEstimator[Mu], OutputConstantEstimator[Mu]):
     :math:`B(\mu)^T z(\mu) = l(\mu)^T` with the solver of the full-order model.
 
     This estimator is not online-efficient, as it requires a full-order solve for every evaluation.
+
+    It holds no offline data, so `ROM.update_estimators` does not update it (``_update_targets`` is empty).
     """
+
+    def _update_targets(self) -> list[ConstantEstimator]:
+        return []
 
     def __call__(self, mu: Mu) -> float | np.ndarray:
         fom = self.B
@@ -122,7 +127,8 @@ class StabilityOutput(OutputConstantEstimator[Mu]):
     evaluated by the full-order model (not online-efficient), and a warning is issued on construction.
 
     The estimator itself stores no offline data; to enrich it, update its stability estimator, e.g.
-    via `ROM.update_estimators`.
+    via `ROM.update_estimators` (which updates the stability estimator only once, even if it is shared
+    with the `ROM`).
     """
 
     stability: StabilityEstimator[Mu] | None
@@ -160,6 +166,9 @@ class StabilityOutput(OutputConstantEstimator[Mu]):
         if stability is None:
             raise ValueError("StabilityOutput requires a stability estimator: pass one to StabilityOutput or to the ROM.")
         self.stability = stability
+
+    def _update_targets(self) -> list[ConstantEstimator]:
+        return [] if self.stability is None else self.stability._update_targets()
 
     def dual_norm_output(self, mu: Mu) -> float | np.ndarray:
         r"""

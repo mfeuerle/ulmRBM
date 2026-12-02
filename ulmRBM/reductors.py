@@ -42,6 +42,7 @@ def greedy_rbm(
     update_continuity: bool = False,
     display: bool = True,
     use_output: bool = False,
+    update_output: bool = False,
     callback: Callable[[ROM[Mu], Mu, Vector], None] | None = None
 ) -> tuple[int, np.ndarray, np.ndarray]:
     """
@@ -61,13 +62,15 @@ def greedy_rbm(
         ortho: 
             If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
         update_stability:
-            Whether to update the stability estimator of the reduced model in each iteration using `StabilityEstimator.update`. This is useful if the stability estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
+            Whether to update the stability estimator of the reduced model in each iteration, see `ROM.update_estimators`. This is useful if the stability estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
         update_continuity:
-            Whether to update the continuity estimator of the reduced model in each iteration using `ContinuityEstimator.update`. This is useful if the continuity estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
+            Whether to update the continuity estimator of the reduced model in each iteration, see `ROM.update_estimators`. This is useful if the continuity estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
         display:
             Whether to print information during the greedy procedure.
         use_output:
             Use output error (estimate) instead od of state error (estimate).
+        update_output:
+            Whether to update the output estimator of the reduced model in each iteration, see `ROM.update_estimators`. For `StabilityOutput`, this updates its stability estimator (only once, if it is also the stability estimator of the reduced model and ``update_stability`` is set).
         callback: 
             Optional callback function invoked after each enrichment with signature ``(rom, mu, u_mu)``, where ``rom`` is the reduced model after enrichment, ``mu`` the parameter value of the last enrichment, and ``u_mu`` the corresponding FOM solution.
 
@@ -132,13 +135,9 @@ def greedy_rbm(
             if display: print(f"{time.time() - start_time:6.1f}s:\t orthonormalizing...")
             rom.orthonormalize(U_ortho)
             
-        if update_stability:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating stability estimator...")
-            rom._fom_stability_estimator.update(mu_train[idx])
-            
-        if update_continuity:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating continuity estimator...")
-            rom._fom_continuity_estimator.update(mu_train[idx])
+        if update_stability or update_continuity or update_output:
+            if display: print(f"{time.time() - start_time:6.1f}s:\t updating estimators...")
+            rom.update_estimators(mu_train[idx], stability=update_stability, continuity=update_continuity, output=update_output)
             
         if callback is not None:
             callback(rom, mu_train[idx], u_mu)
@@ -344,9 +343,9 @@ def pod_greedy_rbm(
         ortho: 
             If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `StationaryTimeSteppingGalerkinROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
         update_LI_stability:
-            Whether to update the used stability estimator for `StationaryTimeSteppingGalerkinFOM.LI` in each iteration using `StabilityEstimator.update`. This is useful if the stability estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
+            Whether to update the used stability estimator for `StationaryTimeSteppingGalerkinFOM.LI` in each iteration, see `StationaryTimeSteppingGalerkinROM.update_estimators`. This is useful if the stability estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
         update_LE_continuity:
-            Whether to update the used continuity estimator for `StationaryTimeSteppingGalerkinFOM.LE` in each iteration using `ContinuityEstimator.update`. This is useful if the continuity estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
+            Whether to update the used continuity estimator for `StationaryTimeSteppingGalerkinFOM.LE` in each iteration, see `StationaryTimeSteppingGalerkinROM.update_estimators`. This is useful if the continuity estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
         W:
             Inner product used for the POD. If None, uses ``rom.fom.W`` if it is parameter-independent, otherwise the Euclidean inner product.
         display:
@@ -441,13 +440,9 @@ def pod_greedy_rbm(
             if display: print(f"{time.time() - start_time:6.1f}s:\t orthonormalizing...")
             rom.orthonormalize(U_ortho)
             
-        if update_LI_stability:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating LI stability estimator...")
-            rom._LI_stability_estimator.update(mu_train[idx])
-            
-        if update_LE_continuity:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating LE continuity estimator...")
-            rom._LE_continuity_estimator.update(mu_train[idx])
+        if update_LI_stability or update_LE_continuity:
+            if display: print(f"{time.time() - start_time:6.1f}s:\t updating estimators...")
+            rom.update_estimators(mu_train[idx], LI_stability=update_LI_stability, LE_continuity=update_LE_continuity)
             
         if callback is not None:
             callback(rom, mu_train[idx], u_mu)
@@ -539,9 +534,9 @@ def primaldual_greedy_rbm(
         ortho: 
             If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
         update_stability:
-            Whether to update the stability estimator of the reduced model in each iteration using `StabilityEstimator.update`. This is useful if the stability estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
+            Whether to update the stability estimator of the reduced model in each iteration, see `ROM.update_estimators`. This is useful if the stability estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
         update_continuity:
-            Whether to update the continuity estimator of the reduced model in each iteration using `ContinuityEstimator.update`. This is useful if the continuity estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
+            Whether to update the continuity estimator of the reduced model in each iteration, see `ROM.update_estimators`. This is useful if the continuity estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
         mu_select_mode:
             Mode for parameter selection in the greedy. 0 if parameters are to be chosen based on respective state error. 1 if primal and dual parameters are to be chosen based on output error.
         display:
@@ -630,13 +625,9 @@ def primaldual_greedy_rbm(
             if display: print(f"{time.time() - start_time:6.1f}s:\t\t orthonormalizing...".expandtabs(n_disp_t))
             rom.orthonormalize(U_ortho)
             
-        if update_stability:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating stability estimator...".expandtabs(n_disp_t))
-            rom._fom_stability_estimator.update(mu_train[idx])
-            
-        if update_continuity:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t\t updating continuity estimator...".expandtabs(n_disp_t))
-            rom._fom_continuity_estimator.update(mu_train[idx])
+        if update_stability or update_continuity:
+            if display: print(f"{time.time() - start_time:6.1f}s:\t\t updating estimators...".expandtabs(n_disp_t))
+            rom.update_estimators(mu_train[idx], stability=update_stability, continuity=update_continuity)
             
         if callback is not None:
             callback(rom, mu_train[idx], u_mu)

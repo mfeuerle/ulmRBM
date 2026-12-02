@@ -261,3 +261,49 @@ def _heat_rom():
 def test_display_false_prints_nothing(reductor, strong, capsys):
     reductor(strong)
     assert capsys.readouterr().out == ""
+
+
+def _record_updates(rom):
+    """Replace ``rom.update_estimators`` by a spy recording the selected estimators of each call."""
+    calls, update = [], rom.update_estimators
+
+    def spy(mu, **flags):
+        calls.append({k for k, v in flags.items() if v})
+        update(mu, **flags)
+
+    rom.update_estimators = spy
+    return calls
+
+
+class TestEstimatorUpdates:
+
+    @pytest.mark.parametrize("flags", [dict(), dict(update_stability=True), dict(update_continuity=True),
+                                       dict(update_output=True), dict(update_stability=True, update_output=True)])
+    def test_greedy_flags(self, flags):
+        rom = make_rom(StationaryProblem())
+        calls = _record_updates(rom)
+        greedy_rbm(rom, TRAIN, N=2, tol=0.0, display=False, **flags)
+        expected = {k.removeprefix('update_') for k in flags}
+        assert calls == ([expected] * 2 if expected else [])
+
+    def test_greedy_shared_stability_updated_once(self):
+        rom = make_rom(StationaryProblem())
+        assert rom._fom_output_estimator.stability is rom._fom_stability_estimator
+        greedy_rbm(rom, TRAIN, N=3, tol=0.0, update_stability=True, update_output=True, display=False)
+        assert rom._fom_stability_estimator.n == 3 and rom._fom_continuity_estimator.n == 0
+
+    @pytest.mark.parametrize("flags", [dict(update_LI_stability=True), dict(update_LE_continuity=True),
+                                       dict(update_LI_stability=True, update_LE_continuity=True)])
+    def test_pod_greedy_flags(self, flags):
+        rom = _heat_rom()
+        calls = _record_updates(rom)
+        pod_greedy_rbm(rom, np.linspace(0.5, 2, 4), N=2, tol=0.0, display=False, **flags)
+        assert calls == [{k.removeprefix('update_') for k in flags}] * 2
+        assert rom._LI_stability_estimator.n == 2 * ('update_LI_stability' in flags)
+        assert rom._LE_continuity_estimator.n == 2 * ('update_LE_continuity' in flags)
+
+    def test_primaldual_greedy_flags(self):
+        rom = make_rom(StationaryProblem(), PrimalDualGalerkinFOM, PrimalDualGalerkinROM)
+        primaldual_greedy_rbm(rom, TRAIN, N=2, tol=0.0, update_stability=True, display=False)
+        assert rom._fom_stability_estimator.n == 4  # primal and dual enrichment share the estimator
+        assert rom._fom_continuity_estimator.n == 0

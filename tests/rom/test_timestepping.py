@@ -141,3 +141,20 @@ def test_estimators_are_optional(fom):
     rom.add_basis(fom.solve(SNAPSHOT_MU).u[:, [2, -1]])
     with pytest.raises(ValueError, match="continuity estimator"):
         rom.error_bound(MUS[0])
+
+
+def test_update_estimators(fom):
+    class Counting(ExactStability):
+        calls = 0
+        def update(self, mu):
+            self.calls += 1
+            super().update(mu)
+
+    LI, LE = Counting(fom.LI), ExactContinuity(fom.LE)
+    rom = StationaryTimeSteppingGalerkinROM(fom, LI, LE, residual='full')
+    rom.update_estimators(MUS[0], LI_stability=True)
+    assert LI.calls == 1 and LE.n == 0
+    rom.update_estimators(MUS[1], LE_continuity=True)
+    assert LI.calls == 1 and LE.n == 1
+    with pytest.raises(ValueError):
+        StationaryTimeSteppingGalerkinROM(fom, residual='full').update_estimators(MUS[0], LI_stability=True)

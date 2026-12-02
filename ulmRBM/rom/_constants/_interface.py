@@ -75,6 +75,14 @@ class ConstantEstimator(Generic[Mu]):
     def _update(self, mu: Mu):
         pass
     
+    def _update_targets(self) -> list[ConstantEstimator]:
+        r"""
+        Estimators that hold the offline data of this estimator, i.e. which have to be updated to enrich it.
+        
+        Used by `ROM.update_estimators` to update estimators shared by several others only once. Defaults to ``[self]``.
+        """
+        return [self]
+    
     @abstractmethod
     def __call__(self, mu: Mu) -> float:
         r"""
