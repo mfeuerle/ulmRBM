@@ -6,11 +6,16 @@ Subclasses provide a ``case`` fixture returning ``(operator, problem)``, where `
 `tests.problems.StationaryProblem` with analytically known constants.
 """
 
+import warnings
+
 import numpy as np
 import pytest
+import scipy as sp
+from scipy.sparse.linalg import aslinearoperator
 
 from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
-from ulmRBM.products import MatrixInnerProduct
+from ulmRBM.affine import AffineLinear
+from ulmRBM.products import MatrixInnerProduct, EuclideanInnerProduct
 from ulmRBM.solver import DirectSolver
 from tests.problems import StationaryProblem, as_dense
 
@@ -38,6 +43,8 @@ class OperatorContract:
         op = self.make(problem, **kwargs)
         v0 = np.random.default_rng(0).standard_normal(problem.n)
         op._eigsh_options_stability['v0'] = op._eigsh_options_continuity['v0'] = v0
+        if isinstance(op, ParametricGalerkinOperator):
+            op._eigsh_options_coercivity['v0'] = v0
         return op
 
     @pytest.fixture
@@ -126,7 +133,8 @@ class OperatorContract:
             return np.linalg.solve(as_dense(A), b)
         op = self.make_seeded(problem, solver=solver, stability=method)
         np.testing.assert_allclose(op.stability(MU), problem.stability(MU), rtol=1e-6)
-        if not isinstance(op, ParametricGalerkinOperator):
+        # coercivity constants and dense symmetric eigenvalue problems do not need solves with B
+        if not isinstance(op, ParametricGalerkinOperator) or not (op.coercive or (op.symmetric and method == 'direct')):
             assert len(calls) > 0
 
 
@@ -147,12 +155,15 @@ class TestParametricOperator(OperatorContract):
 
 
 class TestParametricGalerkinOperator(OperatorContract):
+    """The symmetric positive definite test problem has coincident coercivity and inf-sup constants, so the contract holds with and without ``coercive``."""
 
-    @pytest.fixture
-    def problem(self):
+    @pytest.fixture(params=[True, False], ids=['coercive', 'inf-sup'])
+    def problem(self, request):
+        self.coercive = request.param
         return StationaryProblem(galerkin=True)
 
     def make(self, problem, **kwargs):
+        kwargs.setdefault('coercive', self.coercive)
         return ParametricGalerkinOperator(problem.B, problem.U, **kwargs)
 
     def test_test_space_is_trial_space(self, case):
@@ -167,5 +178,160 @@ class TestParametricGalerkinOperator(OperatorContract):
         S = np.diag(rng.uniform(1, 2, 5))
         K = rng.standard_normal((5, 5))
         K = K - K.T  # skew-symmetric part does not change u^T B u
-        op = ParametricGalerkinOperator(S + K, MatrixInnerProduct(np.eye(5)), stability='direct')
+        op = ParametricGalerkinOperator(S + K, MatrixInnerProduct(np.eye(5)), stability='direct', coercive=True)
         np.testing.assert_allclose(op.stability(None), np.min(np.diag(S)), rtol=1e-10)
+
+
+def galerkin_case(name: str, n: int = 6, seed: int = 3):
+    r"""Galerkin operator :math:`B = G C G^T` with inner product :math:`U = G G^T` and ``C`` of the given type."""
+    rng = np.random.default_rng(seed)
+    G = np.linalg.qr(rng.standard_normal((n, n)))[0] @ np.diag(rng.uniform(0.5, 2.0, n))
+    d = rng.uniform(0.5, 2.0, n)
+    S = rng.standard_normal((n, n))
+    S = S - S.T
+    C = {'symmetric-coercive':     np.diag(d),
+         'nonsymmetric-coercive':  np.diag(d) + S,
+         'symmetric-indefinite':   np.diag(d * np.where(np.arange(n) % 2, -1.0, 1.0)),
+         'nonsymmetric-indefinite': np.diag(d * np.where(np.arange(n) % 2, -1.0, 1.0)) + S}[name]
+    return G @ C @ G.T, G @ G.T
+
+
+def dense_constants(B, U):
+    """Dense references: inf-sup, continuity (via :math:`B^T U^{-1} B`) and coercivity (via the symmetric part)."""
+    from scipy.linalg import eigh
+    normal = eigh(B.T @ np.linalg.solve(U, B), U, eigvals_only=True)
+    sym = eigh(0.5 * (B + B.T), U, eigvals_only=True)
+    return np.sqrt(normal[0]), np.sqrt(normal[-1]), sym[0]
+
+
+GALERKIN_CASES = [('symmetric-coercive', True), ('symmetric-coercive', False), ('nonsymmetric-coercive', True),
+                  ('nonsymmetric-coercive', False), ('symmetric-indefinite', False), ('nonsymmetric-indefinite', False)]
+
+
+class TestGalerkinFlags:
+    """Constants of Galerkin operators for all combinations of ``symmetric`` and ``coercive`` against dense references."""
+
+    @pytest.fixture(params=GALERKIN_CASES, ids=[f"{n}-{'coercive' if c else 'inf-sup'}" for n, c in GALERKIN_CASES])
+    def case(self, request):
+        name, coercive = request.param
+        B, U = galerkin_case(name)
+        return name, coercive, B, U
+
+    def make(self, B, U, coercive, method, fmt='dense'):
+        from tests.problems import to_format
+        op = ParametricGalerkinOperator(to_format(B, fmt), MatrixInnerProduct(U), coercive=coercive,
+                                        stability=method, continuity=method, coercivity=method)
+        v0 = np.random.default_rng(0).standard_normal(B.shape[0])
+        for opts in (op._eigsh_options_stability, op._eigsh_options_continuity, op._eigsh_options_coercivity):
+            opts['v0'] = v0
+        return op
+
+    @pytest.mark.parametrize("fmt", ['dense', 'sparse'])
+    @pytest.mark.parametrize("method", ['direct', 'iterative'])
+    def test_constants(self, case, method, fmt):
+        name, coercive, B, U = case
+        inf_sup, continuity, coercivity = dense_constants(B, U)
+        op = self.make(B, U, coercive, method, fmt)
+        rtol = 1e-10 if method == 'direct' else 1e-6
+        assert op.symmetric == name.startswith('symmetric') and op.coercive == coercive
+        np.testing.assert_allclose(op.stability(None), coercivity if coercive else inf_sup, rtol=rtol)
+        np.testing.assert_allclose(op.continuity(None), continuity, rtol=rtol)
+        if method == 'direct' or coercivity > 0:  # shift-invert finds the eigenvalue closest to zero, i.e. the smallest only if coercive
+            np.testing.assert_allclose(op.coercivity(None), coercivity, rtol=rtol)
+
+    @pytest.mark.parametrize("method", ['direct', 'iterative'])
+    def test_eigenvectors(self, case, method):
+        _, coercive, B, U = case
+        op = self.make(B, U, coercive, method)
+        normal_quotient = lambda x: np.sqrt((B @ x) @ np.linalg.solve(U, B @ x) / (x @ U @ x))
+        val, x = op.stability(None, eigenvector=True)
+        np.testing.assert_allclose((x @ B @ x) / (x @ U @ x) if coercive else normal_quotient(x), val, rtol=1e-6)
+        val, x = op.continuity(None, eigenvector=True)
+        np.testing.assert_allclose(normal_quotient(x), val, rtol=1e-6)
+        val, x = op.coercivity(None, eigenvector=True)
+        np.testing.assert_allclose((x @ B @ x) / (x @ U @ x), val, rtol=1e-6)
+
+    def test_estimates_are_bounds(self, case):
+        _, coercive, B, U = case
+        inf_sup, continuity, coercivity = dense_constants(B, U)
+        op = self.make(B, U, coercive, 'estimate')
+        assert 0 < op.stability(None) <= (coercivity if coercive else inf_sup) * (1 + 1e-10)
+        assert op.continuity(None) >= continuity * (1 - 1e-10)
+
+    def test_coercivity_warning(self):
+        B, U = galerkin_case('symmetric-indefinite')
+        op = ParametricGalerkinOperator(B, MatrixInnerProduct(U), coercive=True, coercivity='direct', stability='direct')
+        with pytest.warns(UserWarning, match="coercive"):
+            assert op.coercivity(None) < 0
+        with pytest.warns(UserWarning, match="coercive"):
+            op.stability(None)
+        op = ParametricGalerkinOperator(B, MatrixInnerProduct(U), coercivity='direct')
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter('always')
+            assert op.coercivity(None) < 0
+        assert not any('coercive' in str(w.message) for w in record)
+
+    def test_custom_coercivity(self):
+        B, U = galerkin_case('symmetric-coercive')
+        op = ParametricGalerkinOperator(B, MatrixInnerProduct(U), coercivity=2.0)
+        assert op.coercivity(None) == 2.0
+        with pytest.raises(ValueError):
+            ParametricGalerkinOperator(B, MatrixInnerProduct(U), coercivity='foo')
+
+    def test_flags_are_read_only(self):
+        B, U = galerkin_case('symmetric-coercive')
+        op = ParametricGalerkinOperator(B, MatrixInnerProduct(U))
+        with pytest.raises(AttributeError):
+            op.coercive = True
+        with pytest.raises(AttributeError):
+            op.symmetric = False
+
+
+class TestSymmetryDetection:
+
+    def detect(self, *terms, **kwargs):
+        B = AffineLinear([1.0] * len(terms), list(terms))
+        return ParametricGalerkinOperator(B, EuclideanInnerProduct(terms[0].shape[0]), **kwargs).symmetric
+
+    @pytest.fixture
+    def matrices(self):
+        B, _ = galerkin_case('symmetric-coercive')
+        N, _ = galerkin_case('nonsymmetric-coercive')
+        return B, N
+
+    @pytest.mark.parametrize("fmt", ['dense', 'sparse'])
+    def test_dense_and_sparse(self, matrices, fmt):
+        from tests.problems import to_format
+        B, N = (to_format(A, fmt) for A in matrices)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            assert self.detect(B, B) is True
+            assert self.detect(B, N) is False
+            # relative perturbation 1e-14 is within the tolerance
+            assert self.detect(to_format(matrices[0] + 1e-14 * abs(matrices[0]).max() * np.triu(np.ones(B.shape)), fmt)) is True
+
+    def test_linear_operator_warns(self, matrices):
+        B, _ = matrices
+        with pytest.warns(UserWarning, match="Could not detect symmetry"):
+            assert self.detect(aslinearoperator(B)) is False
+
+    def test_explicit_flag_skips_detection(self, matrices):
+        B, N = matrices
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            assert self.detect(aslinearoperator(B), symmetric=True) is True
+            assert self.detect(B, symmetric=False) is False
+
+    def test_kron(self):
+        kron = pytest.importorskip('kron')
+        A = np.array([[2.0, 1.0], [1.0, 3.0]])
+        C = sp.sparse.csr_array(np.array([[2.0, -1.0, 0.0], [-1.0, 2.0, -1.0], [0.0, -1.0, 2.0]]))
+        N = np.array([[2.0, 1.0], [0.0, 3.0]])
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            assert self.detect(kron.kron(A, C)) is True
+            assert self.detect(kron.kron(A, C) + kron.kron(np.eye(2), C)) is True
+        with pytest.warns(UserWarning, match="Could not detect symmetry"):
+            assert self.detect(kron.kron(N, C)) is False
+        with pytest.warns(UserWarning, match="Could not detect symmetry"):
+            assert self.detect(kron.kron(A, C) + kron.kron(N, C)) is False

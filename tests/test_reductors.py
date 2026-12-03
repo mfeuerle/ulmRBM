@@ -27,7 +27,7 @@ def problem(request):
 def make_rom(problem, fom_class=None, rom_class=None):
     kwargs = dict(l=problem.l, stability='direct', continuity='direct', solver=DirectSolver())
     if problem.galerkin:
-        fom = (fom_class or GalerkinFOM)(problem.B, problem.f, problem.U, **kwargs)
+        fom = (fom_class or GalerkinFOM)(problem.B, problem.f, problem.U, coercive=True, **kwargs)
         return (rom_class or GalerkinROM)(fom, ExactStability(fom), ExactContinuity(fom))
     fom = (fom_class or FOM)(problem.B, problem.f, problem.U, problem.V, **kwargs)
     return (rom_class or ROM)(fom, ExactStability(fom), ExactContinuity(fom))

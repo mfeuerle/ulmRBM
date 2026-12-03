@@ -59,8 +59,8 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
             dist:
                 Distance function used to select the ``Me`` and ``Mp`` nearest parameters :math:`\tilde\mu`. The default uses the Euclidean distance, provided that the parameters are convertible to numpy arrays. If a custom function is proved, ``dist(mu, mus)[i]`` should return the distance between ``mu`` and ``mus[i]``.
             eigenvalues:
-                The online linear optimization problem containes some box constraints on the unknowns. These bounds are given by the largest and smallest eigenvalue of several generalized eigenvalue problems :math:`Ax = \lambda Ux`, where :math:`U` is the inner product matrix on the trial space. Denoting the affine decomposition of the parametric operator by :math:`B(\mu) = \sum_{q=1}^Q \theta_q(\mu) B_q`. For Galerkin problems it holds :math:`A_q := 0.5 (B_q + B_q^T)`, :math:`q=1,\ldots,Q`. For Petrov-Galerkin problems, it holds :math:`A_{qq} := B_q^T V^{-1} B_q` for :math:`q=1,\ldots,Q` and :math:`A_{pq} := B_p^T V^{-1} B_q + B_q^T V^{-1} B_p` for :math:`p,q=1,\ldots,Q` with :math:`p<q`, where :math:`V^{-1}` is the inverse of the inner product matrix on the test space (or the inner product of the dual space).                
-                The ``eigenvalues`` parameter defines how these eigenvalues are computed. If ``eigenvalues`` is set to ``'direct'``, the eigenvalues are computed via the dense solver `scipy.linalg.eigvals`. If ``eigenvalues`` is set to ``'iterative'``, the eigenvalues are computed via iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``estimator._eigsh_options``). If ``eigenvalues`` is set to ``'estimate'``, the eigenvalues are estimated by :math:`\|U^{-1}A\|_1` and :math:`-\|U^{-1}A\|_1` using `scipy.sparse.linalg.onenormest`, exept for :math:`A_{qq}`, where the smallest eigenvalue is estimated by zero. Alternatively, a custom function can be provided that returns bounds for the eigenvalues and is called with ``eigenvalues((q,), B)`` for Galerkin problems and ``eigenvalues((p, q), B)`` for Petrov-Galerkin problems.
+                The online linear optimization problem containes some box constraints on the unknowns. These bounds are given by the largest and smallest eigenvalue of several generalized eigenvalue problems :math:`Ax = \lambda Ux`, where :math:`U` is the inner product matrix on the trial space. Denoting the affine decomposition of the parametric operator by :math:`B(\mu) = \sum_{q=1}^Q \theta_q(\mu) B_q`. For coercive Galerkin problems (for the continuity constant only if additionally symmetric) it holds :math:`A_q := 0.5 (B_q + B_q^T)`, :math:`q=1,\ldots,Q`. Otherwise (with :math:`V = U` for Galerkin problems), it holds :math:`A_{qq} := B_q^T V^{-1} B_q` for :math:`q=1,\ldots,Q` and :math:`A_{pq} := B_p^T V^{-1} B_q + B_q^T V^{-1} B_p` for :math:`p,q=1,\ldots,Q` with :math:`p<q`, where :math:`V^{-1}` is the inverse of the inner product matrix on the test space (or the inner product of the dual space).                
+                The ``eigenvalues`` parameter defines how these eigenvalues are computed. If ``eigenvalues`` is set to ``'direct'``, the eigenvalues are computed via the dense solver `scipy.linalg.eigvals`. If ``eigenvalues`` is set to ``'iterative'``, the eigenvalues are computed via iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``estimator._eigsh_options``). If ``eigenvalues`` is set to ``'estimate'``, the eigenvalues are estimated by :math:`\|U^{-1}A\|_1` and :math:`-\|U^{-1}A\|_1` using `scipy.sparse.linalg.onenormest`, exept for :math:`A_{qq}`, where the smallest eigenvalue is estimated by zero. Alternatively, a custom function can be provided that returns bounds for the eigenvalues and is called with ``eigenvalues((q,), B)`` in the coercive Galerkin case and ``eigenvalues((p, q), B)`` otherwise.
         """
         super().__init__(B)
         
@@ -87,6 +87,11 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         self._eigsh_options = self._eigsh_options.copy()
         
         
+    @property
+    def _coercive_branch(self) -> bool:
+        r"""Whether the constant is estimated via the :math:`Q` symmetric parts :math:`0.5 (B_q + B_q^T)` (coercive Galerkin case). Otherwise, the squared Petrov-Galerkin formulation with :math:`Q(Q+1)/2` terms is used (with :math:`V = U` for Galerkin operators)."""
+        raise NotImplementedError("This property should be implemented in the subclass.")
+        
     def _get_exact_constant(self, mu: Mu) -> tuple[float, np.ndarray]:
         raise NotImplementedError("This method should be implemented in the subclass.")
     
@@ -101,7 +106,7 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
             raise RuntimeError("No precomputed constants available. Call 'update' method at least once.")
         
         val = abs(self._lower_bound(mu))
-        if not isinstance(self.B, ParametricGalerkinOperator): 
+        if not self._coercive_branch: 
             val = np.sqrt(val)
         return val
     
@@ -110,14 +115,14 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
             raise RuntimeError("No precomputed constants available. Call 'update' method at least once.")
         
         val = abs(self._upper_bound(mu))
-        if not isinstance(self.B, ParametricGalerkinOperator): 
+        if not self._coercive_branch: 
             val = np.sqrt(val)
         return val
     
     
     def _eval_theta(self, mu: Mu) -> np.ndarray:
         theta = np.array([theta(mu) for theta in self.B.B.theta])
-        if not isinstance(self.B, ParametricGalerkinOperator):
+        if not self._coercive_branch:
             theta = np.tril(np.outer(theta, theta))
             theta = theta[np.tril_indices(theta.shape[0])]
         return theta
@@ -149,7 +154,7 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         sigma, w = self._get_exact_constant(mu)
         w = w.reshape(-1,1)
         
-        if isinstance(self.B, ParametricGalerkinOperator):
+        if self._coercive_branch:
             y = np.array((w.T @ self.B.B @ w).data) / self.B.U.norm(NO_MU, w)**2
         else:
             sigma = sigma**2
@@ -162,14 +167,14 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         self._thetas = np.vstack([self._thetas, theta.reshape(1,-1)])
         self._Y_UB   = np.vstack([self._Y_UB, y.reshape(1,-1)])
         
-        if isinstance(self.B, ParametricGalerkinOperator):
+        if self._coercive_branch:
             self._sigmas_LB = np.array([self(mu_) for mu_ in self._mus])
         else:
             self._sigmas_LB = np.array([self(mu_)**2 for mu_ in self._mus])
             
         
     def _get_box(self):
-        if isinstance(self.B, ParametricGalerkinOperator):
+        if self._coercive_branch:
             lower = np.zeros((len(self.B.B),))
             upper = np.zeros((len(self.B.B),))
             for p in range(len(self.B.B)):
@@ -263,7 +268,12 @@ class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
     
     
     
+    @property
+    def _coercive_branch(self) -> bool:
+        return isinstance(self.B, ParametricGalerkinOperator) and self.B.coercive
+    
     def _get_exact_constant(self, mu: Mu) -> tuple[float, np.ndarray]:
+        # in the coercive branch, the stability constant is the coercivity constant (respecting a custom ``stability`` option)
         return self.B.stability(mu, eigenvector=True)
     
     def _lower_bound(self, mu: Mu) -> float:
@@ -290,6 +300,10 @@ class SCMContinuity(_SCMBase[Mu], ContinuityEstimator[Mu]):
     See 
         A. Quarteroni, A. Manzoni, and F. Negri. Reduced Basis Methods for Partial Differential Equations.An Introduction. Vol. 92. UNITEXT. Springer, 2015. doi: 10.1007/978-3-319-15431-2
     """
+    
+    @property
+    def _coercive_branch(self) -> bool:
+        return isinstance(self.B, ParametricGalerkinOperator) and self.B.coercive and self.B.symmetric
     
     def _get_exact_constant(self, mu: Mu) -> tuple[float, np.ndarray]:
         return self.B.continuity(mu, eigenvector=True)

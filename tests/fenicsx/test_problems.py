@@ -22,7 +22,7 @@ def free_dof_coordinates(U: FEniCSxSpaceWithDirichletBCs) -> np.ndarray:
 def test_elliptic_1d_is_nodally_exact(mu):
     r"""Linear finite elements are nodally exact for :math:`-u'' = 1`, :math:`u(0) = u(1) = 0`."""
     B, f, U, V = simple_elliptic(8)
-    fom = GalerkinFOM(B, f, norms.h10(U), solver=DirectSolver())
+    fom = GalerkinFOM(B, f, norms.h10(U), solver=DirectSolver(), coercive=True)
     x = free_dof_coordinates(U)[:, 0]
     np.testing.assert_allclose(fom.solve(mu), x * (1 - x) / 2, atol=1e-12)
 
@@ -30,7 +30,7 @@ def test_elliptic_1d_is_nodally_exact(mu):
 def test_elliptic_2d_symmetry():
     r"""For :math:`\mu = 1` the problem :math:`-\partial_{xx} u - \mu \partial_{yy} u = 1` is symmetric in :math:`x \leftrightarrow y`."""
     B, f, U, V = simple_elliptic([6, 6])
-    fom = GalerkinFOM(B, f, norms.h10(U), solver=DirectSolver())
+    fom = GalerkinFOM(B, f, norms.h10(U), solver=DirectSolver(), coercive=True)
     u = fom.solve(1.0)
     X = free_dof_coordinates(U)[:, :2]
     swapped = np.array([np.argmin(np.linalg.norm(X - x[::-1], axis=1)) for x in X])
@@ -55,7 +55,7 @@ def test_heat_converges_to_stationary_solution(method):
     mu = 2.0
     LI, LE, b, u0, t, W = simple_heat_timestepping(K=200, nx=[16], method=method)
     Wip = norms.l2(W)
-    LI = ParametricGalerkinOperator(LI, Wip)
+    LI = ParametricGalerkinOperator(LI, Wip, coercive=True)
     LE = ParametricGalerkinOperator(LE, Wip)
     fom = StationaryTimeSteppingGalerkinFOM(LI, LE, b, u0, t)
     u = fom.solve(mu)

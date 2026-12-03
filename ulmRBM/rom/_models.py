@@ -467,12 +467,22 @@ class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
     Reduced-order Galerkin model.
     
     A Galerkin reduced-order model is a special `ROM` for `GalerkinFOM`, where the trial space :math:`U` and test space :math:`V` are equal and thus also the reduced bases :math:`U_N` and :math:`V_N`, i.e. the trial-to-test operator of the reduced model is the identity.
+    
+    The flags ``coercive`` and ``symmetric`` are inherited from the FOM (the Galerkin projection preserves both). If the FOM is ``coercive``, all error bounds are coercivity-based (faster to compute, less accurate for non-symmetric operators), otherwise inf-sup based.
     """
     
     @property
     def V_basis(self) -> AffineLinear[Mu, Vector]:
         if self.U_basis is None: return None
         return wrap_affinelinear(self.U_basis)
+    
+    @property
+    def coercive(self) -> bool:
+        return self.fom.coercive
+    
+    @property
+    def symmetric(self) -> bool:
+        return self.fom.symmetric
     
     def __init__(self, 
                  fom: GalerkinFOM[Mu],

@@ -35,7 +35,7 @@ class ROMContract:
     def fom(self, problem):
         kwargs = dict(l=problem.l, stability='direct', continuity='direct', solver=DirectSolver())
         if self.galerkin:
-            return self.fom_class(problem.B, problem.f, problem.U, **kwargs)
+            return self.fom_class(problem.B, problem.f, problem.U, coercive=True, **kwargs)
         return self.fom_class(problem.B, problem.f, problem.U, problem.V, **kwargs)
 
     @pytest.fixture(params=['affine', 'full'])
@@ -297,6 +297,12 @@ class TestGalerkinROM(ROMContract):
         fom = FOM(problem.B, problem.f, problem.U, problem.V)
         with pytest.raises(ValueError):
             GalerkinROM(fom, ExactStability(fom))
+
+    @pytest.mark.parametrize("coercive, symmetric", [(True, True), (False, False)])
+    def test_flags_from_fom(self, problem, coercive, symmetric):
+        fom = self.fom_class(problem.B, problem.f, problem.U, l=problem.l, coercive=coercive, symmetric=symmetric)
+        rom = self.make_rom(fom)
+        assert rom.coercive == coercive and rom.symmetric == symmetric
 
 
 class TestPrimalDualROM(PrimalDualROMContract, TestROM):

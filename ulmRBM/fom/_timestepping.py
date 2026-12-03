@@ -314,8 +314,8 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
         
         super().__init__(LI, LE, b, u0, t, solver[0], l)
         
-        LI_T = ParametricGalerkinOperator(LI.B.T, LI.U, stability=LI._stability_solver, continuity=LI._continuity_solver)
-        LE_T = ParametricGalerkinOperator(LE.B.T, LE.U, stability=LE._stability_solver, continuity=LE._continuity_solver)
+        LI_T = ParametricGalerkinOperator(LI.B.T, LI.U, stability=LI._stability_solver, continuity=LI._continuity_solver, **LI._flags())
+        LE_T = ParametricGalerkinOperator(LE.B.T, LE.U, stability=LE._stability_solver, continuity=LE._continuity_solver, **LE._flags())
         self.dual = DualStationaryTimeSteppingGalerkinFOM(LI_T, LE_T, l, t, solver[1])    
 
 def theta_scheme(A: Matrix | AffineLinear[Mu, Matrix],

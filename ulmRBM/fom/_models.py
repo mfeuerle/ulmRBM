@@ -205,7 +205,10 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
                  stability:  Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None,
                  continuity: Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
-                 supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
+                 supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
+                 coercive: bool | None = None,
+                 symmetric: bool | None = None,
+                 coercivity: Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None):
         r"""
         Args:
             B:
@@ -222,6 +225,10 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
                 Solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to `IterativeSolver`, or to the solver of ``B`` if ``B`` is a `ParametricOperator`.
             supremizer:
                 See `ParametricGalerkinOperator`.
+            coercive:
+                If ``True``, all error bounds are coercivity-based (faster to compute, less accurate for non-symmetric operators), otherwise inf-sup based. See `ParametricGalerkinOperator`. Defaults to ``False``, or to the flag of ``B`` if ``B`` is a `ParametricGalerkinOperator`.
+            symmetric, coercivity:
+                See `ParametricGalerkinOperator`. Default to the values of ``B`` if ``B`` is a `ParametricGalerkinOperator`.
         """
         
         if isinstance(B, ParametricOperator):
@@ -232,11 +239,15 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
             continuity = continuity if continuity is not None else B._continuity_solver
             supremizer = supremizer if supremizer is not None else B._supremizer_func
             solver = solver if solver is not None else B.solver
+            coercive   = coercive   if coercive   is not None else B.coercive
+            symmetric  = symmetric  if symmetric  is not None else B.symmetric
+            coercivity = coercivity if coercivity is not None else B._coercivity_solver
             B = B.B
         elif U is None:
             raise ValueError("Inner product U must be provided when B is not a ParametricOperator.")
         
-        ParametricGalerkinOperator.__init__(self, B, U, stability, continuity, supremizer)
+        ParametricGalerkinOperator.__init__(self, B, U, stability, continuity, supremizer,
+                                            coercive=bool(coercive), symmetric=symmetric, coercivity=coercivity)
         _Model.__init__(self, f, l, solver)
         
         
@@ -340,7 +351,10 @@ class PrimalDualGalerkinFOM(GalerkinFOM[Mu], PrimalDualFOM[Mu]):
                  continuity: Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None,
                  solver: list[Solver | Callable[[Matrix, Vector, Vector|None], Vector]] | Solver | Callable[[Matrix, Vector, Vector|None], Vector] = [None, None],
                  primal_supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
-                 dual_supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
+                 dual_supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
+                 coercive: bool | None = None,
+                 symmetric: bool | None = None,
+                 coercivity: Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None):
         r"""
         Args:
             B,f,U,l:
@@ -355,6 +369,8 @@ class PrimalDualGalerkinFOM(GalerkinFOM[Mu], PrimalDualFOM[Mu]):
                 Supremizer function for the primal model. See also `GalerkinFOM`.
             dual_supremizer:
                 Supremizer function for the dual model. See also `GalerkinFOM`.
+            coercive, symmetric, coercivity:
+                Used for primal and dual model (:math:`B(\mu)^T` shares symmetry and coercivity with :math:`B(\mu)`). See `GalerkinFOM`.
         """
         
         if l is None:
@@ -368,7 +384,8 @@ class PrimalDualGalerkinFOM(GalerkinFOM[Mu], PrimalDualFOM[Mu]):
         if len(solver) != 2:
             raise ValueError("Solver must be a list of two solvers for primal and dual.")
             
-        super().__init__(B, f, U, l, stability, continuity, solver[0], primal_supremizer)
+        GalerkinFOM.__init__(self, B, f, U, l, stability, continuity, solver[0], primal_supremizer, coercive, symmetric, coercivity)
         # use the attributes of self, since B might have been given as ParametricGalerkinOperator
-        dual = GalerkinFOM(self.B.T, -self.l, self.U, -self.f, solver=solver[1], supremizer=dual_supremizer)
+        dual = GalerkinFOM(self.B.T, -self.l, self.U, -self.f, solver=solver[1], supremizer=dual_supremizer, **self._flags())
         _PrimalDualModel.__init__(self, dual)
+        self.dual.coercivity = self.coercivity

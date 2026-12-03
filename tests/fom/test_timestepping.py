@@ -24,7 +24,7 @@ MUS = [0.5, 1.0, 2.0]
 def build_fom(problem: HeatProblem, scheme: str, model_class=StationaryTimeSteppingGalerkinFOM, **kwargs):
     LI, LE, b, t = SCHEMES[scheme](problem.A, problem.M, problem.f, (0, problem.T), problem.K)
     W = problem.W
-    LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct')
+    LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True)
     LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct')
     return model_class(LI, LE, b, problem.u0, t, **kwargs)
 
@@ -151,6 +151,11 @@ class TestPrimalDualStationaryTimeSteppingGalerkinFOM(TestStationaryTimeStepping
     def test_output_requires_functional(self, heat_problem, scheme):
         with pytest.raises(AssertionError):
             build_fom(heat_problem, scheme, PrimalDualStationaryTimeSteppingGalerkinFOM)
+
+    def test_dual_flags(self, fom):
+        assert fom.dual.LI.coercive and fom.dual.LI.symmetric
+        assert not fom.dual.LE.coercive and fom.dual.LE.symmetric
+        np.testing.assert_allclose(fom.dual.LI.B(1.0), fom.LI.B(1.0).T)
 
     def test_dual_default_solver(self, heat_problem, scheme):
         fom = build_fom(heat_problem, scheme, l=wrap_affinelinear(heat_problem.l_vec))

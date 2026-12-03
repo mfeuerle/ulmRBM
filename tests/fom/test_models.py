@@ -166,6 +166,18 @@ class TestGalerkinFOM(SingleModelContract):
         with pytest.raises(ValueError):
             GalerkinFOM(op, problem.f)
 
+    def test_flags(self, problem):
+        model = self.make(problem, coercive=True)
+        assert model.coercive and model.symmetric
+        assert not self.make(problem, symmetric=False).symmetric
+
+    def test_flags_from_operator(self, problem):
+        op = ParametricGalerkinOperator(problem.B, problem.U, coercive=True, symmetric=False, coercivity=2.0)
+        model = GalerkinFOM(op, problem.f)
+        assert model.coercive and not model.symmetric and model.coercivity(None) == 2.0
+        model = GalerkinFOM(op, problem.f, coercive=False, symmetric=True)
+        assert not model.coercive and model.symmetric
+
     def test_inner_product_required(self, problem):
         with pytest.raises(ValueError):
             GalerkinFOM(problem.B, problem.f)
@@ -204,6 +216,13 @@ class TestPrimalDualGalerkinFOM(TestGalerkinFOM, PrimalDualContract):
     def test_dual_type(self, case):
         model, _ = case
         assert type(model.dual) is GalerkinFOM
+
+    @pytest.mark.parametrize("coercive, symmetric", [(True, True), (False, False)])
+    def test_dual_flags(self, problem, coercive, symmetric):
+        model = self.make(problem, coercive=coercive, symmetric=symmetric, coercivity='direct')
+        assert model.dual.coercive == coercive and model.dual.symmetric == symmetric
+        mu = problem.mus()[0]
+        assert model.dual.coercivity(mu) == model.coercivity(mu)
 
     def test_from_operator(self, problem):
         op = ParametricGalerkinOperator(problem.B, problem.U)

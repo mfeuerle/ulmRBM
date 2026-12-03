@@ -52,6 +52,11 @@ def test_add_basis(fom, heat_problem):
         rom.add_basis(np.ones(heat_problem.n + 1))
 
 
+def test_flags_from_fom(rom):
+    assert rom.LI.coercive and rom.LI.symmetric
+    assert not rom.LE.coercive and rom.LE.symmetric
+
+
 def test_estimators_must_belong_to_fom(fom):
     with pytest.raises(ValueError):
         StationaryTimeSteppingGalerkinROM(fom, ExactStability(fom.LE), ExactContinuity(fom.LE))

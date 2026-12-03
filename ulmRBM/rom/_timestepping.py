@@ -52,7 +52,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
     @LI.setter
     def LI(self, value: AffineLinear[Mu, Matrix]):
         if value is not None:
-            self._LI = ParametricGalerkinOperator(value, self.W)
+            self._LI = ParametricGalerkinOperator(value, self.W, coercive=self.fom.LI.coercive, symmetric=self.fom.LI.symmetric)
         else:
             self._LI = None
         
@@ -63,7 +63,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
     @LE.setter
     def LE(self, value: AffineLinear[Mu, Matrix]):
         if value is not None:
-            self._LE = ParametricGalerkinOperator(value, self.W)
+            self._LE = ParametricGalerkinOperator(value, self.W, coercive=self.fom.LE.coercive, symmetric=self.fom.LE.symmetric)
         else:
             self._LE = None
         

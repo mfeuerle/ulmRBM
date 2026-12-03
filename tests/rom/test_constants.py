@@ -16,23 +16,53 @@ from ulmRBM.rom import (
 )
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import EuclideanInnerProduct
-from tests.problems import StationaryProblem, parameter_grid
+from tests.problems import StationaryProblem, parameter_grid, THETA
 
 TRAIN = parameter_grid(5)
 TEST = parameter_grid(4) + 0.1
 RTOL = 1e-6
 
 
-@pytest.fixture(params=[True, False], ids=['galerkin', 'petrov-galerkin'])
-def problem(request):
-    return StationaryProblem(galerkin=request.param)
+@pytest.fixture(params=['galerkin', 'galerkin-inf-sup', 'petrov-galerkin'])
+def kind(request):
+    """Galerkin operators are flagged ``coercive`` except for ``'galerkin-inf-sup'`` (same constants, as the problem is symmetric positive definite)."""
+    return request.param
 
 
 @pytest.fixture
-def operator(problem):
+def problem(kind):
+    return StationaryProblem(galerkin=kind != 'petrov-galerkin')
+
+
+@pytest.fixture
+def operator(problem, kind):
     if problem.galerkin:
-        return ParametricGalerkinOperator(problem.B, problem.U, stability='direct', continuity='direct')
+        return ParametricGalerkinOperator(problem.B, problem.U, stability='direct', continuity='direct', coercivity='direct',
+                                          coercive=kind == 'galerkin')
     return ParametricOperator(problem.B, problem.U, problem.V, stability='direct', continuity='direct')
+
+
+def nonsymmetric_operator(coercive: bool):
+    r"""Galerkin operator :math:`B(\mu) = G (\operatorname{diag}(s(\mu)) + S(\mu)) G^T` with skew-symmetric :math:`S(\mu)`, whose coercivity constant is :math:`\min_i s_i(\mu)`."""
+    problem = StationaryProblem(galerkin=True)
+    rng = np.random.default_rng(5)
+    terms = []
+    for s_q in problem.s_terms:
+        S = rng.standard_normal((problem.n, problem.n))
+        terms.append(problem.G @ (np.diag(s_q) + 0.3 * (S - S.T)) @ problem.G.T)
+    B = AffineLinear(THETA, terms)
+    op = ParametricGalerkinOperator(B, problem.U, stability='direct', continuity='direct', coercivity='direct', coercive=coercive)
+    return op, problem
+
+
+class RequiresCoerciveGalerkin:
+    """Min-Theta estimators are not applicable to the ``'galerkin-inf-sup'`` operators."""
+
+    @pytest.fixture
+    def operator(self, operator):
+        if isinstance(operator, ParametricGalerkinOperator) and not operator.coercive:
+            pytest.skip("Min-Theta requires coercive Galerkin operators.")
+        return operator
 
 
 class EstimatorContract:
@@ -106,7 +136,7 @@ class OfflineEstimatorContract(EstimatorContract):
     def test_rejects_parametric_inner_products(self, problem):
         U = problem.U
         Up = type(U)(AffineLinear([lambda mu: mu[0], 1.0], [problem.MU, problem.MU]))
-        op = ParametricGalerkinOperator(problem.B, Up) if problem.galerkin else ParametricOperator(problem.B, Up, problem.V)
+        op = ParametricGalerkinOperator(problem.B, Up, coercive=True) if problem.galerkin else ParametricOperator(problem.B, Up, problem.V)
         with pytest.raises(ValueError):
             estimator = self.make(op)
             estimator.update(TRAIN[0])
@@ -130,7 +160,7 @@ class TestExactContinuity(TestExactStability):
         return ExactContinuity(operator)
 
 
-class TestThetaStability(OfflineEstimatorContract):
+class TestThetaStability(RequiresCoerciveGalerkin, OfflineEstimatorContract):
     constant = 'stability'
 
     def make(self, operator):
@@ -139,7 +169,7 @@ class TestThetaStability(OfflineEstimatorContract):
     def test_exact_for_single_affine_term(self):
         r"""For :math:`B(\mu) = \theta(\mu) B_1`, the constant scales exactly with :math:`\theta(\mu)`."""
         B = AffineLinear([lambda mu: mu[0] * mu[1]], [np.diag([1.0, 2.0, 3.0])])
-        op = ParametricGalerkinOperator(B, EuclideanInnerProduct(3), stability='direct', continuity='direct')
+        op = ParametricGalerkinOperator(B, EuclideanInnerProduct(3), stability='direct', continuity='direct', coercive=True)
         estimator = self.make(op)
         estimator.update(TRAIN[0])
         for mu in TEST:
@@ -148,10 +178,24 @@ class TestThetaStability(OfflineEstimatorContract):
 
     def test_rejects_sign_changing_coefficients(self):
         B = AffineLinear([lambda mu: mu], [np.eye(2)])
-        estimator = self.make(ParametricGalerkinOperator(B, EuclideanInnerProduct(2), stability='direct', continuity='direct'))
+        estimator = self.make(ParametricGalerkinOperator(B, EuclideanInnerProduct(2), stability='direct', continuity='direct', coercive=True))
         estimator.update(1.0)
         with pytest.raises(ValueError):
             estimator.lower_bound(-1.0)
+
+
+    def test_rejects_non_coercive_galerkin(self):
+        op, _ = nonsymmetric_operator(coercive=False)
+        with pytest.raises(ValueError, match="coercive"):
+            self.make(op)
+
+    def test_coercivity_of_nonsymmetric_operator(self):
+        op, problem = nonsymmetric_operator(coercive=True)
+        estimator = ThetaStability(op)
+        for mu in TRAIN[::6]:
+            estimator.update(mu)
+        for mu in TEST:
+            assert estimator.lower_bound(mu) <= problem.stability(mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
 
 
 class TestThetaContinuity(TestThetaStability):
@@ -159,6 +203,16 @@ class TestThetaContinuity(TestThetaStability):
 
     def make(self, operator):
         return ThetaContinuity(operator)
+
+    def test_rejects_non_coercive_galerkin(self):
+        op, _ = nonsymmetric_operator(coercive=True)
+        with pytest.raises(ValueError, match="symmetric"):
+            self.make(op)
+        problem = StationaryProblem(galerkin=True)
+        with pytest.raises(ValueError, match="coercive"):
+            self.make(ParametricGalerkinOperator(problem.B, problem.U))
+
+    test_coercivity_of_nonsymmetric_operator = None
 
 
 @pytest.mark.slow
@@ -190,6 +244,18 @@ class TestSCMStability(OfflineEstimatorContract):
         with pytest.raises(ValueError):
             SCMStability(operator, TRAIN, eigenvalues='foo')
 
+    @pytest.mark.parametrize("coercive", [True, False])
+    def test_nonsymmetric_operator(self, coercive):
+        """Coercivity (``coercive=True``, stability only) and inf-sup / continuity constants (squared Petrov-Galerkin branch with :math:`V = U`)."""
+        op, problem = nonsymmetric_operator(coercive)
+        estimator = self.make(op)
+        exact = (lambda mu: problem.stability(mu)) if coercive and self.constant == 'stability' else (lambda mu: getattr(op, self.constant)(mu))
+        for mu in TRAIN[::6]:
+            estimator.update(mu)
+            np.testing.assert_allclose(estimator(mu), exact(mu), rtol=RTOL)
+        for mu in TEST:
+            assert estimator.lower_bound(mu) <= exact(mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
+
 
 @pytest.mark.slow
 class TestSCMContinuity(TestSCMStability):
@@ -199,7 +265,20 @@ class TestSCMContinuity(TestSCMStability):
         return SCMContinuity(operator, TRAIN, Me=10, Mp=10, eigenvalues=getattr(self, '_eigenvalues', 'direct'))
 
 
-class TestGreedyConstantEstimator:
+@pytest.mark.parametrize("estimator_class, coercive, symmetric, expected", [
+    (SCMStability, True, True, True), (SCMStability, True, False, True), (SCMStability, False, True, False),
+    (SCMContinuity, True, True, True), (SCMContinuity, True, False, False), (SCMContinuity, False, True, False)])
+def test_scm_branch(estimator_class, coercive, symmetric, expected):
+    """The :math:`Q`-term (coercive) branch is used for coercive stability and symmetric coercive continuity."""
+    problem = StationaryProblem(galerkin=True)
+    op = ParametricGalerkinOperator(problem.B, problem.U, coercive=coercive, symmetric=symmetric)
+    estimator = estimator_class(op, TRAIN)
+    assert estimator._coercive_branch == expected
+    assert estimator._eval_theta(TRAIN[0]).size == (3 if expected else 6)
+    assert not estimator_class(ParametricOperator(problem.B, problem.U, problem.U), TRAIN)._coercive_branch
+
+
+class TestGreedyConstantEstimator(RequiresCoerciveGalerkin):
 
     @pytest.mark.parametrize("estimator_class", [ThetaStability, ThetaContinuity])
     def test_reaches_tolerance(self, operator, estimator_class):
