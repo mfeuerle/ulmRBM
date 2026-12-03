@@ -22,6 +22,7 @@ from ulmRBM.fom import ParametricGalerkinOperator, TimeSteppingSolution, Station
 from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
 
 from ._constants import StabilityEstimator, ContinuityEstimator
+from ._models import _update_estimators, _MissingEstimator
 from ._residuals import TimeSteppingResidualNormEvaluator, FullTimeSteppingResidualNormEvaluator, AffineTimeSteppingResidualNormEvaluator
 
     
@@ -38,8 +39,8 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
     """:math:`(n,N)` trial space basis matrix, where :math:`N` is the dimension of the reduced trial space."""
     
     _residual_evaluator: TimeSteppingResidualNormEvaluator[Mu]
-    _LI_stability_estimator: StabilityEstimator[Mu]
-    _LE_continuity_estimator: ContinuityEstimator[Mu]
+    _LI_stability_estimator: StabilityEstimator[Mu] | _MissingEstimator
+    _LE_continuity_estimator: ContinuityEstimator[Mu] | _MissingEstimator
     
     _W_basis: Vector | None = None
     
@@ -52,7 +53,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
     @LI.setter
     def LI(self, value: AffineLinear[Mu, Matrix]):
         if value is not None:
-            self._LI = ParametricGalerkinOperator(value, self.W)
+            self._LI = ParametricGalerkinOperator(value, self.W, coercive=self.fom.LI.coercive, symmetric=self.fom.LI.symmetric)
         else:
             self._LI = None
         
@@ -63,7 +64,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
     @LE.setter
     def LE(self, value: AffineLinear[Mu, Matrix]):
         if value is not None:
-            self._LE = ParametricGalerkinOperator(value, self.W)
+            self._LE = ParametricGalerkinOperator(value, self.W, coercive=self.fom.LE.coercive, symmetric=self.fom.LE.symmetric)
         else:
             self._LE = None
         
@@ -106,8 +107,8 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
         return 0 if self.W_basis is None else self.W_basis.shape[1]
 
     def __init__(self, fom: StationaryTimeSteppingGalerkinFOM[Mu],
-                 LI_stability: StabilityEstimator[Mu],
-                 LE_continuity: ContinuityEstimator[Mu],
+                 LI_stability: StabilityEstimator[Mu] | None = None,
+                 LE_continuity: ContinuityEstimator[Mu] | None = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None,
                  residual: None | str = None):
         r"""
@@ -115,9 +116,9 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
             fom:
                 Full-order model for which to construct the reduced-order model.
             LI_stability:
-                Stability estimator for the implicit operator ``fom.LI``.
+                Stability estimator for the implicit operator ``fom.LI``. Required for `error_bound`.
             LE_continuity:
-                Continuity estimator for the explicit operator ``fom.LE``.
+                Continuity estimator for the explicit operator ``fom.LE``. Required for `error_bound`.
             solver:
                 Solver for the implicit operations. Defaults to a direct solver with factorization.
             residual: 
@@ -135,15 +136,15 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
             else:
                 residual = 'affine'
         
-        if LI_stability.B is not fom.LI:
+        if LI_stability is not None and LI_stability.B is not fom.LI:
             raise ValueError("The stability estimator does not match the implicit operator.")
-        if LE_continuity.B is not fom.LE:
+        if LE_continuity is not None and LE_continuity.B is not fom.LE:
             raise ValueError("The continuity estimator does not match the explicit operator.")
         
         self.fom = fom
         self.t = fom.t
-        self._LI_stability_estimator  = LI_stability
-        self._LE_continuity_estimator = LE_continuity
+        self._LI_stability_estimator  = LI_stability  if LI_stability  is not None else _MissingEstimator('LI stability')
+        self._LE_continuity_estimator = LE_continuity if LE_continuity is not None else _MissingEstimator('LE continuity')
         self._solver = solver if solver is not None else DirectSolver(factorize=True)
         
         if residual == 'affine':
@@ -156,6 +157,23 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
         else:
             raise ValueError("Invalid option for 'residual'. Must be either 'affine' or 'full' or None.")
         
+        
+    def update_estimators(self, mu: Mu, LI_stability: bool = False, LE_continuity: bool = False):
+        r"""
+        Update the selected estimators with the offline sample :math:`\mu`, see `ConstantEstimator.update`.
+        
+        Estimators shared between the selected ones are updated only once.
+        
+        Args:
+            mu:
+                Parameter value :math:`\mu`.
+            LI_stability:
+                If ``True``, update the stability estimator of ``fom.LI``.
+            LE_continuity:
+                If ``True``, update the continuity estimator of ``fom.LE``.
+        """
+        _update_estimators(mu, [estimator for estimator, selected in [(self._LI_stability_estimator, LI_stability),
+                                                                        (self._LE_continuity_estimator, LE_continuity)] if selected])
         
     def assemble(self):
         r"""Assemble the reduced-order model based on the reduced basis.

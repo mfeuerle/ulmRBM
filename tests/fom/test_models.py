@@ -166,6 +166,18 @@ class TestGalerkinFOM(SingleModelContract):
         with pytest.raises(ValueError):
             GalerkinFOM(op, problem.f)
 
+    def test_flags(self, problem):
+        model = self.make(problem, coercive=True)
+        assert model.coercive and model.symmetric
+        assert not self.make(problem, symmetric=False).symmetric
+
+    def test_flags_from_operator(self, problem):
+        op = ParametricGalerkinOperator(problem.B, problem.U, coercive=True, symmetric=False, stability=2.0)
+        model = GalerkinFOM(op, problem.f)
+        assert model.coercive and not model.symmetric and model.stability(None) == 2.0
+        model = GalerkinFOM(op, problem.f, coercive=False, symmetric=True)
+        assert not model.coercive and model.symmetric
+
     def test_inner_product_required(self, problem):
         with pytest.raises(ValueError):
             GalerkinFOM(problem.B, problem.f)
@@ -205,6 +217,11 @@ class TestPrimalDualGalerkinFOM(TestGalerkinFOM, PrimalDualContract):
         model, _ = case
         assert type(model.dual) is GalerkinFOM
 
+    @pytest.mark.parametrize("coercive, symmetric", [(True, True), (False, False)])
+    def test_dual_flags(self, problem, coercive, symmetric):
+        model = self.make(problem, coercive=coercive, symmetric=symmetric)
+        assert model.dual.coercive == coercive and model.dual.symmetric == symmetric
+
     def test_from_operator(self, problem):
         op = ParametricGalerkinOperator(problem.B, problem.U)
         model = PrimalDualGalerkinFOM(op, problem.f, l=problem.l, solver=DirectSolver())
@@ -212,3 +229,13 @@ class TestPrimalDualGalerkinFOM(TestGalerkinFOM, PrimalDualContract):
         np.testing.assert_allclose(model.dual.solve(mu), problem.dual_solution(mu), rtol=RTOL)
 
     test_output_requires_functional = None
+
+
+def test_fom_takes_solver_of_operator():
+    """A `ParametricOperator` given as ``B`` brings its solver along, unless a solver is given explicitly."""
+    problem = StationaryProblem(galerkin=False)
+    solver = DirectSolver()
+    op = ParametricOperator(problem.B, problem.U, problem.V, solver=solver)
+    assert FOM(op, problem.f).solver is solver
+    other = DirectSolver()
+    assert FOM(op, problem.f, solver=other).solver is other

@@ -67,6 +67,12 @@ class SolverContract:
         assert x_sol.shape == x.shape
         np.testing.assert_allclose(x_sol, x, rtol=TOL)
 
+    def test_transposed_system(self, solver, A, matrix, rng):
+        X = rng.standard_normal((matrix.shape[0], 2))
+        X_sol = solver(A, matrix.T @ X, transpose=True)
+        assert X_sol.shape == X.shape
+        np.testing.assert_allclose(X_sol, X, rtol=TOL)
+
 
 class LeastSquaresContract:
     """Solvers supporting overdetermined systems return the least-squares solution."""
@@ -97,6 +103,15 @@ class TestFactorizedDirectSolver(SolverContract, LeastSquaresContract):
         solver(A, np.ones(A.shape[0]))
         cached = solver._solveA
         x = rng.standard_normal(A.shape[0])
+        np.testing.assert_allclose(solver(A, A @ x), x, rtol=TOL)
+        assert solver._solveA is cached
+
+    def test_reuses_factorization_for_transposed_system(self, solver, rng):
+        A = sp.sparse.csc_array(nonsymmetric_matrix())
+        x = rng.standard_normal(A.shape[0])
+        np.testing.assert_allclose(solver(A, A @ x), x, rtol=TOL)
+        cached = solver._solveA
+        np.testing.assert_allclose(solver(A, A.T @ x, transpose=True), x, rtol=TOL)
         np.testing.assert_allclose(solver(A, A @ x), x, rtol=TOL)
         assert solver._solveA is cached
 

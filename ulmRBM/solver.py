@@ -45,15 +45,17 @@ class Solver(ABC):
     """Abstract base class for linear system solvers."""
     
     @abstractmethod
-    def __call__(self, A: Matrix, b: Vector, x0: Vector = None) -> Vector:
+    def __call__(self, A: Matrix, b: Vector, x0: Vector = None, transpose: bool = False) -> Vector:
         r"""
-        Solve the linear system ``A x = b``.
+        Solve the linear system ``A x = b`` (or ``A.T x = b`` if ``transpose``).
         
         Args:
             A : ``(m,n)`` matrix, ``m>=n``
             b : ``(m,)`` or ``(m,k)`` vector
             x0 : ``(n,)`` or ``(n,k)`` vector, optional
                 Initial guess for iterative solvers. Ignored by direct solvers.
+            transpose : 
+                If ``True``, solve the transposed system ``A.T x = b`` instead (``A`` has to be square). Solvers that store a factorization of ``A`` reuse it for the transposed system.
         
         Returns:
             Solution or linear system / least-squares approximation of ``Ax = b`` as ``(n,)`` or ``(n,k)`` vector (depending on the shape of ``x0`` if given, otherwise on the shape of ``b``).
@@ -68,7 +70,8 @@ class _WrapCallableAsSolver(Solver):
         self._func = func
         self._needs1d = needs1d
 
-    def __call__(self, A: Matrix, b: Vector, x0: Vector = None) -> Vector:
+    def __call__(self, A: Matrix, b: Vector, x0: Vector = None, transpose: bool = False) -> Vector:
+        if transpose: A = A.T
         if A.shape[0] < A.shape[1]:
             raise ValueError("Underdetermined systems are not supported.")
         
@@ -106,6 +109,8 @@ class DirectSolver(Solver):
     :func:`scipy.sparse.linalg.spsolve` (sparse).
     
     For overdetermined systems, uses :func:`numpy.linalg.lstsq` for dense and sparse, as there is no direct sparse least-squares solver.
+    
+    If ``factorize`` is ``True``, the last matrix ``A`` is factorized (:func:`scipy.sparse.linalg.splu` for sparse, QR for dense matrices) and the factorization is reused as long as the solver is called with the same object ``A``, also for the transposed system.
     """
     
     _A = None
@@ -114,13 +119,38 @@ class DirectSolver(Solver):
     def __init__(self, factorize: bool = False):
         self.factorize = factorize
     
-    def __call__(self, A: np.ndarray | sp.sparse.sparray, b: Vector, x0: Vector = None) -> Vector:
+    def __call__(self, A: np.ndarray | sp.sparse.sparray, b: Vector, x0: Vector = None, transpose: bool = False) -> Vector:
         if self.factorize:
-            if self._A is A:
-                return self._solve_factorized(A, b, x0)
-            else:
-                self._A = A
+            if self._A is not A:
+                self._factorize(A)
+            # wrap it to handle the shape of x0 consistently with the other solvers
+            return _WrapCallableAsSolver(lambda A_, b_, x0_: self._solveA(b_, transpose))(A, b, x0, transpose)
         
+        A = self._assemble(A)
+        if transpose: A = A.T
+        
+        if sp.sparse.issparse(A):
+            A = A.tocsc()
+            if A.shape[0] == A.shape[1]:
+                if sp.sparse.issparse(b): b = b.tocsc()
+                solver = lambda A, b, x0: sp.sparse.linalg.spsolve(A, b)
+            else:
+                from warnings import warn
+                warn("no direct least-squares solver for sparse matrices; converting to dense", sp.sparse.SparseEfficiencyWarning)
+                A = A.toarray()
+                solver = lambda A, b, x0: np.linalg.lstsq(A, b, rcond=None)[0]
+        elif isinstance(A, np.ndarray):
+            if A.shape[0] == A.shape[1]:
+                solver = lambda A, b, x0: np.linalg.solve(A, b)
+            else:
+                solver = lambda A, b, x0: np.linalg.lstsq(A, b, rcond=None)[0]
+        else:
+            raise TypeError("Matrix A must be a NumPy array or SciPy sparse array.")
+        
+        return _WrapCallableAsSolver(solver)(A, b, x0)  # mostly wrap it to handle multiple rhs correctly
+    
+    @staticmethod
+    def _assemble(A):
         if KRON_AVAILABLE:
             import kron
             if kron.iskronrelated(A):
@@ -132,49 +162,31 @@ class DirectSolver(Solver):
             from warnings import warn
             warn("Efficentcy warning: Assembeling implicitly defined LinearOperator", UserWarning)
             A = A @ np.eye(A.shape[1])
-        
-        if self.factorize:        
-            if not (isinstance(A, np.ndarray) or sp.sparse.issparse(A)):
-                raise TypeError("Matrix A must be a NumPy array or SciPy sparse array.")
-            
-            if sp.sparse.issparse(A):
-                if A.shape[0] != A.shape[1]:
-                    from warnings import warn
-                    warn("no sparse factorization for rectangular matrices; converting to dense", sp.sparse.SparseEfficiencyWarning)
-                    A = A.toarray()
-                else:
-                    A = A.tocsc()
-                    self._solveA = sp.sparse.linalg.factorized(A)
-            if isinstance(A, np.ndarray):
-                Q, R = np.linalg.qr(A, mode='reduced')
-                self._solveA = lambda b: sp.linalg.solve_triangular(R, Q.T @ b, lower=False)
-            
-            return self._solve_factorized(A, b, x0)
-        
-        else:
-            if sp.sparse.issparse(A):
-                A = A.tocsc()
-                if A.shape[0] == A.shape[1]:
-                    if sp.sparse.issparse(b): b = b.tocsc()
-                    solver = lambda A, b, x0: sp.sparse.linalg.spsolve(A, b)
-                else:
-                    from warnings import warn
-                    warn("no direct least-squares solver for sparse matrices; converting to dense", sp.sparse.SparseEfficiencyWarning)
-                    A = A.toarray()
-                    solver = lambda A, b, x0: np.linalg.lstsq(A, b, rcond=None)[0]
-            elif isinstance(A, np.ndarray):
-                if A.shape[0] == A.shape[1]:
-                    solver = lambda A, b, x0: np.linalg.solve(A, b)
-                else:
-                    solver = lambda A, b, x0: np.linalg.lstsq(A, b, rcond=None)[0]
-            else:
-                raise TypeError("Matrix A must be a NumPy array or SciPy sparse array.")
-            
-            return _WrapCallableAsSolver(solver)(A, b, x0)  # mostly wrap it to handle multiple rhs correctly
+        return A
     
-    def _solve_factorized(self, A, b: Vector, x0: Vector = None) -> Vector:
-        # wrap it to handle the shape of x0 consistently with the other solvers
-        return _WrapCallableAsSolver(lambda A, b, x0: self._solveA(b))(A, b, x0)
+    def _factorize(self, A):
+        r"""Factorize ``A`` and store ``self._solveA(b, transpose)``."""
+        self._A = A
+        A = self._assemble(A)
+        if not (isinstance(A, np.ndarray) or sp.sparse.issparse(A)):
+            raise TypeError("Matrix A must be a NumPy array or SciPy sparse array.")
+        
+        if sp.sparse.issparse(A):
+            if A.shape[0] != A.shape[1]:
+                from warnings import warn
+                warn("no sparse factorization for rectangular matrices; converting to dense", sp.sparse.SparseEfficiencyWarning)
+                A = A.toarray()
+            else:
+                lu = sp.sparse.linalg.splu(A.tocsc())
+                self._solveA = lambda b, transpose=False: lu.solve(np.asarray(b), trans='T' if transpose else 'N')
+                return
+            
+        Q, R = np.linalg.qr(A, mode='reduced')
+        def solveA(b, transpose=False):
+            if transpose:  # A.T x = R.T Q.T x = b, only for square A
+                return Q @ sp.linalg.solve_triangular(R, b, trans='T', lower=False)
+            return sp.linalg.solve_triangular(R, Q.T @ b, lower=False)
+        self._solveA = solveA
 
 
 class IterativeSolver(Solver):
@@ -225,7 +237,8 @@ class IterativeSolver(Solver):
         self.conlim = conlim
         self.restart = restart
         
-    def __call__(self, A: Matrix, b: Vector, x0: Vector = None) -> Vector:
+    def __call__(self, A: Matrix, b: Vector, x0: Vector = None, transpose: bool = False) -> Vector:
+        if transpose: A = A.T
         
         kwargs = {}
         if self.maxiter is not None:kwargs['maxiter'] = self.maxiter
@@ -235,7 +248,7 @@ class IterativeSolver(Solver):
             if A.shape[0] != A.shape[1]:
                 raise ValueError("SPD solver can only be used for square matrices.")
             if self.rtol is not None:   kwargs['rtol']    = self.rtol
-            if self.M is not None:      kwargs['M']       = self.M
+            if self.M is not None:      kwargs['M']       = self.M.T if transpose else self.M
             def solver(A, b, x0):
                     x, info = cg(A, b, x0=x0, **kwargs)
                     if info > 0: warn(f"CG did not converge after {info} iterations.", UserWarning)
@@ -251,7 +264,7 @@ class IterativeSolver(Solver):
             else:
                 if self.rtol is not None:   kwargs['rtol']    = self.rtol
                 if self.restart is not None:kwargs['restart'] = self.restart
-                if self.M is not None:      kwargs['M']       = self.M
+                if self.M is not None:      kwargs['M']       = self.M.T if transpose else self.M
                 def solver(A, b, x0):
                     x, info = gmres(A, b, x0=x0, **kwargs)
                     if info > 0: warn(f"GMRES did not converge after {info} iterations.", UserWarning)

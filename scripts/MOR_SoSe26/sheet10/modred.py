@@ -12,7 +12,7 @@ def poisson(K, nx):
     n = [K] + nx
     B, f, U_fnx, _ = simple_elliptic(n)
     U = norms.h10(U_fnx, solver=DirectSolver(factorize=True))
-    fom = GalerkinFOM(B, f, U, stability='direct', continuity='direct', solver=DirectSolver())
+    fom = GalerkinFOM(B, f, U, stability='direct', continuity='direct', solver=DirectSolver(), coercive=True)
     rom = GalerkinROM(fom, stability=ExactStability(fom), continuity=ExactContinuity(fom), solver=DirectSolver())
     return fom, rom
 
@@ -34,7 +34,7 @@ def heat(K, nx):
 def heat_timestepping(K, nx):
     LI, LE, b, u0, t, W_fnx = simple_heat_timestepping(K, nx)
     W = norms.h10(W_fnx, DirectSolver(factorize=True))
-    LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct')
+    LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True)
     LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct')
     fom = StationaryTimeSteppingGalerkinFOM(LI, LE, b, u0, t)
     rom = StationaryTimeSteppingGalerkinROM(fom, LI_stability=ExactStability(LI), LE_continuity=ExactContinuity(LE))

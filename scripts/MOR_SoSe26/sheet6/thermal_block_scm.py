@@ -33,7 +33,7 @@ coercivity_analytic = lambda mu, *args: np.min(mu)
 continuity_analytic = lambda mu, *args: np.max(mu)
 
 if galerkin:
-    fom = GalerkinFOM(B, f, U_H10, solver=solver, 
+    fom = GalerkinFOM(B, f, U_H10, solver=solver, coercive=True,
                     stability =coercivity_analytic, 
                     continuity=continuity_analytic)
 else:

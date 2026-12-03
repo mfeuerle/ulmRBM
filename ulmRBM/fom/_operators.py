@@ -11,14 +11,16 @@ __all__ = [
 ]
 
 from collections.abc import Callable
-from typing import Generic
+from typing import Generic, NamedTuple
+from warnings import warn
 
 import numpy as np
+import scipy.sparse as sp
 from scipy.linalg import eigh
 from scipy.sparse.linalg import eigsh, LinearOperator, aslinearoperator, onenormest
 
 from ulmRBM.core import (
-    NO_MU, Mu, Matrix, ParametricLinear, Vector, wrap_scalar,
+    NO_MU, Mu, Matrix, ParametricLinear, Vector, wrap_scalar, KRON_AVAILABLE,
 )
 from ulmRBM.solver import IterativeSolver, DirectSolver, Solver, wrap_solver
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
@@ -45,14 +47,13 @@ class ParametricOperator(Generic[Mu]):
     V: InnerProduct[Mu]
     r"""Inner product :math:`(\cdot, \cdot)_V` on the test space :math:`V`."""
         
-    _stability_solver: Callable[[Mu, ParametricOperator[Mu]],float] | str
+    _stability_method: Callable[[Mu, ParametricOperator[Mu]],float] | str
     """Optional explicit function to compute the stability constant, bypassing the default eigenvalue-based computation."""
 
-    _continuity_solver: Callable[[Mu, ParametricOperator[Mu]],float] | str
+    _continuity_method: Callable[[Mu, ParametricOperator[Mu]],float] | str
     """Optional explicit function to compute the continuity constant, bypassing the default eigenvalue-based computation."""
     
-    _take_square_root_eigenvalues: bool = True
-    """needed for the Petrov-Galerkin and Galerkin cases"""
+    _solver: Solver
     
     _supremizer_func: Callable[[Vector, ParametricOperator[Mu]], AffineLinear[Mu, Vector]] | None = None
     r"""Internal storage if a custom supremizer function is provided."""
@@ -79,6 +80,14 @@ class ParametricOperator(Generic[Mu]):
     def shape(self):
         return self.B.shape
     
+    @property
+    def solver(self) -> Solver:
+        r"""Solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`, e.g. used to compute the stability and continuity constants."""
+        return self._solver
+    @solver.setter
+    def solver(self, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]):
+        self._solver = wrap_solver(solver)
+    
     
     def __init__(self,
                  B: AffineLinear[Mu, Matrix] | Matrix,
@@ -86,7 +95,8 @@ class ParametricOperator(Generic[Mu]):
                  V: InnerProduct[Mu],
                  stability:  Callable[[Mu, ParametricOperator[Mu]], float] | float | str = None,
                  continuity: Callable[[Mu, ParametricOperator[Mu]], float] | float | str = None,
-                 supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
+                 supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None):
         r"""
         Args:
             B:
@@ -106,34 +116,22 @@ class ParametricOperator(Generic[Mu]):
                 See the description of the ``stability`` parameter, with the only difference, that the continuity constant is given by the squareroot of the largest eigenvalue instead of the smallest. Thus, if ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\sqrt{\|M^{-1}A\|_1}`.  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
             supremizer:
                 Custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`.
+            solver:
+                Solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
         """
-        
-        if stability is None: stability = 'iterative'
-        if continuity is None: continuity = 'iterative'
         
         if B.shape[1] != U.shape[0]:
             raise ValueError("B and U must have compatible dimensions.")
         if B.shape[0] != V.shape[0]:
                 raise ValueError("B and V must have compatible dimensions.")
         
-        if isinstance(stability, str):
-            if stability not in ['direct', 'iterative', 'estimate']:
-                raise ValueError("Invalid value for 'stability' parameter. Expected 'direct', 'iterative', 'estimate' or a callable.")
-        else:
-            stability = wrap_scalar(stability)
-        
-        if isinstance(continuity, str):
-            if continuity not in ['direct', 'iterative', 'estimate']:
-                raise ValueError("Invalid value for 'continuity' parameter. Expected 'direct', 'iterative', 'estimate' or a callable.")
-        else:
-            continuity = wrap_scalar(continuity)
-            
         self.B = wrap_affinelinear(B).compress()
         self.U = U
         self.V = V
-        self._stability_solver = stability
-        self._continuity_solver = continuity
+        self._stability_method  = _wrap_constant_option(stability, 'stability')
+        self._continuity_method = _wrap_constant_option(continuity, 'continuity')
         self._supremizer_func = supremizer
+        self.solver = solver if solver is not None else DirectSolver(factorize=True)
         self._eigsh_options_stability  = self._eigsh_options_stability.copy()
         self._eigsh_options_continuity = self._eigsh_options_continuity.copy()
         
@@ -148,17 +146,12 @@ class ParametricOperator(Generic[Mu]):
     
     def stability(self, mu: Mu, eigenvector: bool = False) -> float:
         r"""
-        Compute the stability constant at parameter value :math:`\mu`. 
-        
-        For Galerkin operators, this is the coercivity constant:
+        Compute the stability constant at parameter value :math:`\mu`, i.e. the inf-sup constant
         
         .. math::
-            \beta(\mu) = \inf_{u \in U} \frac{| \langle B(\mu) u, u \rangle_{U'\times U} |}{\|u\|_U^2}
-            
-        For Petrov-Galerkin operators, this is the inf-sup constant:
+            \beta(\mu) = \inf_{u \in U} \sup_{v\in V} \frac{| \langle B(\mu) u, v \rangle_{V'\times V} |}{\|u\|_U \|v\|_V}.
         
-        .. math::
-            \beta(\mu) = \inf_{u \in U} \sup_{v\in V} \frac{| \langle B(\mu) u, v \rangle_{V'\times V} |}{\|u\|_U \|v\|_V}
+        For Galerkin operators, see `ParametricGalerkinOperator.stability`.
         
         Args:
             mu:
@@ -169,40 +162,7 @@ class ParametricOperator(Generic[Mu]):
         Returns:
             Stability constant :math:`\beta(\mu) > 0`.
         """
-        # for eigenvaector with only eigenvalue, probably use a shift
-        if isinstance(self._stability_solver, str):
-            A, M, Ainv, Minv = self._get_eigenvalue_operators(mu)
-            
-            if self._stability_solver == 'estimate':
-                if eigenvector:
-                    from warnings import warn
-                    warn("Stability estimation does not provide an eigenvector, but 'eigenvector=True' was requested. Using default iterative implementation.")
-                    val, vec = self._stability_sparse(A, M, Ainv, Minv)
-                else:
-                    val = self._stability_estimate(A, M, Ainv, Minv)
-            
-            elif self._stability_solver == 'direct':
-                val, vec = self._stability_dense(A, M, Ainv, Minv)
-                
-            else:
-                val, vec = self._stability_sparse(A, M, Ainv, Minv)
-        
-        else:
-            val_vec = self._stability_solver(mu, self)
-            try:
-                val, vec = val_vec
-            except:
-                val = val_vec
-                if eigenvector:
-                    from warnings import warn
-                    warn("Provided stability function does not return an eigenvector, but 'eigenvector=True' was requested. Using default iterative implementation.")
-                    A, M, Ainv, Minv = self._get_eigenvalue_operators(mu)
-                    val, vec = self._stability_sparse(A, M, Ainv, Minv)
-
-        if eigenvector:
-            return val, vec
-        else:
-            return val
+        return self._constant(mu, eigenvector, 'stability', self._stability_method, self._eigsh_options_stability, largest=False)
         
     def continuity(self, mu: Mu, eigenvector: bool = False) -> float:
         r"""
@@ -222,123 +182,49 @@ class ParametricOperator(Generic[Mu]):
         Returns:
             Continuity constant :math:`\gamma(\mu) < \infty`.
         """
-        if isinstance(self._continuity_solver, str):
-            A, M, Ainv, Minv = self._get_eigenvalue_operators(mu)
-            
-            if self._continuity_solver == 'estimate':
+        return self._constant(mu, eigenvector, 'continuity', self._continuity_method, self._eigsh_options_continuity, largest=True)
+    
+    def _constant(self, mu: Mu, eigenvector: bool, constant: str, method, eigsh_options: dict, largest: bool):
+        r"""Evaluate ``constant`` (``'stability'`` or ``'continuity'``), given by the smallest (``largest=False``) or largest eigenvalue of its eigenvalue problem, according to ``method`` (see the ``stability`` argument of `__init__`)."""
+        if isinstance(method, str):
+            P = self._get_eigenvalue_problem(mu, constant)
+            if method == 'estimate':
                 if eigenvector:
-                    from warnings import warn
-                    warn("Continuity estimation does not provide an eigenvector, but 'eigenvector=True' was requested. Using default iterative implementation.")
-                    val, vec = self._continuity_sparse(A, M, Ainv, Minv)
+                    warn(f"{constant.capitalize()} estimation does not provide an eigenvector, but 'eigenvector=True' was requested. Using default iterative implementation.")
+                    val, vec = _eig_sparse(P, largest, eigsh_options)
                 else:
-                    val = self._continuity_estimate(A, M, Ainv, Minv)
-            
-            elif self._continuity_solver == 'direct':
-                val, vec = self._continuity_dense(A, M, Ainv, Minv)
-                
+                    val = _eig_estimate(P, largest)
+            elif method == 'direct':
+                val, vec = _eig_dense(P, largest)
             else:
-                val, vec = self._continuity_sparse(A, M, Ainv, Minv)
+                val, vec = _eig_sparse(P, largest, eigsh_options)
         
         else:
-            val_vec = self._continuity_solver(mu, self)
+            val_vec = method(mu, self)
             try:
                 val, vec = val_vec
             except:
                 val = val_vec
                 if eigenvector:
-                    from warnings import warn
-                    warn("Provided continuity function does not return an eigenvector, but 'eigenvector=True' was requested. Using default sparse implementation.")
-                    A, M, Ainv, Minv = self._get_eigenvalue_operators(mu)
-                    val, vec = self._continuity_sparse(A, M, Ainv, Minv)
-            
+                    warn(f"Provided {constant} function does not return an eigenvector, but 'eigenvector=True' was requested. Using default iterative implementation.")
+                    val, vec = _eig_sparse(self._get_eigenvalue_problem(mu, constant), largest, eigsh_options)
+
         if eigenvector:
             return val, vec
         else:
             return val
-        
-    def _get_eigenvalue_operators(self, mu: Mu):
+    
+    def _get_eigenvalue_problem(self, mu: Mu, constant: str) -> _EigenProblem:
+        r"""Eigenvalue problem defining ``constant`` (smallest eigenvalue for the stability, largest for the continuity constant): :math:`B(\mu)^T V(\mu)^{-1} B(\mu) x = \lambda U(\mu) x`."""
         M = self.U(mu)
         Minv = self.U.dual(mu)
         if self.B.shape[0] == self.B.shape[1]:
-            if hasattr(self, '_solver'):
-                solver = self._solver
-            else:
-                solver = DirectSolver()
-            A = OperatorInnerProduct(self.B, self.V.dual, solver)
-            return A(mu), M, A.dual(mu), Minv
+            # evaluate B(mu) once, such that the solver can reuse a factorization for all solves with B(mu) and B(mu)^T
+            A = OperatorInnerProduct(self.B(mu), self.V.dual, self.solver)
+            return _EigenProblem(A(mu), M, A.dual(mu), Minv, 'normal')
         else:
             A = self.V.dual.restrict(self.B(mu))
-            return A(mu), M, None, Minv
-        
-    def _stability_dense(self, A, M, Ainv, Minv):
-        if not isinstance(A, np.ndarray):
-            A = A @ np.eye(A.shape[0])
-        if not isinstance(M, np.ndarray):
-            M = M @ np.eye(M.shape[0])
-        eigs, vecs = eigh(A, M)
-        val, vec = np.abs(eigs[0]), vecs[:,0]
-        if self._take_square_root_eigenvalues:
-            val = np.sqrt(val)
-        return val, vec
-    
-    def _continuity_dense(self, A, M, Ainv, Minv):
-        if not isinstance(A, np.ndarray):
-            A = A @ np.eye(A.shape[0])
-        if not isinstance(M, np.ndarray):
-            M = M @ np.eye(M.shape[0])
-        eigs, vecs = eigh(A, M)
-        val, vec = np.abs(eigs[-1]), vecs[:,-1]
-        if self._take_square_root_eigenvalues:
-            val = np.sqrt(val)
-        return val, vec
-
-
-    def _stability_sparse(self, A, M, Ainv, Minv):
-        eigsh_opts = self._eigsh_options_stability.copy()
-        eigsh_opts['A'] = A
-        eigsh_opts['M'] = M
-        if Ainv is not None:
-            eigsh_opts['OPinv'] = Ainv
-        eigsh_opts['k'] = 1
-        eigsh_opts['sigma'] = 0.0
-        eigsh_opts['which'] = 'LA'
-        val, vec = eigsh(**eigsh_opts)
-        if self._take_square_root_eigenvalues:
-            val = np.sqrt(val)
-        return val[0], vec[:,0]
-
-    def _continuity_sparse(self, A, M, Ainv, Minv):
-        eigsh_opts = self._eigsh_options_continuity.copy()
-        eigsh_opts['A'] = A
-        eigsh_opts['M'] = M
-        eigsh_opts['Minv'] = Minv
-        eigsh_opts['k'] = 1
-        eigsh_opts['which'] = 'LA'
-        val, vec = eigsh(**eigsh_opts)
-        if self._take_square_root_eigenvalues:
-            val = np.sqrt(val)
-        return val[0], vec[:,0]
-    
-    
-    def _stability_estimate(self, A, M, Ainv, Minv):
-        if Ainv is None:
-            solver = IterativeSolver(spd=True)
-            matmul = lambda x: solver(A, x)
-            Ainv = LinearOperator(shape=A.shape, matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=A.dtype)
-        Ainv = aslinearoperator(Ainv)
-        M = aslinearoperator(M)
-        val = 1/onenormest(Ainv @ M)
-        if self._take_square_root_eigenvalues:
-            val = np.sqrt(val)
-        return val
-    
-    def _continuity_estimate(self, A, M, Ainv, Minv):
-        A = aslinearoperator(A)
-        Min = aslinearoperator(Minv)
-        val = onenormest(A @ Min)
-        if self._take_square_root_eigenvalues:
-            val = np.sqrt(val)
-        return val
+            return _EigenProblem(A(mu), M, None, Minv, 'normal')
     
     def supremizer(self, u: Vector) -> ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]:
         r"""
@@ -371,9 +257,17 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
     Affine Galerkin Operator :math:`B(\mu) : U \to U'`.
     
     This is a special case of the more general :class:`ParametricOperator`, where the trial and test space coincide, i.e. :math:`U = V` and :math:`m = n`.
+    
+    By default, the stability constant is the inf-sup constant :math:`\beta(\mu)`, as for :class:`ParametricOperator`. The flag ``coercive`` may only be set for coercive operators and switches to the coercivity constant
+
+    .. math::
+        \alpha(\mu) = \inf_{u \in U} \frac{\langle B(\mu) u, u \rangle_{U'\times U}}{\|u\|_U^2} \leq \beta(\mu),
+
+    i.e. all stability-based error bounds and estimators become coercivity-based: often faster, but less sharp for non-symmetric operators (for symmetric ones, :math:`\alpha = \beta`). Not setting the flag for a coercive operator is legitimate and keeps the sharper inf-sup based bounds.
     """
     
-    _take_square_root_eigenvalues = False
+    _coercive: bool = False
+    _symmetric: bool = False
     
     @property
     def V(self) -> InnerProduct[Mu]:
@@ -383,33 +277,183 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
         if value not in (self.U, None):
             raise AttributeError("Cannot set V to something else the U for Galerkin models, as U=V.")
     
+    @property
+    def coercive(self) -> bool:
+        r"""Whether the stability constant is the coercivity constant (see `ParametricGalerkinOperator`)."""
+        return self._coercive
+    
+    @property
+    def symmetric(self) -> bool:
+        r"""Whether the operator is symmetric, i.e. :math:`B(\mu) = B(\mu)^T`."""
+        return self._symmetric
+    
     def __init__(self,
                  B: AffineLinear[Mu, Matrix] | Matrix,
                  U: InnerProduct[Mu],
+                 coercive: bool = False,
+                 symmetric: bool | None = None,
                  stability:  Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None,
                  continuity: Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None,
-                 supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
+                 supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None):
         r"""
         Args:
             B:
                 Affine decomposition of the operator matrix.
             U:
                 Inner product on the trial space.
+            coercive:
+                Only for coercive operators: use the coercivity instead of the inf-sup constant as stability constant (see `ParametricGalerkinOperator`). Defaults to ``False``.
+            symmetric:
+                Whether the operator is symmetric. If ``None``, this is detected once from the affine terms of ``B`` (falls back to ``False`` with a warning for matrix-free terms).
             stability:
                 Parameter how the stability constant is computed. Might take the values ``'iterative'`` (default), ``'direct'``, ``'estimate'``, a scalar number ``s`` or a custom callable with signature ``s,x = stability(mu, op)`` or ``s = stability(mu, op)``. Defaults to ``'iterative'``.
                 
-                If set to ``'iterative'``, the stability constant is computed via the iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``op._eigsh_options_stability``). If set to ``'direct'``, the stability constant is computed via the dense solver `scipy.linalg.eigh`. If set to ``'estimate'``, the stability  constant is estimated by the lower bound :math:`1/\|A^{-1}M\|_1` using `scipy.sparse.linalg.onenormest`.
+                If set to ``'iterative'``, the stability constant is computed via the iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``op._eigsh_options_stability``). If set to ``'direct'``, the stability constant is computed via the dense solver `scipy.linalg.eigh`. If set to ``'estimate'``, the stability constant is estimated by the lower bound :math:`1/\|A^{-1}M\|_1` (with square root in the non-symmetric, non-coercive case) using `scipy.sparse.linalg.onenormest`.
                 
                 Explanation to the values ``s`` and ``x``:
-                Consider the generalized eigenvalue problem :math:`A x = \lambda M x`, with :math:`A := 0.5 (B(\mu)^T + B(\mu))` and :math:`M := U(\mu)`, with the operator matrix :math:`B(\mu)` and the inner product matrix :math:`U(\mu)` on the trial space. The stability constant is then given by the smallest eigenvalue. Thus, ``s`` is :math:`\lambda_{\text{min}}` and ``x`` the corresponding eigenvector.
+                Consider the generalized eigenvalue problem :math:`A x = \lambda M x` with :math:`M := U(\mu)`. If ``coercive``, :math:`A := 0.5 (B(\mu)^T + B(\mu))` and ``s`` is :math:`\lambda_{\text{min}}`. Otherwise, if ``symmetric``, :math:`A := B(\mu)` and ``s`` is the smallest :math:`|\lambda|`, else :math:`A := B(\mu)^T U(\mu)^{-1} B(\mu)` and ``s`` is :math:`\sqrt{\lambda_{\text{min}}}` (see `ParametricOperator`). In all cases, ``x`` is the corresponding eigenvector.
             continuity:
-                See the description of the ``stability`` parameter, with the only difference, that the continuity constant is given by the largest eigenvalue instead of the smallest. Thus, if ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\|M^{-1}A\|_1`.  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
+                See the description of the ``stability`` parameter, with the difference, that the continuity constant :math:`\|B(\mu)\|` is given by the largest (absolute) eigenvalue instead of the smallest, and ``coercive`` is ignored. If ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\|AM^{-1}\|_1` (with square root in the non-symmetric case).  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
             supremizer:
                 Custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`. For Galerkin models, the supremizer is normally not needed.
+            solver:
+                Solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
         """
-        super().__init__(B, U, U, stability, continuity, supremizer)
+        super().__init__(B, U, U, stability, continuity, supremizer, solver)
+        self._coercive = bool(coercive)
+        self._symmetric = _detect_symmetry(self.B) if symmetric is None else bool(symmetric)
     
-    def _get_eigenvalue_operators(self, mu: Mu):
+    def _flags(self) -> dict:
+        r"""Keyword arguments to create a Galerkin operator with the same flags (e.g. for :math:`B(\mu)^T`)."""
+        return dict(coercive=self.coercive, symmetric=self.symmetric)
+    
+    def _constant(self, mu: Mu, eigenvector: bool, constant: str, method, eigsh_options: dict, largest: bool):
+        result = super()._constant(mu, eigenvector, constant, method, eigsh_options, largest)
+        if self.coercive and constant == 'stability' and (result[0] if eigenvector else result) <= 0:
+            warn("Operator is flagged as coercive, but its coercivity constant is not positive.", UserWarning)
+        return result
+    
+    def _get_eigenvalue_problem(self, mu: Mu, constant: str) -> _EigenProblem:
+        r"""
+        Eigenvalue problem defining ``constant``, depending on the flags:
+        
+        - stability constant of ``coercive`` operators (coercivity constant): :math:`\frac12 (B(\mu)^T + B(\mu)) x = \lambda U(\mu) x`,
+        - other constants of ``symmetric`` operators: :math:`B(\mu) x = \lambda U(\mu) x` (smallest/largest :math:`|\lambda|`),
+        - otherwise: see `ParametricOperator`.
+        """
         B = self.B(mu)
-        A = 0.5 * (B.T + B)
-        return A, self.U(mu), None, self.U.dual(mu)
+        if constant == 'stability' and self.coercive:
+            A = B if self.symmetric else 0.5 * (B.T + B)
+            return _EigenProblem(A, self.U(mu), None, self.U.dual(mu), 'coercive')
+        if self.symmetric:
+            solve   = lambda x: self.solver(B, x)
+            solve_T = lambda x: self.solver(B, x, transpose=True)
+            Binv = LinearOperator(shape=B.shape, matvec=solve, matmat=solve, rmatvec=solve_T, rmatmat=solve_T, dtype=float)
+            return _EigenProblem(B, self.U(mu), Binv, self.U.dual(mu), 'symmetric')
+        return super()._get_eigenvalue_problem(mu, constant)
+
+
+def _wrap_constant_option(option, name: str):
+    r"""Validate and wrap the ``stability`` or ``continuity`` argument of a `ParametricOperator`."""
+    if option is None:
+        return 'iterative'
+    if isinstance(option, str):
+        if option not in ['direct', 'iterative', 'estimate']:
+            raise ValueError(f"Invalid value for '{name}' parameter. Expected 'direct', 'iterative', 'estimate' or a callable.")
+        return option
+    return wrap_scalar(option)
+
+
+class _EigenProblem(NamedTuple):
+    r"""Generalized eigenvalue problem :math:`A x = \lambda M x` defining a constant of a `ParametricOperator`."""
+    A: Matrix
+    M: Matrix
+    Ainv: Matrix | None
+    """Optional inverse of ``A`` (used for the smallest eigenvalue)."""
+    Minv: Matrix
+    kind: str
+    r"""``'normal'``: :math:`A = B^T V^{-1} B`, the constant is :math:`\sqrt{\lambda}`. ``'coercive'``: :math:`A = \frac12 (B + B^T)`, the constant is the (signed) :math:`\lambda`. ``'symmetric'``: :math:`A = B = B^T`, the constant is :math:`|\lambda|`."""
+    
+
+def _eig_postprocess(P: _EigenProblem, val):
+    if P.kind == 'coercive':
+        return val
+    val = np.abs(val)
+    if P.kind == 'normal':
+        val = np.sqrt(val)
+    return val
+
+def _eig_dense(P: _EigenProblem, largest: bool):
+    A, M = P.A, P.M
+    if not isinstance(A, np.ndarray):
+        A = A @ np.eye(A.shape[0])
+    if not isinstance(M, np.ndarray):
+        M = M @ np.eye(M.shape[0])
+    eigs, vecs = eigh(A, M)
+    if P.kind == 'symmetric':
+        i = np.argmax(np.abs(eigs)) if largest else np.argmin(np.abs(eigs))
+    else:
+        i = -1 if largest else 0
+    return _eig_postprocess(P, eigs[i]), vecs[:,i]
+
+def _eig_sparse(P: _EigenProblem, largest: bool, eigsh_options: dict):
+    eigsh_opts = eigsh_options.copy()
+    eigsh_opts['A'] = P.A
+    eigsh_opts['M'] = P.M
+    eigsh_opts['k'] = 1
+    if largest:
+        eigsh_opts['Minv'] = P.Minv
+        eigsh_opts['which'] = 'LM' if P.kind == 'symmetric' else 'LA'
+    else:
+        # shift-invert at zero, i.e. the eigenvalue closest to zero ('LA' for the positive semi-definite 'normal' case)
+        if P.Ainv is not None:
+            eigsh_opts['OPinv'] = P.Ainv
+        eigsh_opts['sigma'] = 0.0
+        eigsh_opts['which'] = 'LA' if P.kind == 'normal' else 'LM'
+    val, vec = eigsh(**eigsh_opts)
+    return _eig_postprocess(P, val[0]), vec[:,0]
+
+def _eig_estimate(P: _EigenProblem, largest: bool):
+    if largest:
+        # upper bound ||A M^{-1}||_1 for the largest |eigenvalue|
+        val = onenormest(aslinearoperator(P.A) @ aslinearoperator(P.Minv))
+    else:
+        # lower bound 1/||A^{-1} M||_1 for the smallest |eigenvalue|
+        Ainv = P.Ainv
+        if Ainv is None:
+            solver = IterativeSolver(spd=True)
+            A = P.A
+            matmul = lambda x: solver(A, x)
+            Ainv = LinearOperator(shape=A.shape, matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=A.dtype)
+        val = 1/onenormest(aslinearoperator(Ainv) @ aslinearoperator(P.M))
+    if P.kind == 'normal':
+        val = np.sqrt(val)
+    return val
+
+
+def _is_symmetric(A) -> bool | None:
+    r"""Check whether ``A`` is symmetric. Returns ``None`` if this can not be decided."""
+    if KRON_AVAILABLE:
+        import kron
+        if kron.iskron(A):
+            layers = [A.getklayer(k) for k in range(A.kdim)]
+            return True if all(_is_symmetric(L) is True for L in layers) else None
+        if kron.iskronsum(A):
+            return True if all(_is_symmetric(term) is True for term in A._data) else None
+    if isinstance(A, np.ndarray) or sp.issparse(A):
+        if A.ndim != 2 or A.shape[0] != A.shape[1]:
+            return False
+        if A.shape[0] == 0:
+            return True
+        return bool(abs(A - A.T).max() <= 1e-12 * abs(A).max())
+    return None
+
+def _detect_symmetry(B: AffineLinear) -> bool:
+    r"""Check whether all terms of the affine decomposition ``B`` are symmetric. Warns if this can not be decided."""
+    results = [_is_symmetric(Bq) for Bq in B.data]
+    if all(r is True for r in results):
+        return True
+    if any(r is None for r in results) and not any(r is False for r in results):
+        warn("Could not detect symmetry, using symmetric=False.", UserWarning)
+    return False

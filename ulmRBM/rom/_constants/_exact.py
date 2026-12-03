@@ -1,5 +1,5 @@
 """
-Exact stability and continuity estimators.
+Exact stability, continuity and residual-to-output constants.
 """
 
 from __future__ import annotations
@@ -7,11 +7,14 @@ from __future__ import annotations
 __all__ = [
     'ExactStability',
     'ExactContinuity',
+    'ExactOutput',
 ]
+
+import numpy as np
 
 from ulmRBM.core import Mu
 
-from ._interface import StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator
+from ._interface import ConstantEstimator, StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator, OutputConstantEstimator
 
 
 class _ExactEstimator(EfficientConstantEstimator[Mu]):
@@ -53,3 +56,25 @@ class ExactContinuity(_ExactEstimator[Mu], ContinuityEstimator[Mu]):
     
     def __call__(self, mu: Mu) -> float:
         return self.B.continuity(mu)
+
+
+class ExactOutput(_ExactEstimator[Mu], OutputConstantEstimator[Mu]):
+    r"""
+    Uses the exact residual-to-output constant.
+
+    The constant :math:`c_l(\mu) = \|z(\mu)\|_V` is evaluated by solving the transposed system
+    :math:`B(\mu)^T z(\mu) = l(\mu)^T` with the solver of the full-order model.
+
+    This estimator is not online-efficient, as it requires a full-order solve for every evaluation.
+
+    It holds no offline data, so `ROM.update_estimators` does not update it (``_update_targets`` is empty).
+    """
+
+    def _update_targets(self) -> list[ConstantEstimator]:
+        return []
+
+    def __call__(self, mu: Mu) -> float | np.ndarray:
+        fom = self.B
+        l = fom.l(mu)
+        z = fom.solver(fom.B(mu), l, transpose=True)
+        return self._per_output(fom.V.norm(mu, z), l)
