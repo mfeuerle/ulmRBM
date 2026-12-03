@@ -21,7 +21,7 @@ U_H10 = norms.h10(U, solver)
 V_H10 = norms.h10(V, solver)
 
 fom_pg = FOM(B, f, U_H10, V_H10, solver=solver)
-fom_g  = GalerkinFOM(B, f, U_H10, solver=solver)
+fom_g  = GalerkinFOM(B, f, U_H10, solver=solver, coercive=True)
 
 continuity_exact = lambda mu: np.max(mu)
 coercivity_exact = lambda mu: np.min(mu)

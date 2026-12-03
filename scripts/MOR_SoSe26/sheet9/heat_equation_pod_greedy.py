@@ -36,7 +36,8 @@ u0 = AffineObject([1.0], [lambda x:  np.sin(np.pi*x[0])])
 
 LI, LE, b, u0, t, W_fnx = simple_heat_timestepping(K, nx, f, u0)
 W = norms.h10(W_fnx, DirectSolver(factorize=True))
-LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct')
+LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True)
+# LE = M - dt/2 A (Crank-Nicolson) is symmetric, but not coercive
 LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct')
 
 fom = StationaryTimeSteppingGalerkinFOM(LI, LE, b, u0, t)
@@ -61,7 +62,7 @@ print(f"Number of affine terms in b: {len(b)}")
 mu_train = np.asarray([np.random.uniform(*mu_range) for _ in range(N_train)])
 
 LI_coercivity = ThetaStability(LI)
-LE_continuity = ThetaContinuity(LE)
+LE_continuity = SCMContinuity(LE, mu_train, eigenvalues='direct')
 
 rom = StationaryTimeSteppingGalerkinROM(fom, LI_stability=LI_coercivity, LE_continuity=LE_continuity)#
 
