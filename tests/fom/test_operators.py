@@ -43,8 +43,6 @@ class OperatorContract:
         op = self.make(problem, **kwargs)
         v0 = np.random.default_rng(0).standard_normal(problem.n)
         op._eigsh_options_stability['v0'] = op._eigsh_options_continuity['v0'] = v0
-        if isinstance(op, ParametricGalerkinOperator):
-            op._eigsh_options_coercivity['v0'] = v0
         return op
 
     @pytest.fixture
@@ -220,9 +218,9 @@ class TestGalerkinFlags:
     def make(self, B, U, coercive, method, fmt='dense'):
         from tests.problems import to_format
         op = ParametricGalerkinOperator(to_format(B, fmt), MatrixInnerProduct(U), coercive=coercive,
-                                        stability=method, continuity=method, coercivity=method)
+                                        stability=method, continuity=method)
         v0 = np.random.default_rng(0).standard_normal(B.shape[0])
-        for opts in (op._eigsh_options_stability, op._eigsh_options_continuity, op._eigsh_options_coercivity):
+        for opts in (op._eigsh_options_stability, op._eigsh_options_continuity):
             opts['v0'] = v0
         return op
 
@@ -236,8 +234,6 @@ class TestGalerkinFlags:
         assert op.symmetric == name.startswith('symmetric') and op.coercive == coercive
         np.testing.assert_allclose(op.stability(None), coercivity if coercive else inf_sup, rtol=rtol)
         np.testing.assert_allclose(op.continuity(None), continuity, rtol=rtol)
-        if method == 'direct' or coercivity > 0:  # shift-invert finds the eigenvalue closest to zero, i.e. the smallest only if coercive
-            np.testing.assert_allclose(op.coercivity(None), coercivity, rtol=rtol)
 
     @pytest.mark.parametrize("method", ['direct', 'iterative'])
     def test_eigenvectors(self, case, method):
@@ -248,8 +244,6 @@ class TestGalerkinFlags:
         np.testing.assert_allclose((x @ B @ x) / (x @ U @ x) if coercive else normal_quotient(x), val, rtol=1e-6)
         val, x = op.continuity(None, eigenvector=True)
         np.testing.assert_allclose(normal_quotient(x), val, rtol=1e-6)
-        val, x = op.coercivity(None, eigenvector=True)
-        np.testing.assert_allclose((x @ B @ x) / (x @ U @ x), val, rtol=1e-6)
 
     def test_estimates_are_bounds(self, case):
         _, coercive, B, U = case
@@ -260,23 +254,14 @@ class TestGalerkinFlags:
 
     def test_coercivity_warning(self):
         B, U = galerkin_case('symmetric-indefinite')
-        op = ParametricGalerkinOperator(B, MatrixInnerProduct(U), coercive=True, coercivity='direct', stability='direct')
+        op = ParametricGalerkinOperator(B, MatrixInnerProduct(U), coercive=True, stability='direct')
         with pytest.warns(UserWarning, match="coercive"):
-            assert op.coercivity(None) < 0
-        with pytest.warns(UserWarning, match="coercive"):
-            op.stability(None)
-        op = ParametricGalerkinOperator(B, MatrixInnerProduct(U), coercivity='direct')
+            assert op.stability(None) < 0
+        op = ParametricGalerkinOperator(B, MatrixInnerProduct(U), stability='direct')
         with warnings.catch_warnings(record=True) as record:
             warnings.simplefilter('always')
-            assert op.coercivity(None) < 0
+            assert op.stability(None) > 0
         assert not any('coercive' in str(w.message) for w in record)
-
-    def test_custom_coercivity(self):
-        B, U = galerkin_case('symmetric-coercive')
-        op = ParametricGalerkinOperator(B, MatrixInnerProduct(U), coercivity=2.0)
-        assert op.coercivity(None) == 2.0
-        with pytest.raises(ValueError):
-            ParametricGalerkinOperator(B, MatrixInnerProduct(U), coercivity='foo')
 
     def test_flags_are_read_only(self):
         B, U = galerkin_case('symmetric-coercive')

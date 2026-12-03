@@ -103,7 +103,7 @@ class TestGreedy:
                 return 0.0 if np.allclose(mu, TRAIN[5]) else super().lower_bound(mu)
 
         rom = make_rom(problem)
-        rom._fom_stability_estimator = VanishingStability(rom.fom)
+        rom._stability_estimator = VanishingStability(rom.fom)
         _, _, idx = greedy_rbm(rom, TRAIN, N=2, tol=0.0, display=False)
         assert idx[1] == 5
 
@@ -116,7 +116,7 @@ class TestGreedy:
         np.random.seed(0)
         for _ in range(20):
             rom = make_rom(problem)
-            rom._fom_stability_estimator = VanishingStability(rom.fom)
+            rom._stability_estimator = VanishingStability(rom.fom)
             selected.add(greedy_rbm(rom, TRAIN, N=2, tol=0.0, display=False)[2][1])
         assert selected == {4, 5}
 
@@ -229,7 +229,7 @@ class TestPrimalDualGreedy:
         """The primal-dual output bound decays like the product of primal and dual residual."""
         primaldual_greedy_rbm(rom, TRAIN, N=3, tol=0.0, display=False)
         mu = TRAIN[7]
-        primal_only = rom._residual_evaluator.dual_norm(mu, rom.solve(mu)) * np.linalg.norm(rom.fom.l(mu)) / rom._fom_stability_estimator(mu)
+        primal_only = rom._residual_evaluator.dual_norm(mu, rom.solve(mu)) * np.linalg.norm(rom.fom.l(mu)) / rom._stability_estimator(mu)
         assert rom.output_error_bound(mu) < primal_only
 
     def test_single_iteration_with_display(self, rom, capsys):
@@ -288,9 +288,9 @@ class TestEstimatorUpdates:
 
     def test_greedy_shared_stability_updated_once(self):
         rom = make_rom(StationaryProblem())
-        assert rom._fom_output_estimator.stability is rom._fom_stability_estimator
+        assert rom._output_estimator.stability is rom._stability_estimator
         greedy_rbm(rom, TRAIN, N=3, tol=0.0, update_stability=True, update_output=True, display=False)
-        assert rom._fom_stability_estimator.n == 3 and rom._fom_continuity_estimator.n == 0
+        assert rom._stability_estimator.n == 3 and rom._continuity_estimator.n == 0
 
     @pytest.mark.parametrize("flags", [dict(update_LI_stability=True), dict(update_LE_continuity=True),
                                        dict(update_LI_stability=True, update_LE_continuity=True)])
@@ -305,5 +305,5 @@ class TestEstimatorUpdates:
     def test_primaldual_greedy_flags(self):
         rom = make_rom(StationaryProblem(), PrimalDualGalerkinFOM, PrimalDualGalerkinROM)
         primaldual_greedy_rbm(rom, TRAIN, N=2, tol=0.0, update_stability=True, display=False)
-        assert rom._fom_stability_estimator.n == 4  # primal and dual enrichment share the estimator
-        assert rom._fom_continuity_estimator.n == 0
+        assert rom._stability_estimator.n == 4  # primal and dual enrichment share the estimator
+        assert rom._continuity_estimator.n == 0

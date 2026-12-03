@@ -37,12 +37,12 @@ def greedy_rbm(
     N: int,
     tol: float = 1e-5,
     strong: bool | Sequence[Vector] = False,
+    use_output: bool = False,
     ortho: bool | InnerProduct[Mu] | Matrix = True,
     update_stability: bool = False,
     update_continuity: bool = False,
-    display: bool = True,
-    use_output: bool = False,
     update_output: bool = False,
+    display: bool = True,
     callback: Callable[[ROM[Mu], Mu, Vector], None] | None = None
 ) -> tuple[int, np.ndarray, np.ndarray]:
     """
@@ -59,18 +59,18 @@ def greedy_rbm(
             Error tolerance for stopping criterion.
         strong: 
             If True, use the true error (and thus compute the fom solutions for all parameters) (strong greedy). If False, use the online efficent error bound (weak greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``stong[i]`` should be the fom solution for ``mu_train[i]``.
+        use_output:
+            Use output error (estimate) instead od of state error (estimate).
         ortho: 
             If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
         update_stability:
             Whether to update the stability estimator of the reduced model in each iteration, see `ROM.update_estimators`. This is useful if the stability estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
         update_continuity:
             Whether to update the continuity estimator of the reduced model in each iteration, see `ROM.update_estimators`. This is useful if the continuity estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
-        display:
-            Whether to print information during the greedy procedure.
-        use_output:
-            Use output error (estimate) instead od of state error (estimate).
         update_output:
             Whether to update the output estimator of the reduced model in each iteration, see `ROM.update_estimators`. For `StabilityOutput`, this updates its stability estimator (only once, if it is also the stability estimator of the reduced model and ``update_stability`` is set).
+        display:
+            Whether to print information during the greedy procedure.
         callback: 
             Optional callback function invoked after each enrichment with signature ``(rom, mu, u_mu)``, where ``rom`` is the reduced model after enrichment, ``mu`` the parameter value of the last enrichment, and ``u_mu`` the corresponding FOM solution.
 

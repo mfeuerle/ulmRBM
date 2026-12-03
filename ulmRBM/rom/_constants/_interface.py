@@ -1,5 +1,5 @@
 """
-Interfaces for stability and continuity estimators for parametric operator constants.
+Interfaces for estimators of stability, continuity and residual-to-output constants.
 """
 
 from __future__ import annotations
@@ -9,15 +9,19 @@ __all__ = [
     'StabilityEstimator',
     'ContinuityEstimator',
     'EfficientConstantEstimator',
+    'OutputConstantEstimator',
 ]
 
 from abc import abstractmethod
-from typing import Generic
+from typing import Generic, TYPE_CHECKING
 
 import numpy as np
 
 from ulmRBM.core import Mu
 from ulmRBM.fom import ParametricOperator
+
+if TYPE_CHECKING:
+    from ulmRBM.fom import FOM
 
 class ConstantEstimator(Generic[Mu]):
     r"""
@@ -112,12 +116,7 @@ class StabilityEstimator(ConstantEstimator[Mu]):
         \frac{\sup_{v \in V \setminus \{0\}} |\langle B(\mu)u, v \rangle_{V'\times V}|}
         {\|u\|_U\,\|v\|_V}.
 
-    For Galerkin problems, where :math:`U = V`, this reduces to the coercivity
-    constant 
-    
-    .. math::
-        \sigma(\mu) = \inf_{u \in U \setminus \{0\}}
-        \frac{|\langle B(\mu)u, u \rangle_{U'\times U}|}{\|u\|_U^2}.
+    For Galerkin operators flagged ``coercive``, it is the coercivity constant instead, see `ParametricGalerkinOperator`.
 
     Subclasses only need to implement :meth:`lower_bound`; the default
     :meth:`__call__` returns that lower bound.
@@ -268,3 +267,69 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
     
 
 
+class OutputConstantEstimator(ConstantEstimator[Mu]):
+    r"""
+    Base class for upper-bound estimators of the residual-to-output constant.
+
+    For a `FOM` with system matrix :math:`B(\mu)` and output functional :math:`l(\mu)`, the
+    residual-to-output constant is defined by
+
+    .. math::
+        c_l(\mu) = \sup_{u \in U \setminus \{0\}} \frac{|l(\mu) u|}{\|B(\mu) u\|_{V'}}
+                 = \|B(\mu)^{-T} l(\mu)^T\|_V.
+
+    It does not depend on the trial space norm and yields the output error bound
+
+    .. math::
+        |s(\mu) - s_N(\mu)| \leq c_l(\mu) \|r(\mu)\|_{V'},
+
+    see `ROM.output_error_bound`. For several outputs, i.e. :math:`l(\mu) \in \mathbb{R}^{p \times n}`,
+    the constant is computed for each output separately.
+
+    In contrast to the other estimators, :attr:`B` is the full-order model (and not only its operator),
+    as the output functional is required. Subclasses only need to implement :meth:`upper_bound`; the
+    default :meth:`__call__` returns that upper bound.
+    """
+
+    B: FOM[Mu]
+    """The full-order model whose residual-to-output constant is estimated."""
+
+    def __init__(self, fom: FOM[Mu]):
+        r"""
+        Args:
+            fom:
+                Full-order model with output functional ``fom.l``.
+        """
+        if fom.l is None:
+            raise ValueError("The full-order model has no output functional.")
+        super().__init__(fom)
+
+    @abstractmethod
+    def upper_bound(self, mu: Mu) -> float | np.ndarray:
+        r"""
+        Upper bound for the residual-to-output constant :math:`c_l(\mu)`.
+
+        Args:
+            mu:
+                Parameter value :math:`\mu`.
+
+        Returns:
+            Upper bound :math:`c_{l,\text{UB}}(\mu)`, a float for a single output (``fom.l(mu)`` is a vector)
+            and an array of shape ``(p,)`` for ``p`` outputs.
+        """
+        ...
+
+    def __call__(self, mu: Mu) -> float | np.ndarray:
+        rf"""{OutputConstantEstimator.upper_bound.__doc__}"""
+        return self.upper_bound(mu)
+
+    def _bind_stability(self, stability: StabilityEstimator[Mu] | None):
+        r"""
+        Called by the `ROM` on construction with its stability estimator. Does nothing by default.
+        """
+        pass
+
+    @staticmethod
+    def _per_output(value: np.ndarray, l: np.ndarray) -> float | np.ndarray:
+        r"""Return a float for a single output functional (``l.ndim == 1``), otherwise the array."""
+        return float(np.reshape(value, -1)[0]) if l.ndim == 1 else np.reshape(value, -1)

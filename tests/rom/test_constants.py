@@ -40,7 +40,7 @@ def problem(kind):
 @pytest.fixture
 def operator(problem, kind):
     if problem.galerkin:
-        return ParametricGalerkinOperator(problem.B, problem.U, stability='direct', continuity='direct', coercivity='direct',
+        return ParametricGalerkinOperator(problem.B, problem.U, stability='direct', continuity='direct',
                                           coercive=kind == 'galerkin')
     return ParametricOperator(problem.B, problem.U, problem.V, stability='direct', continuity='direct')
 
@@ -54,7 +54,7 @@ def nonsymmetric_operator(coercive: bool):
         S = rng.standard_normal((problem.n, problem.n))
         terms.append(problem.G @ (np.diag(s_q) + 0.3 * (S - S.T)) @ problem.G.T)
     B = AffineLinear(THETA, terms)
-    op = ParametricGalerkinOperator(B, problem.U, stability='direct', continuity='direct', coercivity='direct', coercive=coercive)
+    op = ParametricGalerkinOperator(B, problem.U, stability='direct', continuity='direct', coercive=coercive)
     return op, problem
 
 
@@ -516,20 +516,13 @@ class TestNaturalNormSCM:
 class TestNaturalNormSCMStability(OfflineEstimatorContract):
     constant = 'stability'
 
-    @pytest.fixture
-    def operator(self, operator):
-        if isinstance(operator, ParametricGalerkinOperator) and operator.coercive:
-            pytest.skip("The natural-norm SCM rejects coercive operators.")
-        return operator
-
     def make(self, operator):
         return NaturalNormSCMStability(operator, neighbors=None, eigenvalues='direct')
 
-    def test_rejects_coercive_operators(self, problem):
-        if not problem.galerkin:
-            pytest.skip("only Galerkin operators can be coercive")
+    def test_rejects_nonsymmetric_coercive_operators(self):
+        op, _ = nonsymmetric_operator(coercive=True)
         with pytest.raises(ValueError, match="coercive"):
-            NaturalNormSCMStability(ParametricGalerkinOperator(problem.B, problem.U, coercive=True))
+            NaturalNormSCMStability(op)
 
     def test_nonsymmetric_galerkin(self):
         op, _ = nonsymmetric_operator(coercive=False)

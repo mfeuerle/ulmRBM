@@ -336,7 +336,7 @@ class NaturalNormSCMStability(_NaturalNormEstimator[Mu], StabilityEstimator[Mu])
 
     The upper bound is :math:`\beta(\mu) \leq \min_k \|B(\mu) w_k\|_{V'} / \|w_k\|_U` with the inf-sup eigenfunctions :math:`w_k` of the anchors.
 
-    The inf-sup constants :math:`\beta(\bar\mu_k)` are only computed for anchors added by :meth:`update` of this estimator or by :meth:`setup`, i.e. anchors added to a shared core by other estimators are not used until :meth:`setup` is called. For Galerkin operators, the inf-sup constant is estimated (with :math:`V = U`); operators marked as ``coercive`` are rejected, see `SCMStability` instead.
+    The inf-sup constants :math:`\beta(\bar\mu_k)` are only computed for anchors added by :meth:`update` of this estimator or by :meth:`setup`, i.e. anchors added to a shared core by other estimators are not used until :meth:`setup` is called. For Galerkin operators, the inf-sup constant is estimated (with :math:`V = U`); ``coercive`` operators are only supported if they are ``symmetric`` (then the coercivity and inf-sup constant coincide), see `SCMStability` otherwise.
     """
 
     def __init__(self, B: ParametricOperator[Mu] | NaturalNormSCM[Mu], **kwargs):
@@ -350,9 +350,9 @@ class NaturalNormSCMStability(_NaturalNormEstimator[Mu], StabilityEstimator[Mu])
         super().__init__(B, **kwargs)
         if self.B.U.is_parametric:
             raise ValueError("NaturalNormSCMStability requires a parameter-independent trial space inner product.")
-        if isinstance(self.B, ParametricGalerkinOperator) and self.B.coercive:
-            raise ValueError("NaturalNormSCMStability estimates the inf-sup constant, but this operator is marked coercive=True. "
-                             "Use SCMStability for coercivity-based bounds, or coercive=False for inf-sup-based bounds.")
+        if isinstance(self.B, ParametricGalerkinOperator) and self.B.coercive and not self.B.symmetric:
+            raise ValueError("NaturalNormSCMStability estimates the inf-sup constant, which differs from the stability (coercivity) constant "
+                             "of non-symmetric coercive operators. Use SCMStability, or coercive=False for inf-sup-based bounds.")
 
     def _anchor_value(self, k: int):
         beta, w = self.B.stability(self.core._anchors[k].mu, eigenvector=True)
