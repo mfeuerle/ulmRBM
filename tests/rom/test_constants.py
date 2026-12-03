@@ -8,12 +8,14 @@ positive semi-definite with positive coefficients, which is the assumption of th
 import numpy as np
 import pytest
 
-from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
+from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator, FOM, GalerkinFOM
 from ulmRBM.rom import (
-    StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator,
+    StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator, OutputConstantEstimator,
     ExactStability, ExactContinuity, ThetaStability, ThetaContinuity, SCMStability, SCMContinuity,
-    greedy_constant_estimator,
+    ExactOutput, StabilityOutput, greedy_constant_estimator,
 )
+from ulmRBM.solver import DirectSolver
+from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import EuclideanInnerProduct
 from tests.problems import StationaryProblem, parameter_grid, THETA
@@ -307,3 +309,100 @@ class TestGreedyConstantEstimator(RequiresCoerciveGalerkin):
         calls = []
         greedy_constant_estimator(ThetaStability(operator), TRAIN, N=3, tol=0.0, callback=lambda est, mu: calls.append(mu))
         assert len(calls) == 3
+
+
+def make_fom(problem, l=None, U=None):
+    """Full-order model of ``problem`` with analytic stability constant."""
+    kwargs = dict(l=problem.l if l is None else l, stability=lambda mu, B: problem.stability(mu), solver=DirectSolver())
+    U = problem.U if U is None else U
+    if problem.galerkin:
+        return GalerkinFOM(problem.B, problem.f, U, **kwargs)
+    return FOM(problem.B, problem.f, U, problem.V, **kwargs)
+
+
+class TestOutputEstimators:
+    r"""Residual-to-output constant :math:`c_l(\mu) = \|B(\mu)^{-T} l(\mu)^T\|_V \leq \|l(\mu)\|_{U'} / \beta(\mu)`."""
+
+    def exact(self, problem, mu):
+        z = np.linalg.solve(problem.B_dense(mu).T, problem.l_dense(mu))
+        return np.sqrt(z @ problem.MV @ z)
+
+    def dual_norm_l(self, problem, mu):
+        l = problem.l_dense(mu)
+        return np.sqrt(l @ np.linalg.solve(problem.MU, l))
+
+    def test_exact_output(self, problem):
+        estimator = ExactOutput(make_fom(problem))
+        assert isinstance(estimator, OutputConstantEstimator) and isinstance(estimator, EfficientConstantEstimator)
+        for mu in TEST:
+            np.testing.assert_allclose(estimator(mu), self.exact(problem, mu), rtol=1e-10)
+            assert estimator.lower_bound(mu) == estimator.upper_bound(mu) == estimator(mu)
+            assert isinstance(estimator(mu), float)
+        assert estimator.error_bound(TEST[0]) == 0.0
+
+    @pytest.mark.parametrize("estimator_class", [ExactOutput, StabilityOutput])
+    def test_multiple_outputs(self, problem, estimator_class):
+        r"""For :math:`l(\mu) \in \mathbb{R}^{n \times p}`, the constant is evaluated for each output separately."""
+        l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        l1 = AffineLinear(problem.l.theta, [2 * l_q + 1 for l_q in problem.l_terms])
+        fom, fom1, fom2 = make_fom(problem), make_fom(problem, l=l1), make_fom(problem, l=l2)
+        estimators = [estimator_class(f) for f in (fom, fom1, fom2)]
+        if estimator_class is StabilityOutput:
+            for estimator, f in zip(estimators, (fom, fom1, fom2)):
+                estimator._bind_stability(ExactStability(f))
+        for mu in TEST[:3]:
+            value = estimators[2](mu)
+            assert value.shape == (2,)
+            np.testing.assert_allclose(value, [estimators[0](mu), estimators[1](mu)], rtol=1e-10)
+
+    def test_stability_output(self, problem):
+        fom = make_fom(problem)
+        estimator = StabilityOutput(fom, ExactStability(fom))
+        assert estimator.online_efficient
+        for mu in TEST:
+            np.testing.assert_allclose(estimator.dual_norm_output(mu), self.dual_norm_l(problem, mu), rtol=1e-10)
+            np.testing.assert_allclose(estimator(mu), self.dual_norm_l(problem, mu) / problem.stability(mu), rtol=1e-10)
+            assert estimator(mu) == estimator.upper_bound(mu)
+
+    def test_stability_output_bounds_exact_output(self, problem):
+        fom = make_fom(problem)
+        exact, stab = ExactOutput(fom), StabilityOutput(fom, ExactStability(fom))
+        for mu in TEST:
+            assert exact(mu) <= stab(mu) * (1 + 1e-10)
+
+    def test_stability_output_parametric_inner_product(self, problem):
+        """Falls back to the non-efficient evaluation of the dual norm."""
+        U = MatrixInnerProduct(AffineLinear([lambda mu: mu[0], 1.0], [problem.MU, problem.MU]), solver=DirectSolver())
+        fom = make_fom(problem, U=U)
+        with pytest.warns(UserWarning, match="not online-efficient"):
+            estimator = StabilityOutput(fom)
+        assert not estimator.online_efficient
+        for mu in TEST[:3]:
+            np.testing.assert_allclose(estimator.dual_norm_output(mu), self.dual_norm_l(problem, mu) / np.sqrt(1 + mu[0]), rtol=1e-10)
+
+    def test_stability_output_requires_stability(self, problem):
+        fom = make_fom(problem)
+        estimator = StabilityOutput(fom)
+        with pytest.raises(ValueError, match="stability estimator"):
+            estimator(TEST[0])
+        with pytest.raises(ValueError, match="stability estimator"):
+            estimator._bind_stability(None)
+        with pytest.raises(ValueError):
+            StabilityOutput(fom, ExactStability(make_fom(problem)))
+
+    def test_bind_stability_keeps_explicit_estimator(self, problem):
+        fom = make_fom(problem)
+        own, other = ExactStability(fom), ExactStability(fom)
+        estimator = StabilityOutput(fom, own)
+        estimator._bind_stability(other)
+        assert estimator.stability is own
+        estimator = StabilityOutput(fom)
+        estimator._bind_stability(other)
+        assert estimator.stability is other
+
+    @pytest.mark.parametrize("estimator_class", [ExactOutput, StabilityOutput])
+    def test_requires_output_functional(self, problem, estimator_class):
+        fom = make_fom(problem)
+        fom.l = None
+        with pytest.raises(ValueError, match="output functional"):
+            estimator_class(fom)

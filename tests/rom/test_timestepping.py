@@ -129,3 +129,15 @@ def test_output(full_rom, fom):
 def test_empty_rom_has_no_operators(fom):
     rom = make_rom(fom)
     assert rom.LI is None and rom.LE is None and rom.l is None
+
+
+def test_estimators_are_optional(fom):
+    rom = StationaryTimeSteppingGalerkinROM(fom, residual='full')
+    rom.add_basis(fom.solve(SNAPSHOT_MU).u[:, [2, -1]])
+    rom.solve(MUS[0])
+    with pytest.raises(ValueError, match="stability estimator"):
+        rom.error_bound(MUS[0])
+    rom = StationaryTimeSteppingGalerkinROM(fom, ExactStability(fom.LI), residual='full')
+    rom.add_basis(fom.solve(SNAPSHOT_MU).u[:, [2, -1]])
+    with pytest.raises(ValueError, match="continuity estimator"):
+        rom.error_bound(MUS[0])

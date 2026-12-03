@@ -22,7 +22,7 @@ from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
-from ._constants import StabilityEstimator, ContinuityEstimator, ExactStability, ExactContinuity, EfficientConstantEstimator
+from ._constants import StabilityEstimator, ContinuityEstimator, OutputConstantEstimator
 from ._residuals import ResidualNormEvaluator, AffineResidualNormEvaluator, FullResidualNormEvaluator
 
 def _primal_dual_pair(value, message: str) -> list:
@@ -74,10 +74,12 @@ class ROM(FOM[Mu]):
     _f: AffineLinear[Mu, Vector] | None = None
     _l: AffineLinear[Mu, Matrix] | None = None
     
-    _fom_stability_estimator: StabilityEstimator[Mu]
+    _fom_stability_estimator: StabilityEstimator[Mu] | None
     r"""Estimator :math:`\beta_{\text{LB}}(\mu)` for the FOM stability constant, required for error estimation."""
-    _fom_continuity_estimator: ContinuityEstimator[Mu]
+    _fom_continuity_estimator: ContinuityEstimator[Mu] | None
     r"""Estimator :math:`\gamma_{\text{UB}}(\mu)` for the FOM continuity constant."""
+    _fom_output_estimator: OutputConstantEstimator[Mu] | None
+    r"""Estimator :math:`c_{l,\text{UB}}(\mu)` for the FOM residual-to-output constant, required for output error estimation."""
     _residual_evaluator: ResidualNormEvaluator[Mu]
     r"""Evaluator for the dual norm of the residual, required for error estimation."""
     
@@ -133,19 +135,20 @@ class ROM(FOM[Mu]):
     
     def __init__(self, 
                  fom: FOM[Mu] | GalerkinFOM[Mu],
-                 stability: StabilityEstimator[Mu],
-                 continuity: ContinuityEstimator[Mu] = None,
+                 stability: StabilityEstimator[Mu] | None = None,
+                 continuity: ContinuityEstimator[Mu] | None = None,
                  trial2test: Callable[[Vector], AffineLinear[Mu, Vector]] = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
-                 residual: None | str = None):
+                 residual: None | str = None,
+                 output: OutputConstantEstimator[Mu] | None = None):
         r"""
         Args:
             fom:
                 Full-order model to reduce.
             stability:
-                Estimator for the FOM stability constant. Required for online-efficient residual-based error bounds, see `error_bound` and `error_bounds` (expept for ``alb``).
+                Estimator for the FOM stability constant. Required for the error bounds ``aub``, ``rub`` and ``rlb``, see `error_bound` and `error_bounds`.
             continuity:
-                Estimator for the FOM continuity constant. Not required for `error_bound`, but for all other online-efficient error bounds, see `error_bounds` (exept for ``aub``). Provide an online-efficient implementation if you want to use any of thes error bounds in an online efficient way. If ``None``, defaults to `ExactContinuity`.
+                Estimator for the FOM continuity constant. Required for the error bounds ``alb``, ``rub`` and ``rlb``, see `error_bounds`.
             trial2test:
                 Trial-to-Test operator :math:`T(\mu)` to define the test space basis via :math:`V_N(\mu) = T(\mu) U_N`. If ``None`` and the test space inner product of ``fom`` is parameter independent, defaults to the supremizing operator of the full-order model (which always yields a well-posed reduced model), otherwise the user has to provide a custom operator.
             solver:
@@ -153,9 +156,12 @@ class ROM(FOM[Mu]):
             residual: 
                 Method to evaluate the residual; takes values ``'affine'`` or ``'full'``.
                 Required for residual-based error bounds, see `error_bound` and `error_bounds`. The option ``'affine'`` is only applicable if the test space inner product is parameter independent. This method exploits the affine structure of the problem and thus is online-efficent. The option ``'full'`` is a fall back that delegates all calculations to the full-order model and is thus not online-efficient. If ``None``, defaults to ``'affine'`` if possible, otherwise ``'full'``.
+            output:
+                Estimator for the FOM residual-to-output constant, e.g. `StabilityOutput` or `ExactOutput`. Required for `output_error_bound`. A `StabilityOutput` without own stability estimator uses ``stability``.
+        
+        All estimators are optional. Requesting an error bound whose estimator is missing raises a ``ValueError``.
         """
         
-        if continuity is None: continuity = ExactContinuity(fom)
         if trial2test is None: trial2test = fom.supremizer
         if solver is None: solver = DirectSolver()
         
@@ -166,14 +172,16 @@ class ROM(FOM[Mu]):
             else:
                 residual = 'affine'
         
-        if stability.B is not fom:
-            raise ValueError("The fom of the stability estimator does not match the fom of the reduced order model.")
-        if continuity.B is not fom:
-            raise ValueError("The fom of the continuity estimator does not match the fom of the reduced order model.")
+        for name, estimator in [('stability', stability), ('continuity', continuity), ('output', output)]:
+            if estimator is not None and estimator.B is not fom:
+                raise ValueError(f"The fom of the {name} estimator does not match the fom of the reduced order model.")
+        if output is not None:
+            output._bind_stability(stability)
         
         self.fom = fom
         self._fom_stability_estimator  = stability
         self._fom_continuity_estimator = continuity
+        self._fom_output_estimator     = output
         self._solver = solver
         self._trial2test = trial2test
             
@@ -184,6 +192,12 @@ class ROM(FOM[Mu]):
         else:
             raise ValueError("Invalid option for 'residual'. Must be either 'affine' or 'full' or None.")
         
+    @staticmethod
+    def _require(estimator, name: str, purpose: str):
+        r"""Return ``estimator`` or raise a ``ValueError`` if it is missing."""
+        if estimator is None:
+            raise ValueError(f"The {purpose} requires the {name} estimator, but none was given to the reduced-order model.")
+        return estimator
     
     def _mark_for_assembly(self, U: bool = False, V: bool = False):
         r"""Mark components of the reduced-order model for (re)assembly.
@@ -384,13 +398,13 @@ class ROM(FOM[Mu]):
             u:
                 Reduced-order solution vector :math:`(N,)`. If ``None``, computed via :meth:`solve`.
             aub:
-                If ``True``, compute the absolute upper bound.
+                If ``True``, compute the absolute upper bound (requires a stability estimator).
             rub:
-                If ``True``, compute the relative upper bound.
+                If ``True``, compute the relative upper bound (requires a stability and a continuity estimator).
             alb:
-                If ``True``, compute the absolute lower bound (only available if the continuity estimator is a `EfficientConstantEstimator`).
+                If ``True``, compute the absolute lower bound (requires a continuity estimator).
             rlb:
-                If ``True``, compute the relative lower bound (only available if the stability and continuity estimator are `EfficientConstantEstimator`).
+                If ``True``, compute the relative lower bound (requires a stability and a continuity estimator).
         
         Returns:
             Dictionary containing the computed error bounds. The keys are 'aub', 'rub', 'alb' and 'rlb' for each requested bound.
@@ -400,9 +414,9 @@ class ROM(FOM[Mu]):
         """
             
         if aub or rub or rlb:
-            beta_LB = self._fom_stability_estimator.lower_bound(mu)
+            beta_LB = self._require(self._fom_stability_estimator, 'stability', 'requested error bound').lower_bound(mu)
         if alb or rub or rlb:
-            gamma_UB = self._fom_continuity_estimator.upper_bound(mu)
+            gamma_UB = self._require(self._fom_continuity_estimator, 'continuity', 'requested error bound').upper_bound(mu)
             
         if rlb or rub:
             f = self._residual_evaluator.dual_norm_rhs(mu)
@@ -443,9 +457,9 @@ class ROM(FOM[Mu]):
         Computes the error bound
         
         .. math::
-            |l(\mu) u(\mu) - l_N(\mu) u_N(\mu)| \leq \|l(\mu)\|_{U'} \frac{\|r(\mu)\|_{V'}}{\sigma_{\text{LB}}(\mu)}
+            |l(\mu) u(\mu) - l_N(\mu) u_N(\mu)| \leq c_{l,\text{UB}}(\mu) \|r(\mu)\|_{V'}
             
-        where :math:`r(\mu) = f(\mu) - B(\mu) U_N u_N(\mu)` is the residual and :math:`\sigma_{\text{LB}}(\mu)` is a lower bound for the stability constant of the full-order model.
+        where :math:`r(\mu) = f(\mu) - B(\mu) U_N u_N(\mu)` is the residual and :math:`c_{l,\text{UB}}(\mu)` is an upper bound of the residual-to-output constant given by the output estimator, see `OutputConstantEstimator`. Requires an output estimator.
         
         .. note::
             For an better error bound, consider `PrimalDualROM` / `PrimalDualGalerkinROM`.
@@ -457,9 +471,11 @@ class ROM(FOM[Mu]):
                 Reduced-order solution vector :math:`(N,)`. If ``None``, computed via :meth:`solve`.
                 
         Returns:
-            Guaranteed upper bound of the output error.
+            Guaranteed upper bound of the output error (per output).
         """
-        return self._residual_evaluator.dual_norm_output(mu) * self.error_bound(mu, u)
+        c_l = self._require(self._fom_output_estimator, 'output', 'output error bound').upper_bound(mu)
+        if u is None: u = self.solve(mu)
+        return c_l * self._residual_evaluator.dual_norm(mu, u)
 
 
 class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
@@ -486,27 +502,30 @@ class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
     
     def __init__(self, 
                  fom: GalerkinFOM[Mu],
-                 stability: StabilityEstimator[Mu],
-                 continuity: ContinuityEstimator[Mu] = None,
+                 stability: StabilityEstimator[Mu] | None = None,
+                 continuity: ContinuityEstimator[Mu] | None = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
-                 residual: None | str = None):
+                 residual: None | str = None,
+                 output: OutputConstantEstimator[Mu] | None = None):
         r"""
         Args:
             fom:
                 Full-order model to reduce.
             stability:
-                Estimator for the FOM stability constant. Required for online-efficient residual-based error bounds, see `error_bound` and `error_bounds` (expept for ``alb``).
+                Estimator for the FOM stability constant. Required for the error bounds ``aub``, ``rub`` and ``rlb``, see `error_bound` and `error_bounds`.
             continuity:
-                Estimator for the FOM continuity constant. Not required for `error_bound`, but for all other online-efficient error bounds, see `error_bounds` (exept for ``aub``). Provide an online-efficient implementation if you want to use any of thes error bounds in an online efficient way. If ``None``, defaults to `ExactContinuity`.
+                Estimator for the FOM continuity constant. Required for the error bounds ``alb``, ``rub`` and ``rlb``, see `error_bounds`.
             solver:
                 Solver for the reduced linear system. Defaults to :class:`DirectSolver`.
             residual: 'affine' or 'full' or None
                 Method to evaluate the residual. Required for online-efficient residual-based error bounds, see `error_bound` and `error_bounds`. The option 'affine' is only applicable if the test space inner product is parameter independent. This method exploits the affine structure of the problem is thus online-efficent. The option 'full' is a fall back that delegates all calculations to the full-order model and is thus not online-efficient. If ``None``, defaults to 'affine' if the FOM test space inner product is parameter independent and to 'full' otherwise.
+            output:
+                Estimator for the FOM residual-to-output constant. Required for `output_error_bound`, see `ROM`.
         """
         if not isinstance(fom, GalerkinFOM):
             raise ValueError("The FOM must be a GalerkinFOM for a GalerkinROM.")
         trial2test = lambda basis: wrap_affinelinear(basis)
-        ROM.__init__(self, fom, stability, continuity, trial2test, solver, residual)
+        ROM.__init__(self, fom, stability, continuity, trial2test, solver, residual, output)
         
     def _mark_for_assembly(self, U = False, V = False):
         super()._mark_for_assembly(U, U)
@@ -537,7 +556,7 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
     def __init__(self, 
                  fom: PrimalDualFOM[Mu],
                  stability: StabilityEstimator[Mu],
-                 continuity: ContinuityEstimator[Mu] = None,
+                 continuity: ContinuityEstimator[Mu] | None = None,
                  primal_trial2test: Callable[[Vector], AffineLinear[Mu, Vector]] = None,
                  dual_trial2test: Callable[[Vector], AffineLinear[Mu, Vector]] = None,
                  solver: list[Solver | Callable[[Matrix, Vector, Vector|None], Vector]] | Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
@@ -567,7 +586,7 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         super().__init__(fom, stability, continuity, primal_trial2test, solver[0], residual[0])
         
         if _dual is None:
-            dual = PrimalDualROM(fom.dual, ExactStability(fom.dual), ExactContinuity(fom.dual), dual_trial2test, None, solver[1], residual[1], _dual=self)
+            dual = PrimalDualROM(fom.dual, None, None, dual_trial2test, None, solver[1], residual[1], _dual=self)
             dual._fom_stability_estimator  = self._fom_stability_estimator
             dual._fom_continuity_estimator = self._fom_continuity_estimator
         else:
@@ -609,7 +628,7 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
     def output_error_bound(self: PrimalDualROM[Mu], mu: Mu, u: Vector = None, z: Vector = None) -> float:
         if u is None: u = self.solve(mu)
         if z is None: z = self.dual.solve(mu)
-        sigma = self._fom_stability_estimator.lower_bound(mu)
+        sigma = self._require(self._fom_stability_estimator, 'stability', 'output error bound').lower_bound(mu)
         r_primal = self._residual_evaluator.dual_norm(mu, u)
         r_dual = self.dual._residual_evaluator.dual_norm(mu, z)
         return r_primal * r_dual / sigma
@@ -625,7 +644,7 @@ class PrimalDualGalerkinROM(GalerkinROM[Mu], PrimalDualROM[Mu]):
     def __init__(self, 
                  fom: PrimalDualGalerkinFOM[Mu],
                  stability: StabilityEstimator[Mu],
-                 continuity: ContinuityEstimator[Mu] = None,
+                 continuity: ContinuityEstimator[Mu] | None = None,
                  solver: list[Solver | Callable[[Matrix, Vector, Vector|None], Vector]] | Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
                  residual: list[None | str] | None | str = None,
                  _dual: PrimalDualGalerkinROM[Mu] = None):
@@ -649,7 +668,7 @@ class PrimalDualGalerkinROM(GalerkinROM[Mu], PrimalDualROM[Mu]):
         super().__init__(fom, stability, continuity, solver[0], residual[0])
         
         if _dual is None:
-            dual = PrimalDualGalerkinROM(fom.dual, ExactStability(fom.dual), ExactContinuity(fom.dual), solver[1], residual[1], _dual=self)
+            dual = PrimalDualGalerkinROM(fom.dual, None, None, solver[1], residual[1], _dual=self)
             dual._fom_stability_estimator  = self._fom_stability_estimator
             dual._fom_continuity_estimator = self._fom_continuity_estimator
         else:

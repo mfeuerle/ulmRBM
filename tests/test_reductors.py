@@ -7,8 +7,8 @@ constructed bases and the (estimated) error after termination on the training se
 import numpy as np
 import pytest
 
-from ulmRBM.fom import GalerkinFOM, FOM, PrimalDualGalerkinFOM
-from ulmRBM.rom import GalerkinROM, ROM, PrimalDualGalerkinROM, StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity
+from ulmRBM.fom import GalerkinFOM, FOM, PrimalDualFOM, PrimalDualGalerkinFOM
+from ulmRBM.rom import GalerkinROM, ROM, PrimalDualGalerkinROM, StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity, StabilityOutput
 from ulmRBM.reductors import greedy_rbm, pod_rbm, pod_greedy_rbm, primaldual_greedy_rbm
 from ulmRBM.affine import wrap_affinelinear
 from ulmRBM.solver import DirectSolver
@@ -28,9 +28,14 @@ def make_rom(problem, fom_class=None, rom_class=None):
     kwargs = dict(l=problem.l, stability='direct', continuity='direct', solver=DirectSolver())
     if problem.galerkin:
         fom = (fom_class or GalerkinFOM)(problem.B, problem.f, problem.U, coercive=True, **kwargs)
-        return (rom_class or GalerkinROM)(fom, ExactStability(fom), ExactContinuity(fom))
-    fom = (fom_class or FOM)(problem.B, problem.f, problem.U, problem.V, **kwargs)
-    return (rom_class or ROM)(fom, ExactStability(fom), ExactContinuity(fom))
+        rom_class = rom_class or GalerkinROM
+    else:
+        fom = (fom_class or FOM)(problem.B, problem.f, problem.U, problem.V, **kwargs)
+        rom_class = rom_class or ROM
+    estimators = dict(stability=ExactStability(fom), continuity=ExactContinuity(fom))
+    if not isinstance(fom, PrimalDualFOM):
+        estimators['output'] = StabilityOutput(fom)
+    return rom_class(fom, **estimators)
 
 
 class TestGreedy:

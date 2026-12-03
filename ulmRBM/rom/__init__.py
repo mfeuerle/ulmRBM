@@ -70,6 +70,17 @@ Online-efficient estimators.
     
     SCMStability
     SCMContinuity
+
+Output Estimators
+~~~~~~~~~~~~~~~~~
+Estimators for the residual-to-output constant used by `ROM.output_error_bound`.
+
+.. autosummary::
+    :toctree: generated/
+    
+    OutputConstantEstimator
+    ExactOutput
+    StabilityOutput
 """
 
 from ._constants import *

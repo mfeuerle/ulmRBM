@@ -38,8 +38,8 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
     """:math:`(n,N)` trial space basis matrix, where :math:`N` is the dimension of the reduced trial space."""
     
     _residual_evaluator: TimeSteppingResidualNormEvaluator[Mu]
-    _LI_stability_estimator: StabilityEstimator[Mu]
-    _LE_continuity_estimator: ContinuityEstimator[Mu]
+    _LI_stability_estimator: StabilityEstimator[Mu] | None
+    _LE_continuity_estimator: ContinuityEstimator[Mu] | None
     
     _W_basis: Vector | None = None
     
@@ -106,8 +106,8 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
         return 0 if self.W_basis is None else self.W_basis.shape[1]
 
     def __init__(self, fom: StationaryTimeSteppingGalerkinFOM[Mu],
-                 LI_stability: StabilityEstimator[Mu],
-                 LE_continuity: ContinuityEstimator[Mu],
+                 LI_stability: StabilityEstimator[Mu] | None = None,
+                 LE_continuity: ContinuityEstimator[Mu] | None = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None,
                  residual: None | str = None):
         r"""
@@ -115,9 +115,9 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
             fom:
                 Full-order model for which to construct the reduced-order model.
             LI_stability:
-                Stability estimator for the implicit operator ``fom.LI``.
+                Stability estimator for the implicit operator ``fom.LI``. Required for `error_bound`.
             LE_continuity:
-                Continuity estimator for the explicit operator ``fom.LE``.
+                Continuity estimator for the explicit operator ``fom.LE``. Required for `error_bound`.
             solver:
                 Solver for the implicit operations. Defaults to a direct solver with factorization.
             residual: 
@@ -135,9 +135,9 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
             else:
                 residual = 'affine'
         
-        if LI_stability.B is not fom.LI:
+        if LI_stability is not None and LI_stability.B is not fom.LI:
             raise ValueError("The stability estimator does not match the implicit operator.")
-        if LE_continuity.B is not fom.LE:
+        if LE_continuity is not None and LE_continuity.B is not fom.LE:
             raise ValueError("The continuity estimator does not match the explicit operator.")
         
         self.fom = fom
@@ -306,6 +306,10 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
         """
         if u is None: u = self.solve(mu)
         
+        if self._LI_stability_estimator is None:
+            raise ValueError("The error bound requires a stability estimator for LI, but none was given to the reduced-order model.")
+        if self._LE_continuity_estimator is None:
+            raise ValueError("The error bound requires a continuity estimator for LE, but none was given to the reduced-order model.")
         I_stability = self._LI_stability_estimator(mu)
         E_continuity = self._LE_continuity_estimator(mu)
         r = self._residual_evaluator.dual_norm(mu, u)
