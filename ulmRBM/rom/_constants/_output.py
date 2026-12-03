@@ -189,4 +189,8 @@ class StabilityOutput(OutputConstantEstimator[Mu]):
     def upper_bound(self, mu: Mu) -> float | np.ndarray:
         if self.stability is None:
             raise ValueError("StabilityOutput has no stability estimator: pass one to StabilityOutput or to the ROM.")
-        return self.dual_norm_output(mu) / self.stability.lower_bound(mu)
+        beta = self.stability.lower_bound(mu)
+        value = self.dual_norm_output(mu)
+        if beta <= 0:  # no positive lower bound of the stability constant, no bound
+            return value * np.inf if isinstance(value, np.ndarray) else np.inf
+        return value / beta

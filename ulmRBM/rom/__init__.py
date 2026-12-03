@@ -71,6 +71,17 @@ Online-efficient estimators.
     SCMStability
     SCMContinuity
 
+Natural-Norm SCM
+~~~~~~~~~~~~~~~~
+Online-efficient estimators based on local natural norms around anchor parameters, which can share one `NaturalNormSCM`.
+
+.. autosummary::
+    :toctree: generated/
+    
+    NaturalNormSCM
+    NaturalNormSCMStability
+    NaturalNormSCMOutput
+
 Output Estimators
 ~~~~~~~~~~~~~~~~~
 Estimators for the residual-to-output constant used by `ROM.output_error_bound`.
