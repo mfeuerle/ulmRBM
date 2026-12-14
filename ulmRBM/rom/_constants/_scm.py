@@ -14,7 +14,7 @@ from warnings import warn
 
 import numpy as np
 from scipy.optimize import linprog
-from scipy.linalg import eigvalsh
+from scipy.linalg import eigh
 from scipy.sparse.linalg import eigsh, LinearOperator, aslinearoperator, onenormest
 
 from ulmRBM.core import Mu, NO_MU
@@ -41,8 +41,8 @@ def _nearest_neighbors(mu: Mu, mus: list[Mu], M: int, dist: Callable[[Mu, list[M
     return np.argsort(dist(mu, mus))[:M]
 
 
-def _extreme_eigenvalues(A, M, Minv, method: str, eigsh_options: dict, semidefinite: bool = False) -> np.ndarray:
-    r"""Smallest and largest eigenvalue of :math:`Av = \lambda Mv`.
+def _extreme_eigenpairs(A, M, Minv, method: str, eigsh_options: dict, semidefinite: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    r"""Smallest and largest eigenvalue of :math:`Av = \lambda Mv` and the corresponding eigenvectors.
     
     Args:
         A:
@@ -52,29 +52,35 @@ def _extreme_eigenvalues(A, M, Minv, method: str, eigsh_options: dict, semidefin
         Minv:
             Inverse of ``M``, only used for ``'iterative'``.
         method:
-            ``'direct'`` (dense `scipy.linalg.eigvalsh`) or ``'iterative'`` (`scipy.sparse.linalg.eigsh`).
+            ``'direct'`` (dense `scipy.linalg.eigh`) or ``'iterative'`` (`scipy.sparse.linalg.eigsh`).
         eigsh_options:
             Options for `scipy.sparse.linalg.eigsh`.
         semidefinite:
             Whether ``A`` is known to be positive semi-definite, which makes solving easier for ``'iterative'``.
+    
+    Returns:
+        Array of the two eigenvalues and matrix with the eigenvectors as columns. If the iterative solver fails for the smallest eigenvalue of a semi-definite ``A``, it is replaced by its lower bound zero and its eigenvector is missing.
     """
     if method == 'direct':
         I = np.eye(A.shape[0])
-        eigs = eigvalsh(A @ I, M @ I, overwrite_a=True, overwrite_b=True)
-        return np.array([eigs.min(), eigs.max()])
+        vals, vecs = eigh(A @ I, M @ I, overwrite_a=True, overwrite_b=True)
+        return vals[[0,-1]], vecs[:,[0,-1]]
     
-    opts = eigsh_options | dict(A=A, M=M, return_eigenvectors=False)
+    opts = eigsh_options | dict(A=A, M=M)
     if not semidefinite:
-        return np.sort(eigsh(k=2, which='BE', Minv=Minv, **opts))
+        vals, vecs = eigsh(k=2, which='BE', Minv=Minv, **opts)
+        idx = np.argsort(vals)
+        return vals[idx], vecs[:,idx]
     
-    largest = eigsh(k=1, which='LM', Minv=Minv, **opts)[0]
+    largest, vecs = eigsh(k=1, which='LM', Minv=Minv, **opts)
     try:
-        smallest = eigsh(k=1, which='LM', sigma=0.0, **opts)[0]
+        smallest, vec = eigsh(k=1, which='LM', sigma=0.0, **opts)
+        vecs = np.hstack([vec, vecs])
     except ValueError as e:
         if "Error in inverting M: function gmres_loose did not converge" not in str(e):
             raise
-        smallest = 0.0
-    return np.sort([smallest, largest])
+        smallest = [0.0]
+    return np.sort([smallest[0], largest[0]]), vecs
 
 
 def _solve_lp(c: np.ndarray, A_ub: np.ndarray, b_ub: np.ndarray, bounds: np.ndarray) -> float | None:
@@ -189,8 +195,8 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         self._C = self._mus[:0] # get empty array with correct shape
         self._sigmas = np.zeros(0,)
         self._thetas = np.zeros((0, self._thetas_LB.shape[1]))
-        self._Y_UB = np.zeros((0, self._thetas_LB.shape[1]))
-        self._box = self._get_box()
+        self._box, W = self._get_box()
+        self._Y_UB = self._eval_y(W)
         
         
     def _update(self, mu: Mu):
@@ -201,20 +207,13 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         
         theta = self._eval_theta(mu)
         sigma, w = self._get_exact_constant(mu)
-        w = w.reshape(-1,1)
-        
-        if self._coercive_branch:
-            y = np.array((w.T @ self.B.B @ w).data) / self.B.U.norm(NO_MU, w)**2
-        else:
+        if not self._coercive_branch:
             sigma = sigma**2
-            y = self.B.V.dual.inner(NO_MU, np.hstack((self.B.B @ w).data)) / self.B.U.norm(NO_MU, w)**2
-            y += np.triu(y, k=1).T
-            y = y[np.tril_indices(y.shape[0])]
         
         self._C      = np.concatenate((self._C, [mu]), axis=0)
         self._sigmas = np.append(self._sigmas, sigma)
         self._thetas = np.vstack([self._thetas, theta.reshape(1,-1)])
-        self._Y_UB   = np.vstack([self._Y_UB, y.reshape(1,-1)])
+        self._Y_UB   = np.vstack([self._Y_UB, self._eval_y(w.reshape(-1,1))])
         
         if self._coercive_branch:
             self._sigmas_LB = np.array([self(mu_) for mu_ in self._mus])
@@ -222,33 +221,53 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
             self._sigmas_LB = np.array([self(mu_)**2 for mu_ in self._mus])
             
         
-    def _get_box(self):
+    def _eval_y(self, W: np.ndarray) -> np.ndarray:
+        r"""Evaluate the unknowns :math:`y(w)` of the linear program for each column :math:`w` of ``W``, returned as rows."""
+        Y = np.zeros((W.shape[1], self._thetas_LB.shape[1]))
+        for i in range(W.shape[1]):
+            w = W[:,[i]]
+            if self._coercive_branch:
+                y = np.array((w.T @ self.B.B @ w).data).reshape(-1)
+            else:
+                y = self.B.V.dual.inner(NO_MU, np.hstack((self.B.B @ w).data))
+                y += np.triu(y, k=1).T
+                y = y[np.tril_indices(y.shape[0])]
+            Y[i] = y / self.B.U.norm(NO_MU, w)**2
+        return Y
+    
+    
+    def _get_box(self) -> tuple[np.ndarray, np.ndarray]:
+        r"""Box constraints of the linear program and the corresponding eigenvectors (as columns, as far as available)."""
+        vectors = [np.zeros((self.B.U.shape[0], 0))]
         if self._coercive_branch:
             lower = np.zeros((len(self.B.B),))
             upper = np.zeros((len(self.B.B),))
             for p in range(len(self.B.B)):
                 A = 0.5 * (self.B.B.data[p].T + self.B.B.data[p])
-                lower[p], upper[p] = self._eigenvalues(A, (p,))
+                (lower[p], upper[p]), W = self._eigenpairs(A, (p,))
+                vectors.append(W)
         else:
             lower = np.zeros((len(self.B.B), len(self.B.B)))
             upper = np.zeros((len(self.B.B), len(self.B.B)))
             for p in range(len(self.B.B)):
                 A = OperatorInnerProduct(self.B.B.data[p], self.B.V.dual)(NO_MU)
-                lower[p,p], upper[p,p] = self._eigenvalues(A, (p, p))
+                (lower[p,p], upper[p,p]), W = self._eigenpairs(A, (p, p))
+                vectors.append(W)
                 for q in range(p):
                     def matmul(v):
                         val  = self.B.B.data[p].T @ self.B.V.dual.riesz(NO_MU, self.B.B.data[q] @ v)
                         val += self.B.B.data[q].T @ self.B.V.dual.riesz(NO_MU, self.B.B.data[p] @ v)
                         return val
                     A = LinearOperator(self.B.U.shape, matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=float)
-                    lower[p,q], upper[p,q] = self._eigenvalues(A, (p, q))
+                    (lower[p,q], upper[p,q]), W = self._eigenpairs(A, (p, q))
+                    vectors.append(W)
             lower = lower[np.tril_indices(lower.shape[0])]
             upper = upper[np.tril_indices(upper.shape[0])]
-        return np.hstack([lower.reshape(-1,1), upper.reshape(-1,1)])
+        return np.hstack([lower.reshape(-1,1), upper.reshape(-1,1)]), np.hstack(vectors)
         
         
-    def _eigenvalues(self, A, pq):
-        r"""Solves the eigenvalue problem :math:`Av = \lambda Uv` and returns the smallest and largest eigenvalue.
+    def _eigenpairs(self, A, pq) -> tuple[np.ndarray, np.ndarray]:
+        r"""Solves the eigenvalue problem :math:`Av = \lambda Uv` and returns the smallest and largest eigenvalue and the corresponding eigenvectors (as columns). There are no eigenvectors if the eigenvalues are only estimated or given by a custom function.
         
         Args:
             A:
@@ -261,18 +280,19 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         if self._eigenvalue_solver in ('direct', 'iterative'):
             M = self.B.U(NO_MU)
             Minv = self.B.U.dual(NO_MU)
-            return _extreme_eigenvalues(A, M, Minv, 
-                                        self._eigenvalue_solver, 
-                                        self._eigsh_options, 
-                                        semidefinite)
+            return _extreme_eigenpairs(A, M, Minv, 
+                                       self._eigenvalue_solver, 
+                                       self._eigsh_options, 
+                                       semidefinite)
         
+        no_vectors = np.zeros((A.shape[0], 0))
         if self._eigenvalue_solver == 'estimate':
             Minv = aslinearoperator(self.B.U.dual(NO_MU))
             A    = aslinearoperator(A)
             val_max_esti = onenormest(Minv @ A)
-            return np.array([0.0 if semidefinite else -val_max_esti, val_max_esti])
+            return np.array([0.0 if semidefinite else -val_max_esti, val_max_esti]), no_vectors
         
-        return np.sort(self._eigenvalue_solver(pq, self.B))
+        return np.sort(self._eigenvalue_solver(pq, self.B)), no_vectors
     
     
 class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):

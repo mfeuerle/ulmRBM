@@ -248,6 +248,29 @@ class TestSCMStability(OfflineEstimatorContract):
         with pytest.raises(ValueError):
             SCMStability(operator, TRAIN, eigenvalues='foo')
 
+    def test_box_eigenvectors(self, operator, problem):
+        """The eigenvectors of the box constraints sharpen the bound from the other side, the linear program is not affected."""
+        estimator, reference = self.make(operator), self.make(operator)
+        for est in (estimator, reference):
+            est.update(TRAIN[0])
+        assert len(estimator._Y_UB) > 1
+        reference._Y_UB = reference._Y_UB[-1:]  # only the sample
+        improved = False
+        for mu in TEST:
+            lb, ub, exact = estimator.lower_bound(mu), estimator.upper_bound(mu), self.exact(problem, mu)
+            lb_ref, ub_ref = reference.lower_bound(mu), reference.upper_bound(mu)
+            assert lb <= exact * (1 + RTOL) and exact <= ub * (1 + RTOL)
+            if self.constant == 'stability':
+                np.testing.assert_allclose(lb, lb_ref, rtol=1e-3)
+                assert ub <= ub_ref * (1 + RTOL)
+                improved |= ub < 0.999 * ub_ref
+            else:
+                np.testing.assert_allclose(ub, ub_ref, rtol=1e-3)
+                assert lb >= lb_ref * (1 - RTOL)
+                improved |= lb > 1.001 * lb_ref
+        if self.constant == 'continuity' or not estimator._coercive_branch:  # no improvement for the coercivity constant of this problem
+            assert improved
+
     def test_failed_linear_program(self, operator, monkeypatch):
         """If the linear program cannot be solved, a warning is issued and the trivial bound is used."""
         estimator = self.make(operator)
