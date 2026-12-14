@@ -26,8 +26,7 @@ Rules of thumb for choosing an estimator:
 - `ExactStability`, `ExactContinuity`, `ExactOutput`: the exact constants. Not online-efficient (unless the constants are known analytically), mainly a reference.
 - `ThetaStability`, `ThetaContinuity`: the cheapest bounds, but only for coercive Galerkin operators with positive coefficients :math:`\theta_q(\mu)` and positive semi-definite affine terms.
 - `SCMStability`, `SCMContinuity`: coercive Galerkin operators in general. For inf-sup constants, the classical SCM works with :math:`Q(Q+1)/2` affine terms and is mostly only practical for few terms.
-- `NaturalNormSCMStability`: inf-sup constants of Petrov-Galerkin and of non-coercive (or symmetric) Galerkin operators.
-- If only the output error is of interest: `NaturalNormSCMOutput` (no stability constant needed, independent of the trial space norm), `StabilityOutput` with any of the stability estimators above, or a primal-dual model (`PrimalDualROM`, `PrimalDualGalerkinROM`) with an additional dual reduced basis.
+- If only the output error is of interest: `StabilityOutput` with any of the stability estimators above, or a primal-dual model (`PrimalDualROM`, `PrimalDualGalerkinROM`) with an additional dual reduced basis.
 
 Interface
 ~~~~~~~~~
@@ -80,20 +79,9 @@ Online-efficient estimators.
     SCMStability
     SCMContinuity
 
-Natural-Norm SCM
-~~~~~~~~~~~~~~~~
-Online-efficient estimators based on local natural norms around anchor parameters, which can share one `NaturalNormSCM`.
-
-.. autosummary::
-    :toctree: generated/
-    
-    NaturalNormSCM
-    NaturalNormSCMStability
-    NaturalNormSCMOutput
-
 Output Estimators
 ~~~~~~~~~~~~~~~~~
-Estimators for the residual-to-output constant used by `ROM.output_error_bound`, see also `NaturalNormSCMOutput`.
+Estimators for the residual-to-output constant used by `ROM.output_error_bound`.
 
 .. autosummary::
     :toctree: generated/
