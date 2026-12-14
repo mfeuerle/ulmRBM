@@ -229,7 +229,7 @@ class TestPrimalDualGreedy:
         """The primal-dual output bound decays like the product of primal and dual residual."""
         primaldual_greedy_rbm(rom, TRAIN, N=3, tol=0.0, display=False)
         mu = TRAIN[7]
-        primal_only = rom._residual_evaluator.dual_norm(mu, rom.solve(mu)) * np.linalg.norm(rom.fom.l(mu)) / rom._stability_estimator(mu)
+        primal_only = rom._residual_norm(mu, rom.solve(mu)) * np.linalg.norm(rom.fom.l(mu)) / rom._stability_estimator(mu)
         assert rom.output_error_bound(mu) < primal_only
 
     def test_single_iteration_with_display(self, rom, capsys):

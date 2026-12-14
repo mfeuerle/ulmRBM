@@ -23,7 +23,7 @@ from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
 from ._constants import ConstantEstimator, StabilityEstimator, ContinuityEstimator, OutputConstantEstimator
-from ._residuals import ResidualNormEvaluator, AffineResidualNormEvaluator, FullResidualNormEvaluator
+from ._residuals import _NormEvaluator, _AffineNormEvaluator, _FullNormEvaluator
 
 class _MissingEstimator:
     r"""Placeholder for an estimator that was not given to a reduced-order model: any use raises a ``ValueError``, and it is ``False`` in boolean context."""
@@ -109,7 +109,7 @@ class ROM(FOM[Mu]):
     r"""Estimator :math:`\gamma_{\text{UB}}(\mu)` for the FOM continuity constant."""
     _output_estimator: OutputConstantEstimator[Mu] | _MissingEstimator
     r"""Estimator :math:`c_{l,\text{UB}}(\mu)` for the FOM residual-to-output constant, required for output error estimation."""
-    _residual_evaluator: ResidualNormEvaluator[Mu]
+    _residual_norm: _NormEvaluator[Mu]
     r"""Evaluator for the dual norm of the residual, required for error estimation."""
     
     _trial2test: Callable[[Vector], AffineLinear[Mu, Vector]] | None = None
@@ -142,6 +142,11 @@ class ROM(FOM[Mu]):
         return self._U_basis
     @U_basis.setter
     def U_basis(self, value: Vector):
+        self._set_U_basis(value)
+        self._residual_norm.reset_basis()
+        self._residual_norm.add_basis(value)
+        
+    def _set_U_basis(self, value: Vector):
         self._mark_for_assembly(U=True)
         self._U_basis = value
         self.U = self.fom.U.restrict(self._U_basis)
@@ -215,9 +220,9 @@ class ROM(FOM[Mu]):
         self._trial2test = trial2test
             
         if residual == 'affine':
-            self._residual_evaluator = AffineResidualNormEvaluator(self)
+            self._residual_norm = _AffineNormEvaluator(fom.V.dual, fom.f, fom.B)
         elif residual == 'full':
-            self._residual_evaluator = FullResidualNormEvaluator(self)
+            self._residual_norm = _FullNormEvaluator(fom.V.dual, fom.f, fom.B)
         else:
             raise ValueError("Invalid option for 'residual'. Must be either 'affine' or 'full' or None.")
         
@@ -293,6 +298,7 @@ class ROM(FOM[Mu]):
         self._assemble_B()
         self._assemble_f()
         self._assemble_l()
+        self._residual_norm.assemble()
         
         
     def add_basis(self, basis: Vector):
@@ -310,10 +316,10 @@ class ROM(FOM[Mu]):
         if basis.shape[0] != self.fom.U.shape[0]:
             raise ValueError("Basis vector has incompatible dimension.")
         if self.U_basis is None:
-            self.U_basis = basis
+            self._set_U_basis(basis)
         else:
-            self.U_basis = np.hstack([self.U_basis, basis])
-        self._residual_evaluator.add_basis(basis)
+            self._set_U_basis(np.hstack([self.U_basis, basis]))
+        self._residual_norm.add_basis(basis)
         
     def _add_basis_V(self, basis: AffineLinear[Mu, Vector] | Vector):
         basis = wrap_affinelinear(basis)
@@ -356,8 +362,9 @@ class ROM(FOM[Mu]):
             else:
                 U = self.fom.U
                 
-        self.U_basis, Q = orthonormalize(self.U_basis, U)
-        self._residual_evaluator.rotate_basis(Q)
+        basis, Q = orthonormalize(self.U_basis, U)
+        self._set_U_basis(basis)
+        self._residual_norm.rotate_basis(Q)
         return Q
     
         
@@ -462,10 +469,10 @@ class ROM(FOM[Mu]):
             gamma_UB = self._continuity_estimator.upper_bound(mu)
             
         if rlb or rub:
-            f = self._residual_evaluator.dual_norm_rhs(mu)
+            f = self._residual_norm(mu)
         
         if u is None: u = self.solve(mu)
-        r = self._residual_evaluator.dual_norm(mu, u)
+        r = self._residual_norm(mu, u)
             
         err = dict()
         if aub: err['aub'] = r / beta_LB
@@ -518,7 +525,7 @@ class ROM(FOM[Mu]):
         """
         c_l = self._output_estimator.upper_bound(mu)
         if u is None: u = self.solve(mu)
-        return c_l * self._residual_evaluator.dual_norm(mu, u)
+        return c_l * self._residual_norm(mu, u)
 
 
 class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
@@ -672,8 +679,8 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         if u is None: u = self.solve(mu)
         if z is None: z = self.dual.solve(mu)
         sigma = self._stability_estimator.lower_bound(mu)
-        r_primal = self._residual_evaluator.dual_norm(mu, u)
-        r_dual = self.dual._residual_evaluator.dual_norm(mu, z)
+        r_primal = self._residual_norm(mu, u)
+        r_dual = self.dual._residual_norm(mu, z)
         return r_primal * r_dual / sigma
         
         

@@ -14,11 +14,77 @@ from ulmRBM.solver import DirectSolver
 from ulmRBM.rom._models import _MissingEstimator
 from ulmRBM.products import EuclideanInnerProduct
 from tests.problems import StationaryProblem, as_dense
-from ulmRBM.rom._residuals import AffineResidualNormEvaluator, FullResidualNormEvaluator
+from ulmRBM.rom._residuals import _AffineNormEvaluator, _FullNormEvaluator
 
 SNAPSHOT_MUS = np.array([[0.5, 0.5], [2.0, 1.0], [1.0, 2.0]])
 TEST_MUS = np.array([[0.8, 1.3], [1.7, 0.6], [1.2, 1.9], [0.6, 1.6]])
 """Parameters different from the snapshot parameters, such that the reduced solutions are not exact."""
+
+
+@pytest.mark.parametrize("evaluator", [_AffineNormEvaluator, _FullNormEvaluator])
+@pytest.mark.parametrize("dual", [False, True])
+class TestNormEvaluator:
+    """Norm of the primal residual ``f - B W x`` in ``V'`` and of the dual residual ``l - B^T W x`` in ``U'``."""
+
+    @pytest.fixture
+    def setup(self, evaluator, dual):
+        """Evaluator, function computing the norm for a basis ``W`` with dense matrices, and the dimension."""
+        problem = StationaryProblem(galerkin=False)
+        if dual:
+            norm = evaluator(problem.U.dual, problem.l, problem.B.T)
+            M, g, A = problem.MU, problem.l_dense, lambda mu: problem.B_dense(mu).T
+        else:
+            norm = evaluator(problem.V.dual, problem.f, problem.B)
+            M, g, A = problem.MV, problem.f_dense, problem.B_dense
+        def exact(mu, W=None, x=None):
+            r = g(mu) if x is None else g(mu) - A(mu) @ (W @ x)
+            return np.sqrt(r @ np.linalg.solve(M, r))
+        return norm, exact, problem.n
+
+    @pytest.mark.parametrize("evaluate_always", [True, False])
+    def test_basis_changes(self, setup, rng, evaluate_always):
+        """The norm is correct after a sequence of basis changes, evaluated after each change or only at the end."""
+        norm, exact, n = setup
+        W = np.zeros((n, 0))
+        changes = [('add', 2), ('rotate', 2), ('add', 1), ('rotate', 3), ('add', 2)]
+        for i, (change, N) in enumerate(changes):
+            if change == 'add':
+                new = rng.standard_normal((n, N))
+                norm.add_basis(new)
+                W = np.hstack([W, new])
+            else:
+                Q = rng.standard_normal((N, N))
+                norm.rotate_basis(Q)
+                W = W @ Q
+            if evaluate_always or i == len(changes) - 1:
+                for mu in TEST_MUS:
+                    x = rng.standard_normal(W.shape[1])
+                    np.testing.assert_allclose(norm(mu, x), exact(mu, W, x), rtol=1e-6)
+                    np.testing.assert_allclose(norm(mu), exact(mu), rtol=1e-6)
+
+    def test_computes_only_when_needed(self, setup, rng, monkeypatch):
+        """Basis changes are merged and computed once, by the first evaluation or by ``assemble``."""
+        norm, _, n = setup
+        calls = []
+        def spy(name):
+            original = getattr(type(norm), name)
+            monkeypatch.setattr(norm, name, lambda *args: (calls.append(name), original(norm, *args)))
+        for name in ('_reset_basis', '_add_basis', '_rotate_basis'):
+            spy(name)
+        norm.reset_basis()
+        norm.add_basis(rng.standard_normal((n, 2)))
+        norm.rotate_basis(rng.standard_normal((2, 2)))
+        norm.add_basis(rng.standard_normal((n, 1)))
+        norm.rotate_basis(rng.standard_normal((3, 3)))
+        assert calls == []
+        norm(TEST_MUS[0], np.ones(3))
+        assert calls == ['_reset_basis', '_add_basis', '_rotate_basis']
+        norm(TEST_MUS[1], np.ones(3))
+        norm.assemble()
+        assert len(calls) == 3
+        norm.add_basis(rng.standard_normal((n, 1)))
+        norm.assemble()
+        assert calls[3:] == ['_add_basis']
 
 
 class ROMContract:
@@ -167,12 +233,20 @@ class ROMContract:
             effectivity = rom.error_bound(mu) / rom.error(mu)
             assert 1 <= effectivity <= problem.continuity(mu) / problem.stability(mu) * (1 + 1e-8)
 
+    def test_residual_norm_after_replacing_basis(self, rom, problem, rng):
+        rom.error_bound(TEST_MUS[0])
+        basis = rng.standard_normal((problem.n, 2))
+        rom.U_basis = basis
+        x, mu = np.array([1.0, -2.0]), TEST_MUS[1]
+        r = problem.f_dense(mu) - problem.B_dense(mu) @ basis @ x
+        np.testing.assert_allclose(rom._residual_norm(mu, x), np.sqrt(r @ np.linalg.solve(problem.MV, r)), rtol=1e-6)
+
     def test_residual_norm(self, rom, problem):
         mu = problem.mus()[2]
         r = problem.f_dense(mu) - problem.B_dense(mu) @ rom.reconstruct(mu)
         f = problem.f_dense(mu)
-        np.testing.assert_allclose(rom._residual_evaluator.dual_norm(mu, rom.solve(mu)), np.sqrt(r @ np.linalg.solve(problem.MV, r)), rtol=1e-6)
-        np.testing.assert_allclose(rom._residual_evaluator.dual_norm_rhs(mu), np.sqrt(f @ np.linalg.solve(problem.MV, f)), rtol=1e-6)
+        np.testing.assert_allclose(rom._residual_norm(mu, rom.solve(mu)), np.sqrt(r @ np.linalg.solve(problem.MV, r)), rtol=1e-6)
+        np.testing.assert_allclose(rom._residual_norm(mu), np.sqrt(f @ np.linalg.solve(problem.MV, f)), rtol=1e-6)
 
     def test_output_error(self, rom, problem, mus):
         for mu in mus:
@@ -311,20 +385,20 @@ class PrimalDualROMContract:
     def test_output_error_bound_is_product_of_residuals(self, rom, problem, mus):
         for mu in mus:
             u, z = rom.solve(mu), rom.dual.solve(mu)
-            expected = (rom._residual_evaluator.dual_norm(mu, u) * rom.dual._residual_evaluator.dual_norm(mu, z)
+            expected = (rom._residual_norm(mu, u) * rom.dual._residual_norm(mu, z)
                         / problem.stability(mu))
             np.testing.assert_allclose(rom.output_error_bound(mu), expected, rtol=1e-8)
 
     @pytest.mark.parametrize("method", ['affine', 'full'])
     def test_single_residual_method(self, fom, method):
         rom = self.make_rom(fom, residual=method)
-        assert type(rom._residual_evaluator) is type(rom.dual._residual_evaluator)
+        assert type(rom._residual_norm) is type(rom.dual._residual_norm)
 
     @pytest.mark.parametrize("method", ['affine', 'full'])
     def test_residual_methods(self, fom, method):
         rom = self.make_rom(fom, residual=[method, 'full'])
-        assert isinstance(rom._residual_evaluator, {'affine': AffineResidualNormEvaluator, 'full': FullResidualNormEvaluator}[method])
-        assert isinstance(rom.dual._residual_evaluator, FullResidualNormEvaluator)
+        assert isinstance(rom._residual_norm, {'affine': _AffineNormEvaluator, 'full': _FullNormEvaluator}[method])
+        assert isinstance(rom.dual._residual_norm, _FullNormEvaluator)
 
     def test_invalid_number_of_residual_methods(self, fom):
         with pytest.raises(ValueError):

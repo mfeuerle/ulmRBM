@@ -1,14 +1,11 @@
 """
-Evaluators for the dual norm of the full-order residual of reduced-order models.
+Evaluators for norms of affine expressions, e.g. the dual norm of the full-order residual of reduced-order models.
 """
 
 from __future__ import annotations
 
 
 __all__ = [
-    'ResidualNormEvaluator',
-    'FullResidualNormEvaluator',
-    'AffineResidualNormEvaluator',
     'TimeSteppingResidualNormEvaluator',
     'FullTimeSteppingResidualNormEvaluator',
     'AffineTimeSteppingResidualNormEvaluator',
@@ -18,170 +15,170 @@ from abc import abstractmethod
 from typing import Generic, TYPE_CHECKING
 
 import numpy as np
+from scipy.linalg import block_diag
 
-from ulmRBM.core import NO_MU, Mu, Vector
+from ulmRBM.core import NO_MU, Matrix, Mu, Vector
 from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import TimeSteppingSolution
+from ulmRBM.products import InnerProduct
 
 if TYPE_CHECKING:
-    from ulmRBM.rom import ROM, StationaryTimeSteppingGalerkinROM
+    from ulmRBM.rom import StationaryTimeSteppingGalerkinROM
 
 
-class ResidualNormEvaluator(Generic[Mu]):
+class _NormEvaluator(Generic[Mu]):
     r"""
-    Base class for computing the dual norm of the full-order residual of a :class:`ROM`.
-    
-    Let :math:`f(\mu)` and :math:`B(\mu)` be the right-hand side and system matrix of the full-order model,
-    :math:`U_{\text{basis}}` the reduced basis of the trial space, see `ROM.U_basis`, and :math:`u` the reduced solution vector.
-    Then, :meth:`dual_norm` computes the dual norm of the residual:
+    Base class for evaluating norms of affine expressions
     
     .. math::
-        \|r(\mu; u)\|_{V'} = \|f(\mu) - B(\mu) U_{\text{basis}} u\|_{V'}.
-        
-    The residual calculater works in two phases:
+        \|g(\mu) - A(\mu) W x\|,
     
-    1. **Offline phase**: Precompute expensive data :meth:`add_basis` and :meth:`rotate_basis`, where :meth:`add_basis` is called by the `ROM` to inform the residual evaluator about any expansion to `ROM.U_basis`, while :meth:`rotate_basis` is called by the `ROM` to inform the residual evaluator about any rotation of the existing basis, e.g. when the basis is orthonormalized.
-    2. **Online phase**: Provide fast computation of :math:`\|r(\mu; u)\|_{V'}` and :math:`\|f(\mu)\|_{V'}` via :meth:`dual_norm` and :meth:`dual_norm_rhs` using the precomputed data.
+    with :math:`g` and :math:`A` affine in :math:`\mu`, a basis :math:`W` and coefficients :math:`x`, e.g. the dual norm :math:`\|f(\mu) - B(\mu) U_N u_N\|_{V'}` of the residual of a `ROM`.
+    
+    The evaluator is informed about all changes of the basis via :meth:`add_basis`, :meth:`rotate_basis` and :meth:`reset_basis`. They are only recorded and merged into a single extension of the basis followed by a single rotation. The (expensive) computations are done by :meth:`assemble`, which is called by the first evaluation after a change.
     """
     
     online_efficient: bool
-    r"""Whether the residual norm evaluator provides online-efficient computation of the dual norm of the residual."""
+    r"""Whether the cost of an evaluation is independent of the full dimension."""
     
-    rom: ROM[Mu]
-    r"""The reduced-order model for which the residual is evaluated."""
-    
-    def __init__(self, rom: ROM[Mu]):
-        self.rom = rom
-        self._initialize()
-        if rom.U_basis is not None: self.add_basis(rom.U_basis)
-        
-    def _initialize(self):
+    def __init__(self, ip: InnerProduct[Mu], g: AffineLinear[Mu, Vector], A: AffineLinear[Mu, Matrix]):
         r"""
-        Setup the the norm evaluater.
+        Args:
+            ip:
+                Inner product defining the norm.
+            g:
+                Affine decomposition of the vector :math:`g(\mu)`.
+            A:
+                Affine decomposition of the matrix :math:`A(\mu)`.
         """
-        pass
+        self._ip = ip
+        self._g = g
+        self._A = A
+        self.reset_basis()
     
     def add_basis(self, basis: Vector):
-        r"""
-        Extend the reduced trial basis :math:`U_{\text{basis}}`.
-        """
-        pass
+        r"""Append new columns to the basis :math:`W`."""
+        self._new.append(basis)
+        self._rotation = block_diag(self._rotation, np.eye(basis.shape[1]))
     
     def rotate_basis(self, rotation: np.ndarray):
-        r"""
-        Rotate the reduced trial basis :math:`U_{\text{basis}}`, i.e. replace :math:`U_{\text{basis}}` by :math:`U_{\text{basis}} \cdot \text{rotation}`.
-        """
-        pass
-        
+        r"""Replace the basis :math:`W` by :math:`W \cdot \text{rotation}`."""
+        self._rotation = self._rotation @ rotation
+        self._needs_rotation = True
+    
+    def reset_basis(self):
+        r"""Remove all columns of the basis :math:`W`."""
+        self._needs_reset = True
+        self._new = []                      # columns to append to the basis
+        self._rotation = np.zeros((0, 0))   # rotation to apply after appending the new columns
+        self._needs_rotation = False
+    
+    def assemble(self):
+        r"""Perform the computations for all recorded changes of the basis."""
+        if self._needs_reset:
+            self._reset_basis()
+            self._needs_reset = False
+        if self._new:
+            self._add_basis(np.hstack(self._new))
+            self._new = []
+        if self._needs_rotation:
+            self._rotate_basis(self._rotation)
+            self._rotation = np.eye(self._rotation.shape[1])
+            self._needs_rotation = False
+    
+    def __call__(self, mu: Mu, x: Vector | None = None) -> float:
+        r"""Evaluate :math:`\|g(\mu) - A(\mu) W x\|`, or :math:`\|g(\mu)\|` if ``x`` is ``None``."""
+        self.assemble()
+        return self._norm(mu, x)
+    
     @abstractmethod
-    def dual_norm(self, mu: Mu, u: Vector) -> float:
-        r"""
-        Compute the dual norm of the residual at parameter :math:`\mu` for the reduced solution :math:`u`, i.e.
-        
-        .. math::
-            \|r(\mu; u)\|_{V'} = \|f(\mu) - B(\mu) U_{\text{basis}} u\|_{V'}
-            
-        where :math:`f(\mu)` and :math:`B(\mu)` are the right-hand side and system matrix of the full-order model,
-        :math:`U_{\text{basis}}` the reduced basis of the trial space, and :math:`V'` the dual space of the test space.
-        """
+    def _reset_basis(self):
         ...
-        
+    
     @abstractmethod
-    def dual_norm_rhs(self, mu: Mu) -> float:
-        r"""
-        Compute the dual norm of the right-hand side at parameter :math:`\mu`, i.e.
-        
-        .. math::
-            \|f(\mu)\|_{V'}
-            
-        where :math:`f(\mu)` is the right-hand side of the full-order model and :math:`V'` the dual space of the test space.
-        """
+    def _add_basis(self, basis: Vector):
+        ...
+    
+    @abstractmethod
+    def _rotate_basis(self, rotation: np.ndarray):
+        ...
+    
+    @abstractmethod
+    def _norm(self, mu: Mu, x: Vector | None) -> float:
         ...
 
-    
-    def __repr__(self):
-        return f"<{self.__class__.__name__} for {repr(self.rom)}>"
-    
-    
 
-class FullResidualNormEvaluator(ResidualNormEvaluator[Mu]):
-    """Default implementation that delegates all computations to the full-order model. This is not online-efficient.
-    """
+class _FullNormEvaluator(_NormEvaluator[Mu]):
+    r"""Evaluates the norm in the full dimension. Not online-efficient, but also applicable for parameter-dependent inner products."""
     
     online_efficient = False
     
-    def dual_norm(self, mu: Mu, u: Vector) -> float:
-        f = self.rom.fom.f(mu)
-        Bu = self.rom.fom.B(mu) @ (self.rom.reconstruct(mu, u))
-        return self.rom.fom.V.dual.norm(mu, f -  Bu)
+    def _reset_basis(self):
+        self._W = None
     
-    def dual_norm_rhs(self, mu: Mu) -> float:
-        return self.rom.fom.V.dual.norm(mu, self.rom.fom.f(mu))
+    def _add_basis(self, basis: Vector):
+        self._W = basis if self._W is None else np.hstack([self._W, basis])
     
+    def _rotate_basis(self, rotation: np.ndarray):
+        self._W = self._W @ rotation
     
-    
-class AffineResidualNormEvaluator(ResidualNormEvaluator[Mu]):
-    """Exploiting the affine structure of the full-order model for online-efficient residual norm evaluation. Only applicable for FOMs with parameter-independent test space inner product.
-    """
+    def _norm(self, mu: Mu, x: Vector | None) -> float:
+        r = self._g(mu)
+        if x is not None:
+            r = r - self._A(mu) @ (self._W @ x)
+        return self._ip.norm(mu, r)
+
+
+class _AffineNormEvaluator(_NormEvaluator[Mu]):
+    r"""Evaluates the norm online-efficiently from precomputed inner products of the affine terms. Only applicable for parameter-independent inner products."""
     
     online_efficient = True
     
     _r: Vector
-    r"""Precomputed Riesz representatives of the residual components :math:`(r_0, \ldots, r_{Q_r-1}) \in \mathbb{R}^{m \times Q_r}`."""
+    r"""Riesz representatives of the affine terms :math:`g_q` and :math:`A_q w_j`, as columns."""
     
     _R: np.ndarray
-    r"""Precomputed Gram matrix of the residual components :math:`R_{ij} = (r_i, r_j)_{V'}`, :math:`i,j=0,\ldots,Q_r-1`."""
+    r"""Gram matrix of the affine terms."""
     
-    def _theta_r(self, mu: Mu, u: Vector | None) -> np.ndarray:
-        theta_f = np.array([theta(mu) for theta in self.rom.fom.f.theta]).reshape(-1)
-        if u is None:
-            return theta_f
-        else:
-            theta_B = np.array([theta(mu) for theta in self.rom.fom.B.theta])
-            return np.concatenate((theta_f, np.outer(-u, theta_B).reshape(-1)))
-        
-        
-    def _initialize(self):
-        if self.rom.fom.V.is_parametric:
-            raise ValueError("Affine residual evaluation only supports FOMs with parameter-independent test space inner product.")
+    def __init__(self, ip: InnerProduct[Mu], g: AffineLinear[Mu, Vector], A: AffineLinear[Mu, Matrix]):
+        if ip.is_parametric:
+            raise ValueError("The affine evaluation of norms only supports parameter-independent inner products.")
+        super().__init__(ip, g, A)
+        self._Qg = len(g)
+        self._QA = len(A)
     
-        self._Qf = len(self.rom.fom.f)
-        self._QB = len(self.rom.fom.B)
+    def _reset_basis(self):
+        self._r = self._ip.riesz(NO_MU, np.column_stack(self._g.data))
+        self._R = self._ip.dual.inner(NO_MU, self._r)
+    
+    def _add_basis(self, basis: Vector):
+        r_new = np.empty((self._r.shape[0], basis.shape[1], self._QA))
+        for q, (_, Aq_basis) in enumerate(self._A @ basis):
+            r_new[:,:,q] = self._ip.riesz(NO_MU, Aq_basis)
+        r_new = r_new.reshape((r_new.shape[0], -1))
         
-        self._r = self.rom.fom.V.dual.riesz(NO_MU, np.column_stack(self.rom.fom.f.data))
-        self._R = self.rom.fom.V.inner(NO_MU, self._r)
+        R_old_new = self._ip.dual.inner(NO_MU, self._r, r_new)
+        R_new_new = self._ip.dual.inner(NO_MU, r_new)
         
-    def add_basis(self, basis: Vector):
-        m = self.rom.fom.shape[0]
-        r_new = np.empty((m, basis.shape[1], self._QB))
-        for q, (theta_q, Bq_basis) in enumerate(self.rom.fom.B @ basis):
-            r_new[:,:,q] = self.rom.fom.V.dual.riesz(NO_MU, Bq_basis)
-        r_new = r_new.reshape((m, -1))
-        
-        r_old = self._r
-        
-        R_old_old = self._R
-        R_old_new = self.rom.fom.V.inner(NO_MU, r_old, r_new)
-        R_new_new = self.rom.fom.V.inner(NO_MU, r_new)
-        
-        self._r = np.hstack([r_old, r_new])
-        self._R = np.block([[R_old_old,   R_old_new],
+        self._r = np.hstack([self._r, r_new])
+        self._R = np.block([[self._R,     R_old_new],
                             [R_old_new.T, R_new_new]])
     
-    def rotate_basis(self, rotation: np.ndarray):
-        rotation = np.kron(rotation, np.eye(self._QB))
-        self._r[:, self._Qf:] = self._r[:, self._Qf:] @ rotation
-        self._R[self._Qf:, :] = rotation.T @ self._R[self._Qf:, :]
-        self._R[:, self._Qf:] = self._R[:, self._Qf:] @ rotation
-        
-        
-    def dual_norm(self, mu: Mu, u: Vector) -> float:
-        theta = self._theta_r(mu, u)
-        return np.sqrt(abs(theta.T @ self._R @ theta))
+    def _rotate_basis(self, rotation: np.ndarray):
+        rotation = np.kron(rotation, np.eye(self._QA))
+        Qg = self._Qg
+        self._r[:,Qg:] = self._r[:,Qg:] @ rotation
+        self._R[Qg:,:] = rotation.T @ self._R[Qg:,:]
+        self._R[:,Qg:] = self._R[:,Qg:] @ rotation
     
-    def dual_norm_rhs(self, mu: Mu) -> float:
-        theta_f = self._theta_r(mu, None)
-        return np.sqrt(abs(theta_f.T @ self._R[:self._Qf, :self._Qf] @ theta_f))
+    def _norm(self, mu: Mu, x: Vector | None) -> float:
+        theta = np.array([theta(mu) for theta in self._g.theta]).reshape(-1)
+        R = self._R[:self._Qg,:self._Qg]
+        if x is not None:
+            theta_A = np.array([theta(mu) for theta in self._A.theta])
+            theta = np.concatenate((theta, np.outer(-x, theta_A).reshape(-1)))
+            R = self._R
+        return np.sqrt(abs(theta @ R @ theta))
     
     
     
