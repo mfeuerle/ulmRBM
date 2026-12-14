@@ -79,6 +79,22 @@ class OperatorContract:
         val, x = op.continuity(MU, eigenvector=True)
         np.testing.assert_allclose(rayleigh_quotient(op, problem, MU, x), val, rtol=1e-6)
 
+    @pytest.mark.parametrize("constant", ['stability', 'continuity'])
+    def test_start_vector(self, case, constant, monkeypatch):
+        """``v0`` is passed to the iterative solver without changing the result, start vectors of the options have priority."""
+        op, problem = case
+        used = []
+        monkeypatch.setattr('ulmRBM.fom._operators.eigsh', lambda *args, **kwargs: used.append(kwargs['v0']) or sp.sparse.linalg.eigsh(*args, **kwargs))
+        options = getattr(op, f'_eigsh_options_{constant}')
+        options['v0'] = None
+        exact = getattr(problem, constant)(MU)
+        _, w = getattr(op, constant)(MU + 0.1, eigenvector=True)
+        np.testing.assert_allclose(getattr(op, constant)(MU, v0=w), exact, rtol=RTOL)
+        assert used[-1] is w and options['v0'] is None
+        options['v0'] = v0 = np.random.default_rng(0).standard_normal(len(w))
+        getattr(op, constant)(MU, v0=w)
+        assert used[-1] is v0
+
     def test_estimates_are_bounds(self, case):
         op, problem = case
         op = self.make(problem, stability='estimate', continuity='estimate')

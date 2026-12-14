@@ -7,6 +7,7 @@ positive semi-definite with positive coefficients, which is the assumption of th
 
 import numpy as np
 import pytest
+from scipy.linalg import block_diag
 from scipy.optimize import OptimizeResult
 
 from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator, FOM, GalerkinFOM
@@ -270,6 +271,22 @@ class TestSCMStability(OfflineEstimatorContract):
                 improved |= lb > 1.001 * lb_ref
         if self.constant == 'continuity' or not estimator._coercive_branch:  # no improvement for the coercivity constant of this problem
             assert improved
+
+    def test_warm_start_changing_eigenvector(self, rng):
+        """The exact constants are correct, even if the eigenvector of the nearest parameter is orthogonal to the wanted one (here in another decoupled block)."""
+        def block(smallest, largest, m=30):
+            Q = np.linalg.qr(rng.standard_normal((m, m)))[0]
+            return Q * np.concatenate([[smallest], np.linspace(2, 3, m - 2), [largest]]) @ Q.T
+        B1 = block_diag(block(1, 4), block(2, 3))
+        B2 = block_diag(block(2, 3), block(1, 4))
+        B = AffineLinear([(lambda mu: mu[0], B1), (lambda mu: mu[1], B2)])
+        op = ParametricGalerkinOperator(B, EuclideanInnerProduct(60), coercive=True)
+        mus = np.array([[1, 0.1], [0.1, 1]])
+        estimator = (SCMStability if self.constant == 'stability' else SCMContinuity)(op, mus)
+        for mu in mus:
+            estimator.update(mu)
+        exact = [np.linalg.eigvalsh(mu[0] * B1 + mu[1] * B2)[0 if self.constant == 'stability' else -1] for mu in mus]
+        np.testing.assert_allclose(estimator._sigmas, exact, rtol=RTOL)
 
     def test_failed_linear_program(self, operator, monkeypatch):
         """If the linear program cannot be solved, a warning is issued and the trivial bound is used."""

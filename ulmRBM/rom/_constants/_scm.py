@@ -41,6 +41,12 @@ def _nearest_neighbors(mu: Mu, mus: list[Mu], M: int, dist: Callable[[Mu, list[M
     return np.argsort(dist(mu, mus))[:M]
 
 
+def _start_vector(mu: Mu, mus: list[Mu], W: np.ndarray, dist: Callable[[Mu, list[Mu]], np.ndarray]) -> np.ndarray | None:
+    r"""Start vector for an iterative eigenvalue solver at ``mu``: the eigenvector ``W[:,i]`` of the nearest parameter ``mus[i]`` (``None`` if there are none)."""
+    if len(mus) == 0: return None
+    return W[:, _nearest_neighbors(mu, mus, 1, dist)[0]]
+
+
 def _extreme_eigenpairs(A, M, Minv, method: str, eigsh_options: dict, semidefinite: bool = False) -> tuple[np.ndarray, np.ndarray]:
     r"""Smallest and largest eigenvalue of :math:`Av = \lambda Mv` and the corresponding eigenvectors.
     
@@ -153,7 +159,7 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         r"""Whether the constant is estimated via the :math:`Q` symmetric parts :math:`0.5 (B_q + B_q^T)` (coercive Galerkin case). Otherwise, the squared Petrov-Galerkin formulation with :math:`Q(Q+1)/2` terms is used (with :math:`V = U` for Galerkin operators)."""
         raise NotImplementedError("This property should be implemented in the subclass.")
         
-    def _get_exact_constant(self, mu: Mu) -> tuple[float, np.ndarray]:
+    def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray]:
         raise NotImplementedError("This method should be implemented in the subclass.")
     
     def _lower_bound(self, mu: Mu) -> float:
@@ -193,6 +199,7 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         self._sigmas_LB = np.zeros(len(self._mus))
         self._thetas_LB = np.vstack([self._eval_theta(mu) for mu in self._mus])
         self._C = self._mus[:0] # get empty array with correct shape
+        self._W = np.zeros((self.B.U.shape[0], 0)) # eigenvectors at self._C, for warm starts
         self._sigmas = np.zeros(0,)
         self._thetas = np.zeros((0, self._thetas_LB.shape[1]))
         self._box, W = self._get_box()
@@ -206,14 +213,16 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         self._thetas_LB = np.delete(self._thetas_LB, idx, axis=0)
         
         theta = self._eval_theta(mu)
-        sigma, w = self._get_exact_constant(mu)
+        sigma, w = self._get_exact_constant(mu, _start_vector(mu, self._C, self._W, self._dist))
+        w = w.reshape(-1,1)
         if not self._coercive_branch:
             sigma = sigma**2
         
         self._C      = np.concatenate((self._C, [mu]), axis=0)
+        self._W      = np.hstack([self._W, w])
         self._sigmas = np.append(self._sigmas, sigma)
         self._thetas = np.vstack([self._thetas, theta.reshape(1,-1)])
-        self._Y_UB   = np.vstack([self._Y_UB, self._eval_y(w.reshape(-1,1))])
+        self._Y_UB   = np.vstack([self._Y_UB, self._eval_y(w)])
         
         if self._coercive_branch:
             self._sigmas_LB = np.array([self(mu_) for mu_ in self._mus])
@@ -311,9 +320,9 @@ class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
     def _coercive_branch(self) -> bool:
         return isinstance(self.B, ParametricGalerkinOperator) and self.B.coercive
     
-    def _get_exact_constant(self, mu: Mu) -> tuple[float, np.ndarray]:
+    def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray]:
         # in the coercive branch, the stability constant is the coercivity constant (respecting a custom ``stability`` option)
-        return self.B.stability(mu, eigenvector=True)
+        return self.B.stability(mu, eigenvector=True, v0=v0)
     
     def _lower_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
@@ -345,8 +354,8 @@ class SCMContinuity(_SCMBase[Mu], ContinuityEstimator[Mu]):
     def _coercive_branch(self) -> bool:
         return isinstance(self.B, ParametricGalerkinOperator) and self.B.coercive and self.B.symmetric
     
-    def _get_exact_constant(self, mu: Mu) -> tuple[float, np.ndarray]:
-        return self.B.continuity(mu, eigenvector=True)
+    def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray]:
+        return self.B.continuity(mu, eigenvector=True, v0=v0)
     
     def _lower_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
