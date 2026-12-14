@@ -7,6 +7,7 @@ positive semi-definite with positive coefficients, which is the assumption of th
 
 import numpy as np
 import pytest
+from scipy.optimize import OptimizeResult
 
 from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator, FOM, GalerkinFOM
 from ulmRBM.rom import (
@@ -246,6 +247,17 @@ class TestSCMStability(OfflineEstimatorContract):
     def test_invalid_eigenvalue_method(self, operator):
         with pytest.raises(ValueError):
             SCMStability(operator, TRAIN, eigenvalues='foo')
+
+    def test_failed_linear_program(self, operator, monkeypatch):
+        """If the linear program cannot be solved, a warning is issued and the trivial bound is used."""
+        estimator = self.make(operator)
+        estimator.update(TRAIN[0])
+        monkeypatch.setattr('ulmRBM.rom._constants._scm.linprog', lambda *args, **kwargs: OptimizeResult(status=4, message='failed', fun=None))
+        with pytest.warns(RuntimeWarning, match="linear program"):
+            assert estimator(TEST[0]) == (0.0 if self.constant == 'stability' else np.inf)
+            estimator.update(TRAIN[1])
+        monkeypatch.undo()
+        assert 0 < estimator(TEST[0]) < np.inf
 
     @pytest.mark.parametrize("coercive", [True, False])
     def test_nonsymmetric_operator(self, coercive):

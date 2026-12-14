@@ -10,6 +10,7 @@ __all__ = [
 ]
 
 from collections.abc import Callable
+from warnings import warn
 
 import numpy as np
 from scipy.optimize import linprog
@@ -21,6 +22,69 @@ from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 from ulmRBM.products import OperatorInnerProduct
 
 from ._interface import StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator
+
+
+def _euclidean_distance(mu: Mu, mus: list[Mu]) -> np.ndarray:
+    r"""Euclidean distance between ``mu`` and each ``mus[i]``."""
+    mu = np.asarray(mu)
+    mus = np.asarray(mus)
+    if mu.ndim == 0:
+        mu = mu.reshape(1)
+        mus = mus.reshape(mus.shape[0], 1)
+    return np.linalg.norm(mus - mu, axis=tuple(range(1, mus.ndim)))
+
+
+def _nearest_neighbors(mu: Mu, mus: list[Mu], M: int, dist: Callable[[Mu, list[Mu]], np.ndarray]) -> np.ndarray:
+    r"""Indices of the ``M`` parameters in ``mus`` nearest to ``mu`` (all if there are less than ``M``)."""
+    if M == 0: return []
+    if M >= len(mus): return np.arange(len(mus))
+    return np.argsort(dist(mu, mus))[:M]
+
+
+def _extreme_eigenvalues(A, M, Minv, method: str, eigsh_options: dict, semidefinite: bool = False) -> np.ndarray:
+    r"""Smallest and largest eigenvalue of :math:`Av = \lambda Mv`.
+    
+    Args:
+        A:
+            Symmetric matrix or linear operator.
+        M:
+            Symmetric positive definite matrix or linear operator.
+        Minv:
+            Inverse of ``M``, only used for ``'iterative'``.
+        method:
+            ``'direct'`` (dense `scipy.linalg.eigvalsh`) or ``'iterative'`` (`scipy.sparse.linalg.eigsh`).
+        eigsh_options:
+            Options for `scipy.sparse.linalg.eigsh`.
+        semidefinite:
+            Whether ``A`` is known to be positive semi-definite, which makes solving easier for ``'iterative'``.
+    """
+    if method == 'direct':
+        I = np.eye(A.shape[0])
+        eigs = eigvalsh(A @ I, M @ I, overwrite_a=True, overwrite_b=True)
+        return np.array([eigs.min(), eigs.max()])
+    
+    opts = eigsh_options | dict(A=A, M=M, return_eigenvectors=False)
+    if not semidefinite:
+        return np.sort(eigsh(k=2, which='BE', Minv=Minv, **opts))
+    
+    largest = eigsh(k=1, which='LM', Minv=Minv, **opts)[0]
+    try:
+        smallest = eigsh(k=1, which='LM', sigma=0.0, **opts)[0]
+    except ValueError as e:
+        if "Error in inverting M: function gmres_loose did not converge" not in str(e):
+            raise
+        smallest = 0.0
+    return np.sort([smallest, largest])
+
+
+def _solve_lp(c: np.ndarray, A_ub: np.ndarray, b_ub: np.ndarray, bounds: np.ndarray) -> float | None:
+    r"""Minimum of :math:`c \cdot y` subject to :math:`A_{ub}\, y \leq b_{ub}` and ``bounds``. If the solver fails, a warning is issued and ``None`` is returned."""
+    res = linprog(c, A_ub, b_ub, bounds=bounds)
+    if res.status != 0:
+        warn(f"The linear program of the SCM could not be solved, using a trivial bound instead: {res.message}", RuntimeWarning)
+        return None
+    return res.fun
+
 
 class _SCMBase(EfficientConstantEstimator[Mu]):
     r"""Base class for SCM-based estimators for stability and continuity constants.
@@ -70,19 +134,10 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         if isinstance(eigenvalues, str) and eigenvalues not in ['direct', 'iterative', 'estimate']:
             raise ValueError("Invalid value for 'eigenvalues' parameter. Expected 'direct', 'iterative', 'estimate' or a callable.")
         
-        if dist is None:
-            def dist(mu, mus):
-                mu = np.asarray(mu)
-                mus = np.asarray(mus)
-                if mu.ndim == 0:
-                    mu = mu.reshape(1)
-                    mus = mus.reshape(mus.shape[0], 1)
-                return np.linalg.norm(mus - mu, axis=tuple(range(1, mus.ndim)))
-        
         self._mus = np.array(mus)
         self._Me = Me
         self._Mp = Mp
-        self._dist = dist
+        self._dist = dist if dist is not None else _euclidean_distance
         self._eigenvalue_solver = eigenvalues
         self._eigsh_options = self._eigsh_options.copy()
         
@@ -128,12 +183,6 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         return theta
     
     
-    def _nearest_neighbors(self, mu: Mu, mus: list[Mu], M: int) -> list[Mu]:
-        if M == 0: return []
-        if M >= len(mus): return np.arange(len(mus))
-        return np.argsort(self._dist(mu, mus))[:M]
-        
-        
     def _initialize(self):
         self._sigmas_LB = np.zeros(len(self._mus))
         self._thetas_LB = np.vstack([self._eval_theta(mu) for mu in self._mus])
@@ -207,53 +256,23 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
             pq:
                 Tuple ``(q,)`` (Galerkin) and ``(p,q)`` (Petrov-Galerkin). Used to check if ``p==q``, as only in this case it is known, that the spectrum is either positive or negative (including zero), which makes solving easier.
         """
-        if self._eigenvalue_solver == 'direct':
-            A = A @ np.eye(A.shape[0])
-            U = self.B.U(NO_MU) @ np.eye(A.shape[0])
-            eigs = eigvalsh(A, U, overwrite_a=True, overwrite_b=True)
-            values = [eigs.real.min(), eigs.real.max()]
+        semidefinite = len(pq) == 2 and pq[0] == pq[1]
         
-        elif self._eigenvalue_solver == 'estimate':
-            A = aslinearoperator(A)
+        if self._eigenvalue_solver in ('direct', 'iterative'):
+            M = self.B.U(NO_MU)
+            Minv = self.B.U.dual(NO_MU)
+            return _extreme_eigenvalues(A, M, Minv, 
+                                        self._eigenvalue_solver, 
+                                        self._eigsh_options, 
+                                        semidefinite)
+        
+        if self._eigenvalue_solver == 'estimate':
             Minv = aslinearoperator(self.B.U.dual(NO_MU))
-            val_max_esti = onenormest(Minv@A)
-            if len(pq) == 1 or pq[0] != pq[1]:
-                values = [-val_max_esti, val_max_esti]
-            else:
-                values = [0.0, val_max_esti]
-                
-        elif self._eigenvalue_solver == 'iterative':
-            eigsh_opts = self._eigsh_options.copy()
-            eigsh_opts['A'] = A
-            eigsh_opts['M'] = self.B.U(NO_MU)
-            eigsh_opts['Minv'] = self.B.U.dual(NO_MU)
-            eigsh_opts['return_eigenvectors'] = False
-            
-            if len(pq) == 1 or pq[0] != pq[1]:
-                eigsh_opts['k'] = 2
-                eigsh_opts['which'] = 'BE'
-                values = eigsh(**eigsh_opts)
-                
-            else:
-                values = [None, None]
-                eigsh_opts['k'] = 1
-                eigsh_opts['which'] = 'LM'
-                values[0] = eigsh(**eigsh_opts)[0]
-                
-                del eigsh_opts['Minv']
-                eigsh_opts['sigma'] = 0.0
-                try:
-                    values[1] = eigsh(**eigsh_opts)[0]
-                except ValueError as e:
-                    if "Error in inverting M: function gmres_loose did not converge" in str(e):
-                        values[1] = 0.0
-                    else:
-                        raise e
-                    
-        else:
-            values = self._eigenvalue_solver(pq, self.B)
-                
-        return np.sort(values)
+            A    = aslinearoperator(A)
+            val_max_esti = onenormest(Minv @ A)
+            return np.array([0.0 if semidefinite else -val_max_esti, val_max_esti])
+        
+        return np.sort(self._eigenvalue_solver(pq, self.B))
     
     
 class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
@@ -278,13 +297,14 @@ class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
     
     def _lower_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
-        e = self._nearest_neighbors(mu, self._C,   self._Me)
-        p = self._nearest_neighbors(mu, self._mus, self._Mp)
+        e = _nearest_neighbors(mu, self._C,   self._Me, self._dist)
+        p = _nearest_neighbors(mu, self._mus, self._Mp, self._dist)
         
         A = np.concatenate((self._thetas[e], self._thetas_LB[p], theta.reshape(1,-1)))
         b = np.concatenate((self._sigmas[e], self._sigmas_LB[p], [0]))
         
-        return linprog(theta, -A, -b, bounds=self._box).fun
+        val = _solve_lp(theta, -A, -b, self._box)
+        return 0.0 if val is None else val
     
     def _upper_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
@@ -314,14 +334,17 @@ class SCMContinuity(_SCMBase[Mu], ContinuityEstimator[Mu]):
     
     def _upper_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
-        e = self._nearest_neighbors(mu, self._C,   self._Me)
+        e = _nearest_neighbors(mu, self._C,   self._Me, self._dist)
         if self._sigmas_LB.max() != 0.0:
-            p = self._nearest_neighbors(mu, self._mus, self._Mp)
+            p = _nearest_neighbors(mu, self._mus, self._Mp, self._dist)
             
             A = np.concatenate((self._thetas[e], self._thetas_LB[p]))
             b = np.concatenate((self._sigmas[e], self._sigmas_LB[p]))
+            valid = np.isfinite(b)  # without the trivial bounds of failed linear programs
+            A, b = A[valid], b[valid]
         else:
             A = self._thetas[e]
             b = self._sigmas[e]
         
-        return linprog(-theta, A, b, bounds=self._box).fun
+        val = _solve_lp(-theta, A, b, self._box)
+        return np.inf if val is None else val
