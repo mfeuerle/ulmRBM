@@ -40,12 +40,29 @@ class TimeSteppingSolution(Generic[Mu]):
     r"""Time points at which the solution is computed."""
     u: np.ndarray[float]
     r"""Solution values at the time points in `t`, i.e. ``u[:,k]`` is the solution at time ``t[k]``."""
-    s: Optional[np.ndarray[float]] = None
-    r"""Output values at the time points in `t`, i.e. ``s(u[:,k])=lu[:,k]``."""
+    # s: Optional[np.ndarray[float]] = None
+    # r"""Output values at the time points in `t`, i.e. ``s(u[:,k])=lu[:,k]``."""
     
     def __iter__(self) -> zip[float, np.ndarray[float]]:
         r"""Iterate over the time points and corresponding solution values."""
         return zip(self.t, self.u.T)
+
+    def __add__(self, other: TimeSteppingSolution[Mu]) -> TimeSteppingSolution[Mu]:
+            assert (self.t==other.t).all()
+            assert self.u.shape==other.u.shape
+            return TimeSteppingSolution(t=self.t, u=self.u + other.u)
+        
+    __radd__ = __add__
+    add = __add__
+
+    def __neg__(self) -> TimeSteppingSolution[Mu]:
+        return TimeSteppingSolution(t=self.t, u= -1.0 * self.u)
+    
+    def __sub__(self, other: TimeSteppingSolution[Mu]) -> TimeSteppingSolution[Mu]:    # self - other
+        return -( (-self) + other )
+
+    def __rsub__(self, other: TimeSteppingSolution[Mu]) -> TimeSteppingSolution[Mu]:   # other - self
+        return (-self) + other
     
     
 class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
@@ -184,11 +201,13 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
         # return TimeSteppingSolution(self.t, u, s)
         return self.l(mu) @ u[:,-1]
 
-class DualStationaryTimeSteppingGalerkinFOM():
+class DualStationaryTimeSteppingGalerkinFOM(Generic[Mu]):
     r"""Model for dual time-stepping problems with a Galerkin operator and stationary operators.
         
     For details refer to `StationaryTimeSteppingGalerkinFOM`.
     """
+
+    primal: PrimalDualStationaryTimeSteppingGalerkinFOM[Mu]
     
     LI: ParametricGalerkinOperator[Mu, Matrix]
     r"""Implicit part of the time-stepping scheme, i.e. the operator :math:`\mathcal{L}^I(\mu):W\to W'` applied to the solution at the next time step."""
@@ -204,6 +223,8 @@ class DualStationaryTimeSteppingGalerkinFOM():
     """Dimension of the space :math:`W`."""
     K: int
     """Number of time intervals, i.e. ``K+1`` time points."""
+    dt: float
+    """Time step size."""
     
     @property
     def n(self) -> int:
@@ -218,7 +239,7 @@ class DualStationaryTimeSteppingGalerkinFOM():
                  LI: ParametricGalerkinOperator[Mu, Matrix],
                  LE: ParametricGalerkinOperator[Mu, Matrix],
                  b: AffineLinear[Mu, Vector],
-                 t: np.ndarray[float],
+                 primal_t: np.ndarray[float],
                  solver: list[Solver] | Solver = [DirectSolver(factorize=True), DirectSolver(factorize=True)]):
         r"""
         Args:
@@ -240,7 +261,13 @@ class DualStationaryTimeSteppingGalerkinFOM():
         self.LI = LI
         self.LE = LE
         self.b = wrap_affinelinear(b).compress()
-        self.t = t
+
+        # dual t
+        # while the primal problem is defined on t_{0} to t_{K}
+        # the dual problem is defined on t_{1} to t_{K+1}
+        self.dt = primal_t[1] - primal_t[0]
+        self.t = np.concatenate((primal_t[1:], [primal_t[-1] + self.dt]))
+
         self.W = LI.U
         self._solver = wrap_solver(solver)
         
@@ -266,6 +293,25 @@ class DualStationaryTimeSteppingGalerkinFOM():
             
         return TimeSteppingSolution(self.t, u)
 
+    def spatio_temporal_energy_norm(self, mu: Mu, z: TimeSteppingSolution | Matrix) -> float:
+            
+        M = self.primal.M.B(mu)
+        A = self.primal.A.B(mu)
+        K = self.K
+        dt = self.dt
+
+        if isinstance(z, TimeSteppingSolution): z = z.u
+
+        a = np.zeros(K)
+        m = np.zeros(K)
+        for k in range(0,K):
+            z_k = z[:,k]
+            a[k] = z_k.T @ A @ z_k
+            m[k] = z_k.T  @ M @ z_k
+        a = np.flip(np.cumsum(np.flip(a)))*dt
+
+        return np.concatenate((np.sqrt(m + a),[np.nan])) # Norm not defined for t_{K+1}
+
 class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkinFOM):
     r"""Model for primal-dual time-stepping problems with a Galerkin operator and stationary operators.
         
@@ -274,6 +320,13 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
 
     dual: DualStationaryTimeSteppingGalerkinFOM[Mu]
     r"""Dual problem."""
+    M: ParametricGalerkinOperator[Mu, Matrix]
+    r"""Operator corresponding to the mass matrix."""
+    A: ParametricGalerkinOperator[Mu, Matrix]
+    r"""Operator corresponding to the elliptic operator."""
+        
+
+    dt: float
 
     def __init__(self, 
                  LI: ParametricGalerkinOperator[Mu, Matrix],
@@ -281,8 +334,10 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
                  b: AffineLinear[Mu, Vector],
                  u0: AffineLinear[Mu, Vector],
                  t: np.ndarray[float],
-                 solver = DirectSolver(factorize=True),
-                 l: AffineLinear[Mu, Vector] | None = None):
+                 l: AffineLinear[Mu, Vector],
+                 M: ParametricGalerkinOperator[Mu, Matrix],
+                 A: ParametricGalerkinOperator[Mu, Matrix],
+                 solver = DirectSolver(factorize=True)):
         r"""
         Args:
             LI:
@@ -300,7 +355,7 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
             l:
                 Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`. Might be ``None``, if no output of interest is given.
         """
-        assert l is not None
+
         try:
             solver = list(solver)
         except TypeError:
@@ -308,12 +363,40 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
             
         if len(solver) != 2:
             raise ValueError("Solver must be a list of two solvers for primal and dual.")
+
+        if not all(np.isclose(np.diff(t),np.diff(t)[0])):
+            raise ValueError("Time steps t must be equidistant.")
         
         super().__init__(LI, LE, b, u0, t, solver[0], l)
+
+        self.M = M
+        self.A = A
+
+        self.dt = t[1] - t[0]
         
         LI_T = ParametricGalerkinOperator(LI.B.T, LI.U, stability=LI._stability_solver, continuity=LI._continuity_solver)
         LE_T = ParametricGalerkinOperator(LE.B.T, LE.U, stability=LE._stability_solver, continuity=LE._continuity_solver)
-        self.dual = DualStationaryTimeSteppingGalerkinFOM(LI_T, LE_T, l, t, solver[1])    
+        self.dual = DualStationaryTimeSteppingGalerkinFOM(LI_T, LE_T, l, t, solver[1])
+        self.dual.primal = self
+
+    def spatio_temporal_energy_norm(self, mu: Mu, u: TimeSteppingSolution | Matrix) -> float:
+        
+        M = self.M.B(mu)
+        A = self.A.B(mu)
+        K = self.K
+        dt = self.dt
+
+        if isinstance(u, TimeSteppingSolution): u = u.u
+
+        a = np.zeros(K)
+        m = np.zeros(K)
+        for k in range(0,K):
+            u_k = u[:,k+1]
+            a[k] = u_k.T @ A @ u_k
+            m[k] = u_k.T  @ M @ u_k
+        a = np.cumsum(a)*dt
+
+        return np.concatenate(([np.nan],np.sqrt(m + a))) # Norm not defined for t_0
 
 def explicit_euler(A: Matrix | AffineLinear[Mu, Matrix],
                    M: Matrix | AffineLinear[Mu, Matrix],

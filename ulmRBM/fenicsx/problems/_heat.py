@@ -502,6 +502,6 @@ def simple_heat_timestepping(K: int = 10,
     LI, LE, b, t = time_stepping_method(A, M, f, [0,1], K)
 
     if output_mode == 0:
-        return LI, LE, b, u0, t, W
+        return LI, LE, b, u0, t, W, A, M
     else:
-        return LI, LE, b, u0, t, W, l, s0
+        return LI, LE, b, u0, t, W, A, M, l, s0

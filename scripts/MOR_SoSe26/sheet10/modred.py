@@ -58,7 +58,7 @@ tol = 1e-5
 
 mu_train = np.linspace(mu_range[0], mu_range[1], n_train)
 
-PROBLEMS = ['poisson', 'heat', 'heat_timestepping', 'wave']
+PROBLEMS = ['heat_timestepping','poisson', 'heat', 'wave']
 
 problems = {PROBLEM: eval(PROBLEM)(K, nx) for PROBLEM in PROBLEMS}
 fom = {PROBLEM: problems[PROBLEM][0] for PROBLEM in PROBLEMS}
@@ -70,7 +70,7 @@ fom['heat'].solve = lambda mu: fom['heat_timestepping'].solve(mu).u[:,1:].flatte
 greedy = {PROBLEM: greedy_rbm for PROBLEM in PROBLEMS}
 greedy['heat_timestepping'] = pod_greedy_rbm
 
-err_decay = {PROBLEM: greedy[PROBLEM](rom[PROBLEM], mu_train, N_max, tol, strong=True)[1] for PROBLEM in PROBLEMS}
+err_decay = {PROBLEM: greedy[PROBLEM](rom[PROBLEM], mu_train, N_max, tol, strong=False)[1] for PROBLEM in PROBLEMS}
 
 N = {PROBLEM: np.arange(len(err_decay[PROBLEM])) + 1 for PROBLEM in PROBLEMS}
 online_effort = {PROBLEM: N[PROBLEM]**3 for PROBLEM in PROBLEMS}

@@ -306,9 +306,28 @@ class FullTimeSteppingResidualNormEvaluator(TimeSteppingResidualNormEvaluator[Mu
     def initial_error(self, mu: Mu, u: TimeSteppingSolution) -> float:
         u0 = self.rom.reconstruct(mu, u).u[:,0]
         return self.rom.fom.W.norm(mu, u0 - self.rom.fom.u0(mu))
+
+    def dual_norm_output(self, mu: Mu) -> float:
+        return self.rom.fom.W.dual.norm(mu, self.rom.fom.l(mu))
         
-        
+class FullDualTimeSteppingResidualNormEvaluator(TimeSteppingResidualNormEvaluator[Mu]):
+    """For dual problem. Default implementation that delegates all computations to the full-order model. This is not online-efficient.
+    """
     
+    online_efficient = False
+    
+    def dual_norm(self, mu: Mu, z: TimeSteppingSolution) -> float:
+        z = self.rom.reconstruct(mu, z).u
+        K = self.rom.fom.K
+        LIz = self.rom.fom.LI.B(mu) @ z[:,0:K]
+        LEz = self.rom.fom.LE.B(mu) @ z[:,1:K+1]
+        r = LEz - LIz
+        return self.rom.fom.W.dual.norm(mu, r)
+    
+    def initial_error(self, mu: Mu, z: TimeSteppingSolution) -> float:
+        """Computes error for timestep t_{K+1} since problem evolves backwards in time."""
+        z_KplusOne = self.rom.reconstruct(mu, z).u[:,-1]
+        return self.rom.fom.W.dual.norm(mu, self.rom.fom.b(mu) - self.rom.fom.LE.B(mu) @ z_KplusOne)    
     
 class AffineTimeSteppingResidualNormEvaluator(TimeSteppingResidualNormEvaluator[Mu]):
     """Exploiting the affine structure of the full-order model for online-efficient residual norm evaluation. Only applicable for FOMs with parameter-independent test space inner product.
