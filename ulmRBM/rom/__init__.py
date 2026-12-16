@@ -147,8 +147,8 @@ Setting up any `EfficientConstantEstimator`.
 
 from ._constants import *
 from ._models import *
-from ._timestepping import *
-from ._residuals import *
+from ._estimators import *
+from ._dual_norms import *
 
 _submodules = [
 ]

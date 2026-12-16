@@ -1,5 +1,5 @@
-"""
-Reduced-order models obtained by (Petrov-)Galerkin projection of full-order models.
+r"""
+Stationary reduced-order models obtained by (Petrov-)Galerkin projection of full-order models.
 """
 
 from __future__ import annotations
@@ -11,9 +11,7 @@ __all__ = [
     'PrimalDualGalerkinROM',
 ]
 
-from abc import abstractmethod
 from collections.abc import Callable
-from typing import Generic
 
 import numpy as np
 from warnings import warn
@@ -24,31 +22,9 @@ from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
-from ._residuals import (_NormEvaluator, _AffineNormEvaluator, _FullNormEvaluator, _BasisFollower, _quotient,
-                         ErrorEstimator, EfficientErrorEstimator, StateEstimator, OutputEstimator, PrimalDualOutputEstimator)
-
-def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., float], args: tuple,
-            aub: bool, rub: bool, alb: bool, rlb: bool) -> float | np.ndarray | dict:
-    r"""
-    The requested bounds of the ``name`` estimator for the reduced solution ``args`` (passed on as ``estimator.upper_bound(*args)``), each computed only once and only if needed.
-    
-    ``norm(*args)`` evaluates the norm :math:`\|w_N(\mu)\|` of the reduced quantity. The relative bounds are :math:`\Delta(\mu) / (\|w_N(\mu)\| - \Delta(\mu))` (infinite if :math:`\Delta(\mu) \geq \|w_N(\mu)\|`) and :math:`\delta(\mu) / (\|w_N(\mu)\| + \Delta(\mu))`.
-    """
-    if estimator is None:
-        raise ValueError(f"No {name} estimator was given to the reduced-order model.")
-    if not (aub or rub or alb or rlb):
-        raise ValueError("At least one of 'aub', 'rub', 'alb' or 'rlb' must be True.")
-    if (alb or rlb) and not isinstance(estimator, EfficientErrorEstimator):
-        raise ValueError(f"{estimator.__class__.__name__} provides no lower bound.")
-    if aub or rub or rlb: delta = estimator.upper_bound(*args)
-    if alb or rlb: delta_lower = estimator.lower_bound(*args)
-    if rub or rlb: w = norm(*args)
-    bounds = {}
-    if aub: bounds['aub'] = delta
-    if rub: bounds['rub'] = _quotient(delta, w - delta, np.inf)
-    if alb: bounds['alb'] = delta_lower
-    if rlb: bounds['rlb'] = _quotient(delta_lower, w + delta, 0.0)
-    return next(iter(bounds.values())) if len(bounds) == 1 else bounds
+from .._norms import _NormEvaluator, _AffineNormEvaluator, _FullNormEvaluator
+from .._estimators import StateEstimator, OutputEstimator, PrimalDualOutputEstimator
+from ._common import _ResidualProvider, _bounds, _connect_estimator
 
 
 def _primal_dual_pair(value, message: str) -> list:
@@ -58,107 +34,6 @@ def _primal_dual_pair(value, message: str) -> list:
             raise ValueError(message)
         return list(value)
     return [value, value]
-
-
-def _connect_estimator(model, estimator: ErrorEstimator[Mu] | None, name: str, kind: type) -> ErrorEstimator[Mu] | None:
-    r"""Connect ``estimator`` to ``model`` after checking that it is of the given ``kind``, see `ErrorEstimator.rom`. Returns the estimator, ``None`` if it is ``None``."""
-    if estimator is None:
-        return None
-    if not isinstance(estimator, kind):
-        raise ValueError(f"The {name} estimator must be a {kind.__name__}, got {estimator.__class__.__name__}.")
-    estimator.rom = model
-    return estimator
-
-
-class _FollowableBasis(Generic[Mu]):
-    r"""
-    Base class for objects with a basis that other objects follow, e.g. the trial basis of a reduced-order model followed by the evaluator of its residual, see `_BasisFollower`.
-    
-    The basis is only changed by `_append_basis`, `_rotate_basis` and `_reset_basis`, which also inform the followers. Subclasses implement `_followed_basis` and `_store_basis`, and set ``_followers`` to an empty list in their constructor.
-    """
-    
-    _followers: list[_BasisFollower[Mu]]
-    r"""Objects following the basis, see `_add_follower`."""
-    
-    @property
-    @abstractmethod
-    def _followed_basis(self) -> Vector | None:
-        r"""The basis that is followed, ``None`` if empty."""
-        ...
-    
-    @abstractmethod
-    def _store_basis(self, value: Vector | None):
-        r"""Store the basis without informing the followers."""
-        ...
-    
-    def _append_basis(self, basis: Vector):
-        r"""Append columns to the basis."""
-        self._store_basis(basis if self._followed_basis is None else np.hstack([self._followed_basis, basis]))
-        for follower in self._followers:
-            follower.add_basis(basis)
-    
-    def _rotate_basis(self, rotation: np.ndarray):
-        r"""Replace the basis :math:`W` by :math:`W \cdot \text{rotation}`."""
-        self._store_basis(self._followed_basis @ rotation)
-        for follower in self._followers:
-            follower.rotate_basis(rotation)
-    
-    def _reset_basis(self):
-        r"""Remove all columns of the basis."""
-        self._store_basis(None)
-        for follower in self._followers:
-            follower.reset_basis()
-    
-    def _add_follower(self, follower: _BasisFollower[Mu]):
-        r"""
-        Let ``follower`` follow the basis: it gets the current basis at once and all later changes, and it is assembled by `_assemble_followers`.
-        
-        Doing so again does nothing; a follower of another object raises a ``ValueError``.
-        """
-        if follower._follows is self:
-            return
-        if follower._follows is not None:
-            raise ValueError(f"{follower.__class__.__name__} already follows the basis of another reduced-order model.")
-        follower.reset_basis()
-        if self._followed_basis is not None:
-            follower.add_basis(self._followed_basis)
-        follower._follows = self
-        self._followers.append(follower)
-    
-    def _assemble_followers(self):
-        r"""Assemble all followers."""
-        for follower in self._followers:
-            follower.assemble()
-
-
-class _ResidualProvider(_FollowableBasis[Mu]):
-    r"""
-    Base class for reduced-order models that provide the dual norm of their residual to residual-based error estimators.
-    
-    The evaluator of the residual follows the basis. It is only built if an estimator requires it, see `_require_residual`. Subclasses implement `_make_residual`.
-    """
-    
-    _residual_evaluator: _BasisFollower[Mu] | None = None
-    r"""Evaluator of the dual norm of the residual, set up by `_require_residual`."""
-    
-    @abstractmethod
-    def _make_residual(self) -> _BasisFollower[Mu]:
-        r"""Build the evaluator of the dual norm of the residual."""
-        ...
-    
-    def _require_residual(self):
-        r"""Set up the evaluator of the dual norm of the residual, to ensure it is precomputed during the offline phase. Called by residual-based estimators when linked to the model. Calling it again does nothing."""
-        if self._residual_evaluator is None:
-            self._residual_evaluator = self._make_residual()
-            self._add_follower(self._residual_evaluator)
-    
-    @property
-    def _residual(self) -> _BasisFollower[Mu]:
-        r"""Evaluator of the dual norm of the residual. If it was not required by `_require_residual` before, it is set up now with a warning, as its offline computations then happen in the online phase."""
-        if self._residual_evaluator is None:
-            warn("The residual of the reduced-order model is used without being required before, so it is set up during the online phase. Call '_require_residual' when linking the estimator to keep the offline/online decomposition.", UserWarning)
-            self._require_residual()
-        return self._residual_evaluator
 
 
 class ROM(FOM[Mu], _ResidualProvider[Mu]):
@@ -613,7 +488,8 @@ class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
     
     def orthonormalize(self, U: InnerProduct[Mu] | Matrix | None = None):
         self._orthonormalize_U(U)        
-        
+
+
 class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
     r"""
     Primal-dual reduced-order Petrov-Galerkin model, see `ROM` and `PrimalDualFOM`.
@@ -738,8 +614,8 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         if u is None: u = self.solve(mu)
         if z is None: z = self.dual.solve(mu)
         return _bounds(self._output, 'output', lambda mu, u, z: np.abs(self.output(mu, u, z)), (mu, u, z), aub, rub, alb, rlb)
-        
-        
+
+
 class PrimalDualGalerkinROM(GalerkinROM[Mu], PrimalDualROM[Mu]):
     r"""Primal-dual reduced-order Galerkin model, see `GalerkinROM` and `PrimalDualGalerkinFOM`.
     """

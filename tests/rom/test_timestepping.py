@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from ulmRBM.rom import StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity, ResidualTimeSteppingStateEstimator, StabilityEstimator
-from ulmRBM.rom._residuals import _TimeSteppingResidual, _AffineNormEvaluator, _FullNormEvaluator
+from ulmRBM.rom._models._timestepping import _TimeSteppingResidual
+from ulmRBM.rom._norms import _AffineNormEvaluator, _FullNormEvaluator
 from ulmRBM.fom import ParametricGalerkinOperator, StationaryTimeSteppingGalerkinFOM
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
