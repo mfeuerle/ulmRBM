@@ -155,12 +155,12 @@ class DirectSolver(Solver):
             import kron
             if kron.iskronrelated(A):
                 from warnings import warn
-                warn("Efficentcy warning: Assembeling implicitly stored Kronecker product", UserWarning)
+                warn("Efficiency warning: assembling implicitly stored Kronecker product", UserWarning)
                 A = A.assemble()
                 
         if isinstance(A, LinearOperator):
             from warnings import warn
-            warn("Efficentcy warning: Assembeling implicitly defined LinearOperator", UserWarning)
+            warn("Efficiency warning: assembling implicitly defined LinearOperator", UserWarning)
             A = A @ np.eye(A.shape[1])
         return A
     

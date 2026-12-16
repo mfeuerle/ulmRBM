@@ -83,6 +83,8 @@ class ROM(FOM[Mu]):
     are the output(s) of interest of the reduced solution. 
     
     The reduced test space basis :math:`V_N(\mu)` is defined implicitly by a trial-to-test operator :math:`T(\mu)`, i.e. :math:`V_N(\mu) = T(\mu) U_N`. If the test space inner product is parameter independent, the default trial-to-test operator is given by the supremizing operator of the full-order model which will always lead to a stable reduced-order model.
+    
+    A-posteriori error bounds are given by error estimators passed to the constructor, see `error_bound` and `output_error_bound`.
     """
     
     fom: FOM[Mu] | GalerkinFOM[Mu]
@@ -283,9 +285,9 @@ class ROM(FOM[Mu]):
         
         Args:
             U:
-                If ``True``, makrs every component that depends on the trial space basis for reassembly.
+                If ``True``, marks every component that depends on the trial space basis for reassembly.
             V:
-                If ``True``, makrs every component that depends on the test space basis for reassembly.
+                If ``True``, marks every component that depends on the test space basis for reassembly.
         """
         if U:
             self._need_assemble_B = True
@@ -324,7 +326,7 @@ class ROM(FOM[Mu]):
     def assemble(self):
         r"""Assemble the reduced-order model.
         
-        After calling this methid, the reduced-order model is setup for the online phase.
+        After calling this method, the reduced-order model is set up for the online phase.
         """
         self._assemble_B()
         self._assemble_f()
@@ -334,7 +336,7 @@ class ROM(FOM[Mu]):
         
         
     def add_basis(self, basis: Vector):
-        r"""Add new trial basis vectors and update the test basis via trial-2-test relation.
+        r"""Add new trial basis vectors and update the test basis via the trial-to-test operator.
         
         Args:
             basis:
@@ -480,7 +482,7 @@ class ROM(FOM[Mu]):
         r"""Compute the true error in the output of interest.
         
         Computes :math:`|l(\mu)^T u(\mu) - l_N(\mu)^T u_N(\mu)|` (per output) where :math:`u(\mu)` is the
-        full-order solution and :math:`u_N(\mu)` is the reduced output of interest.
+        full-order solution and :math:`u_N(\mu)` is the reduced solution.
         
         Args:
             mu:
@@ -491,7 +493,7 @@ class ROM(FOM[Mu]):
                 Full-order solution vector :math:`(n,)`. If ``None``, computed via :meth:`fom.solve`.
         
         Returns:
-            True error in the output of interest.
+            True error in the output of interest, an array of shape ``(p,)`` for ``p`` outputs.
         """
         return abs(self.fom.output(mu, u_fom) - self.output(mu, u))
     
@@ -525,7 +527,7 @@ class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
     
     A Galerkin reduced-order model is a special `ROM` for `GalerkinFOM`, where the trial space :math:`U` and test space :math:`V` are equal and thus also the reduced bases :math:`U_N` and :math:`V_N`, i.e. the trial-to-test operator of the reduced model is the identity.
     
-    The flags ``coercive`` and ``symmetric`` are inherited from the FOM (the Galerkin projection preserves both). If the FOM is ``coercive``, all error bounds are coercivity-based, otherwise inf-sup based (see `ParametricGalerkinOperator`).
+    The flags ``coercive`` and ``symmetric`` are inherited from the FOM (the Galerkin projection preserves both). If the FOM is ``coercive``, its stability constant, used by the error estimators, is the coercivity constant, otherwise the inf-sup constant (see `ParametricGalerkinOperator`).
     """
     
     @property
@@ -572,7 +574,15 @@ class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
         self._orthonormalize_U(U)        
         
 class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
-    r"""Primal-dual reduced-order Petrov-Galerkin model given, see `ROM` and `PrimalDualFOM`.
+    r"""
+    Primal-dual reduced-order Petrov-Galerkin model, see `ROM` and `PrimalDualFOM`.
+    
+    The dual model ``dual`` reduces the dual problem :math:`B(\mu)^* z(\mu) = -l(\mu)` with the dual trial basis :math:`Z_N`. Its solution corrects the output by the primal residual :math:`r(\mu) = f(\mu) - B(\mu) U_N u_N(\mu)`,
+    
+    .. math::
+        s_N(\mu) = l(\mu)^T U_N u_N(\mu) - r(\mu)^T Z_N z_N(\mu),
+    
+    whose error decays like the product of the primal and dual residual, see `PrimalDualResidualOutputEstimator`.
     """
     
     dual: PrimalDualROM[Mu]
@@ -648,6 +658,20 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         self._assemble_B_mixed()
 
     def output(self: PrimalDualROM[Mu], mu: Mu, u: Vector | None = None, z: Vector | None = None) -> Vector:
+        r"""
+        Primal-dual output :math:`s_N(\mu) = l(\mu)^T U_N u_N(\mu) - r(\mu)^T Z_N z_N(\mu)`, see `PrimalDualROM`.
+        
+        Args:
+            mu:
+                Parameter value at which to compute the output.
+            u:
+                Reduced primal solution. If ``None``, computed via :meth:`solve`.
+            z:
+                Reduced dual solution. If ``None``, computed via ``dual.solve``.
+        
+        Returns:
+            The output, a scalar for a single output and an array of shape ``(p,)`` for ``p`` outputs.
+        """
         if self.l is None:
             raise ValueError("No output functional defined for this model.")
         if u is None: u = self.solve(mu)
@@ -676,7 +700,7 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         
         
 class PrimalDualGalerkinROM(GalerkinROM[Mu], PrimalDualROM[Mu]):
-    r"""Primal-dual reduced-order Galerkin model given, see `GalerkinROM` and `PrimalDualGalerkinFOM`.
+    r"""Primal-dual reduced-order Galerkin model, see `GalerkinROM` and `PrimalDualGalerkinFOM`.
     """
 
     dual: PrimalDualGalerkinROM[Mu]

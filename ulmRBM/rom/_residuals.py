@@ -258,9 +258,9 @@ class ErrorEstimator(_Enrichable[Mu]):
     
     An estimator provides a guaranteed upper bound :math:`\Delta(\mu)` of the absolute error by its method ``upper_bound``, whose arguments depend on the kind of error, see `StateEstimator`, `OutputEstimator` and `PrimalDualOutputEstimator`.
     
-    An estimator belongs to exactly one reduced-order model, set by its constructor or by ``estimator.rom = rom``. Several estimators can belong to the same model.
+    An estimator belongs to exactly one reduced-order model: it is linked to the model it is passed to, see `ROM`, or by ``estimator.rom = rom``. Several estimators can belong to the same model.
     
-    :meth:`enrich` enriches the estimator with an offline sample to increase its accuracy. Subclasses implement it in ``_enrich``, see `_Enrichable`.
+    :meth:`enrich` enriches the estimator with an offline sample to increase its accuracy; samples already used are skipped. Subclasses implement it in ``_enrich``.
     """
     
     _rom: ROM[Mu] | None = None
@@ -328,6 +328,8 @@ class EfficientErrorEstimator(ErrorEstimator[Mu]):
 class StateEstimator(ErrorEstimator[Mu]):
     r"""
     Base class for estimators of the state error :math:`\|u(\mu) - U_N u_N(\mu)\|_U`.
+    
+    For a reduced solution with several columns, e.g. the dual solution of a primal-dual model with several outputs, the error is bounded per column.
     """
     
     @abstractmethod
@@ -531,7 +533,7 @@ class ExactDualNorm(DualNormBound[Mu]):
 
 class OutputEstimator(ErrorEstimator[Mu]):
     r"""
-    Base class for estimators of the output error :math:`|s(\mu) - s_N(\mu)|`, for several outputs for each output.
+    Base class for estimators of the output error :math:`|s(\mu) - s_N(\mu)|`, per output for several outputs.
     """
     
     @abstractmethod

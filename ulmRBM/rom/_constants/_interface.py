@@ -86,7 +86,7 @@ class ConstantEstimator(_Enrichable[Mu]):
     the online stage, :meth:`__call__` evaluates the estimator :math:`\hat\sigma(\mu)`
     for new parameter value using only the stored data.
 
-    Subclasses implement the actual bound logic by defining :meth:`__call__`, and optionally ``_initialize`` and ``_enrich``, see `_Enrichable`.
+    Subclasses implement the actual bound logic by defining :meth:`__call__`, and if needed the offline computations in ``_initialize`` (before the first sample) and ``_enrich`` (for each new sample). Samples already used are skipped by :meth:`enrich`.
     """
     
     @property

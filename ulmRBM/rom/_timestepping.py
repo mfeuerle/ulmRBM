@@ -210,7 +210,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
             self.l = self.fom.l @ W_basis if self.fom.l is not None else None
             
             if not self.fom.W.is_parametric:
-                # orthogonal projection of u0 onto W_basis w.r.t. the self.fom.W inner product if W is paramter-independent
+                # orthogonal projection of u0 onto W_basis w.r.t. the self.fom.W inner product if W is parameter-independent
                 solver = DirectSolver(factorize=True)
                 Ub_U_Ub = self.W(NO_MU)
                 Ub_U = W_basis.T @ self.fom.W(NO_MU)
