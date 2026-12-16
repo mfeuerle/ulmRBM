@@ -9,7 +9,8 @@ import pytest
 
 from ulmRBM.fom import GalerkinFOM, FOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.rom import (GalerkinROM, ROM, PrimalDualGalerkinROM, StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity,
-                        ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm)
+                        ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm,
+                        ResidualTimeSteppingStateEstimator)
 from ulmRBM.reductors import greedy_rbm, pod_rbm, pod_greedy_rbm, primaldual_greedy_rbm
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.solver import DirectSolver
@@ -200,7 +201,7 @@ class TestPODGreedy:
     @pytest.fixture
     def rom(self, heat):
         fom = build_fom(heat, 'implicit_euler', l=wrap_affinelinear(heat.l_vec))
-        return StationaryTimeSteppingGalerkinROM(fom, ExactStability(fom.LI), ExactContinuity(fom.LE), residual='full')
+        return StationaryTimeSteppingGalerkinROM(fom, ResidualTimeSteppingStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE)))
 
     @pytest.mark.parametrize("strong", [False, True], ids=['weak', 'strong'])
     @pytest.mark.parametrize("eig", ['direct', 'iterative'])
@@ -268,7 +269,7 @@ class TestPrimalDualGreedy:
 def _heat_rom():
     heat = HeatProblem(n=10, K=10)
     fom = build_fom(heat, 'implicit_euler', l=wrap_affinelinear(heat.l_vec))
-    return StationaryTimeSteppingGalerkinROM(fom, ExactStability(fom.LI), ExactContinuity(fom.LE), residual='full')
+    return StationaryTimeSteppingGalerkinROM(fom, ResidualTimeSteppingStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE)))
 
 
 @pytest.mark.parametrize("strong", [False, True], ids=['weak', 'strong'])
@@ -311,21 +312,13 @@ class TestEstimatorEnrichment:
         greedy_rbm(rom, TRAIN, N=3, tol=0.0, enrich_state=True, enrich_output=True, display=False)
         assert rom._state._stability.num_samples == 3 and rom._state._continuity.num_samples == 3
 
-    @pytest.mark.parametrize("flags", [dict(update_LI_stability=True), dict(update_LE_continuity=True),
-                                       dict(update_LI_stability=True, update_LE_continuity=True)])
-    def test_pod_greedy_flags(self, flags):
+    @pytest.mark.parametrize("enrich", [False, True])
+    def test_pod_greedy_flags(self, enrich):
         rom = _heat_rom()
-        calls, update = [], rom.update_estimators
-
-        def spy(mu, **selected):
-            calls.append({k for k, v in selected.items() if v})
-            update(mu, **selected)
-
-        rom.update_estimators = spy
-        pod_greedy_rbm(rom, np.linspace(0.5, 2, 4), N=2, tol=0.0, display=False, **flags)
-        assert calls == [{k.removeprefix('update_') for k in flags}] * 2
-        assert rom._LI_stability_estimator.num_samples == 2 * ('update_LI_stability' in flags)
-        assert rom._LE_continuity_estimator.num_samples == 2 * ('update_LE_continuity' in flags)
+        calls = _record_enrichments(rom)
+        pod_greedy_rbm(rom, np.linspace(0.5, 2, 4), N=2, tol=0.0, display=False, enrich_state=enrich)
+        assert calls == ([{'state'}] * 2 if enrich else [])
+        assert rom._state._stability.num_samples == rom._state._continuity.num_samples == 2 * enrich
 
     def test_primaldual_greedy_flags(self):
         rom = make_rom(StationaryProblem(), PrimalDualGalerkinFOM, PrimalDualGalerkinROM)

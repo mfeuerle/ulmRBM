@@ -316,8 +316,7 @@ def pod_greedy_rbm(
     Npod: int = 1,
     strong: bool | Sequence[TimeSteppingSolution] = False,
     ortho: bool | InnerProduct[Mu] | Matrix = True,
-    update_LI_stability: bool = False,
-    update_LE_continuity: bool = False,
+    enrich_state: bool = False,
     W: InnerProduct[Mu] | Matrix = None,
     display: bool = True,
     eig: str = "direct",
@@ -340,10 +339,8 @@ def pod_greedy_rbm(
             If True, use the true error (and thus compute the fom solutions for all parameters) (strong POD-greedy). If False, use the online-efficient error bound (weak POD-greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``strong[i]`` should be the fom solution for ``mu_train[i]``.
         ortho: 
             If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `StationaryTimeSteppingGalerkinROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
-        update_LI_stability:
-            Whether to update the used stability estimator for `StationaryTimeSteppingGalerkinFOM.LI` in each iteration, see `StationaryTimeSteppingGalerkinROM.update_estimators`. This is useful if the stability estimator cannot be set up separately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
-        update_LE_continuity:
-            Whether to update the used continuity estimator for `StationaryTimeSteppingGalerkinFOM.LE` in each iteration, see `StationaryTimeSteppingGalerkinROM.update_estimators`. This is useful if the continuity estimator cannot be set up separately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
+        enrich_state:
+            Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `StationaryTimeSteppingGalerkinROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
         W:
             Inner product used for the POD. If None, uses ``rom.fom.W`` if it is parameter-independent, otherwise the Euclidean inner product.
         display:
@@ -438,9 +435,9 @@ def pod_greedy_rbm(
             if display: print(f"{time.time() - start_time:6.1f}s:\t orthonormalizing...")
             rom.orthonormalize(U_ortho)
             
-        if update_LI_stability or update_LE_continuity:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating estimators...")
-            rom.update_estimators(mu_train[idx], LI_stability=update_LI_stability, LE_continuity=update_LE_continuity)
+        if enrich_state:
+            if display: print(f"{time.time() - start_time:6.1f}s:\t enriching estimators...")
+            rom.enrich_estimators(mu_train[idx], state=True)
             
         if callback is not None:
             callback(rom, mu_train[idx], u_mu)

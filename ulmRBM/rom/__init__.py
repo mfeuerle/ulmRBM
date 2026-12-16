@@ -32,6 +32,7 @@ Interface
     StateEstimator
     OutputEstimator
     PrimalDualOutputEstimator
+    TimeSteppingStateEstimator
 
 State Estimators
 ~~~~~~~~~~~~~~~~
@@ -60,6 +61,15 @@ Bounds of the error of the primal-dual output of `PrimalDualROM` and `PrimalDual
     
     PrimalDualResidualOutputEstimator
 
+Time-Stepping State Estimators
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Bounds of the state errors at all time points of `StationaryTimeSteppingGalerkinROM`.
+
+.. autosummary::
+    :toctree: generated/
+    
+    ResidualTimeSteppingStateEstimator
+
 Rules of Thumb
 ~~~~~~~~~~~~~~
 - State error: `ResidualStateEstimator`. Its lower bound (and the relative lower bound) requires an additional continuity estimator.
@@ -69,8 +79,8 @@ Building Blocks of Error Estimators
 -----------------------------------
 The error estimators are based on
 
-- **stability estimators**: lower bounds of the stability constant, for `ResidualStateEstimator` and `StabilityDualNorm`,
-- **continuity estimators**: upper bounds of the continuity constant, for the lower bound of `ResidualStateEstimator`,
+- **stability estimators**: lower bounds of the stability constant, for `ResidualStateEstimator`, `StabilityDualNorm` and (of the implicit operator) `ResidualTimeSteppingStateEstimator`,
+- **continuity estimators**: upper bounds of the continuity constant, for the lower bound of `ResidualStateEstimator` and (of the explicit operator) `ResidualTimeSteppingStateEstimator`,
 - **dual norm bounds**: upper bounds of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, for `ResidualOutputEstimator` and `PrimalDualResidualOutputEstimator`.
 
 Estimators of constants can be shared by several error estimators, e.g. by the state and the output estimator, and are then enriched only once.
@@ -138,8 +148,7 @@ Setting up any `EfficientConstantEstimator`.
 from ._constants import *
 from ._models import *
 from ._timestepping import *
-from ._residuals import (ErrorEstimator, EfficientErrorEstimator, StateEstimator, ResidualStateEstimator,
-                         OutputEstimator, ResidualOutputEstimator, PrimalDualOutputEstimator, PrimalDualResidualOutputEstimator, DualNormBound, StabilityDualNorm, ExactDualNorm)
+from ._residuals import *
 
 _submodules = [
 ]

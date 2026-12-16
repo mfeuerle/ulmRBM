@@ -64,7 +64,7 @@ mu_train = np.asarray([np.random.uniform(*mu_range) for _ in range(N_train)])
 LI_coercivity = ThetaStability(LI)
 LE_continuity = SCMContinuity(LE, mu_train, eigenvalues='direct')
 
-rom = StationaryTimeSteppingGalerkinROM(fom, LI_stability=LI_coercivity, LE_continuity=LE_continuity)#
+rom = StationaryTimeSteppingGalerkinROM(fom, state=ResidualTimeSteppingStateEstimator(LI_coercivity, LE_continuity))
 
 def solve_rom(mu):
     u = rom.reconstruct(mu)

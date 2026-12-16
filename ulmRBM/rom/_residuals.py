@@ -17,19 +17,19 @@ __all__ = [
     'DualNormBound',
     'StabilityDualNorm',
     'ExactDualNorm',
-    'TimeSteppingResidualNormEvaluator',
-    'FullTimeSteppingResidualNormEvaluator',
-    'AffineTimeSteppingResidualNormEvaluator',
+    'TimeSteppingStateEstimator',
+    'ResidualTimeSteppingStateEstimator',
 ]
 
 from abc import abstractmethod
 from typing import Generic, TYPE_CHECKING
 
 import numpy as np
+import scipy.sparse as sp
 from scipy.linalg import block_diag
 
 from ulmRBM.core import NO_MU, Matrix, Mu, Vector
-from ulmRBM.affine import AffineLinear
+from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.fom import TimeSteppingSolution
 from ulmRBM.products import InnerProduct, OperatorInnerProduct
 from ulmRBM.rom._constants._interface import _Enrichable
@@ -37,6 +37,7 @@ from ulmRBM.rom._constants._interface import _Enrichable
 if TYPE_CHECKING:
     from ulmRBM.fom import FOM
     from ulmRBM.rom import ROM, StationaryTimeSteppingGalerkinROM, StabilityEstimator, ContinuityEstimator
+    from ulmRBM.fom import StationaryTimeSteppingGalerkinFOM
 
 
 class _BasisFollower(Generic[Mu]):
@@ -252,6 +253,92 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
     
     
     
+def _hstack(left: Matrix, right: Matrix) -> Matrix:
+    r"""Horizontal concatenation of two matrices, sparse if one of them is sparse."""
+    if sp.issparse(left) or sp.issparse(right):
+        return sp.hstack([left, right], format='csr')
+    return np.hstack([left, right])
+
+
+class _TimeSteppingResidual(_BasisFollower[Mu]):
+    r"""
+    Evaluator of the dual norms of the residuals of a reduced time-stepping scheme, see `StationaryTimeSteppingGalerkinFOM`,
+    
+    .. math::
+        \|r_k(\mu)\|_{W'} = \|b_k(\mu) + \mathcal{L}^E(\mu) W u_{N,k} - \mathcal{L}^I(\mu) W u_{N,k+1}\|_{W'}, \quad k = 0, \ldots, K-1,
+    
+    and of the error :math:`\|u_0(\mu) - W u_{N,0}\|_W` of the initial value, for a basis :math:`W` and reduced coefficients :math:`u_{N,k}`.
+    
+    The residuals of all time steps are the columns of :math:`g(\mu) - A(\mu) \tilde W x` with :math:`g = (b_0, \ldots, b_{K-1})`, :math:`A = [\mathcal{L}^I, -\mathcal{L}^E]`, the block basis :math:`\tilde W = \operatorname{diag}(W, W)` and the columns :math:`x_k = (u_{N,k+1}, u_{N,k})`. Both quantities are thus evaluated by norm evaluators, online-efficiently if the inner product of :math:`W` is parameter-independent.
+    """
+    
+    def __init__(self, fom: StationaryTimeSteppingGalerkinFOM[Mu]):
+        r"""
+        Args:
+            fom:
+                Full-order time-stepping model.
+        """
+        evaluator = _FullNormEvaluator if fom.W.is_parametric else _AffineNormEvaluator
+        LI, LE = fom.LI.B, fom.LE.B
+        zero_I = sp.csr_matrix(LI.shape) if any(sp.issparse(d) for d in LI.data) else np.zeros(LI.shape)
+        zero_E = sp.csr_matrix(LE.shape) if any(sp.issparse(d) for d in LE.data) else np.zeros(LE.shape)
+        A = AffineLinear([(theta, _hstack(LI_q, zero_E)) for theta, LI_q in LI] + [(theta, _hstack(zero_I, -LE_q)) for theta, LE_q in LE])
+        self._residual: _NormEvaluator[Mu] = evaluator(fom.W.dual, fom.b, A)
+        r"""Evaluator of the dual norms of the residuals for the block basis :math:`\tilde W`."""
+        self._initial: _NormEvaluator[Mu] = evaluator(fom.W, fom.u0, wrap_affinelinear(sp.identity(fom.n, format='csr')))
+        r"""Evaluator of the error of the initial value for the basis :math:`W`."""
+        super().__init__()
+    
+    def _reset_basis(self):
+        self._residual.reset_basis()
+        self._initial.reset_basis()
+        self._upper: list[int] = []
+        r"""Columns of the block basis :math:`\tilde W` of the form :math:`(w, 0)`, in the order of the columns :math:`w` of :math:`W`."""
+        self._lower: list[int] = []
+        r"""Columns of the block basis :math:`\tilde W` of the form :math:`(0, w)`, in the order of the columns :math:`w` of :math:`W`."""
+    
+    def _add_basis(self, basis: Vector):
+        n, k = basis.shape
+        m = len(self._upper) + len(self._lower)
+        self._residual.add_basis(np.vstack([basis, np.zeros((n, k))]))
+        self._residual.add_basis(np.vstack([np.zeros((n, k)), basis]))
+        self._upper += list(range(m, m + k))
+        self._lower += list(range(m + k, m + 2*k))
+        self._initial.add_basis(basis)
+    
+    def _rotate_basis(self, rotation: np.ndarray):
+        block_rotation = np.zeros((2*len(self._upper), 2*len(self._upper)))
+        block_rotation[np.ix_(self._upper, self._upper)] = rotation
+        block_rotation[np.ix_(self._lower, self._lower)] = rotation
+        self._residual.rotate_basis(block_rotation)
+        self._initial.rotate_basis(rotation)
+    
+    def residual_norms(self, mu: Mu, u: np.ndarray) -> np.ndarray:
+        r"""
+        Dual norms :math:`\|r_k(\mu)\|_{W'}`, :math:`k = 0, \ldots, K-1`.
+        
+        Args:
+            mu:
+                Parameter value :math:`\mu`.
+            u:
+                Reduced coefficients :math:`(u_{N,0}, \ldots, u_{N,K})` of shape ``(N, K+1)``.
+        """
+        self.assemble()
+        if not self._upper:
+            return self._residual(mu)
+        x = np.zeros((2*len(self._upper), u.shape[1] - 1))
+        x[self._upper] = u[:, 1:]
+        x[self._lower] = u[:, :-1]
+        return self._residual(mu, x)
+    
+    def initial_error(self, mu: Mu, u: np.ndarray) -> float:
+        r"""
+        Error :math:`\|u_0(\mu) - W u_{N,0}\|_W` of the initial value, for the reduced coefficients ``u`` of shape ``(N, K+1)``.
+        """
+        self.assemble()
+        return self._initial(mu, u[:, 0] if self._upper else None)
+
+
 def _quotient(a: float | np.ndarray, b: float | np.ndarray, default: float) -> float | np.ndarray:
     r"""Elementwise :math:`a/b`, with ``default`` where :math:`b` is not positive."""
     a, b = np.broadcast_arrays(a, b)
@@ -647,98 +734,68 @@ class PrimalDualResidualOutputEstimator(PrimalDualOutputEstimator[Mu], _Residual
         return self.rom._residual(mu, u) * self._dual_norm(mu, -z)
 
 
-class TimeSteppingResidualNormEvaluator(Generic[Mu]):
+class TimeSteppingStateEstimator(ErrorEstimator[Mu]):
     r"""
-    Base class for computing the dual norm of the full-order residual of a :class:`StationaryTimeSteppingGalerkinROM`.
+    Base class for estimators of the state errors :math:`e_k(\mu) = \|u_k(\mu) - W u_{N,k}(\mu)\|_W` at all time points :math:`t_0, \ldots, t_K` of a reduced time-stepping model, see `StationaryTimeSteppingGalerkinROM`.
     """
     
-    online_efficient: bool
-    r"""Whether the residual norm evaluator provides online-efficient computation of the dual norm of the residual."""
-    
-    rom: StationaryTimeSteppingGalerkinROM[Mu]
-    r"""The reduced-order model for which the residual is evaluated."""
-    
-    def __init__(self, rom: StationaryTimeSteppingGalerkinROM[Mu]):
-        self.rom = rom
-        self._initialize()
-        if rom.W_basis is not None: self.add_basis(rom.W_basis)
-        
-    def _initialize(self):
-        r"""
-        Setup the the norm evaluater.
-        """
-        pass
-        
-    def add_basis(self, basis: Vector):
-        r"""
-        Extend the reduced trial basis :math:`U_{\text{basis}}`.
-        """
-        pass
-    
-    def rotate_basis(self, rotation: np.ndarray):
-        r"""
-        Rotate the reduced trial basis :math:`U_{\text{basis}}`, i.e. replace :math:`U_{\text{basis}}` by :math:`U_{\text{basis}} \cdot \text{rotation}`.
-        """
-        pass
-        
     @abstractmethod
-    def dual_norm(self, mu: Mu, u: TimeSteppingSolution) -> float:
+    def upper_bound(self, mu: Mu, u: TimeSteppingSolution) -> np.ndarray:
         r"""
-        Compute the dual norm of the residual at parameter :math:`\mu` for the reduced solution :math:`u`.
+        Guaranteed upper bounds :math:`\Delta_k(\mu)` of the state errors, an array of shape ``(K+1,)``.
+        
+        Args:
+            mu:
+                Parameter value :math:`\mu`.
+            u:
+                Reduced solution, with the reduced coefficients ``u.u`` of shape ``(N, K+1)``.
         """
         ...
-    
-    @abstractmethod    
-    def initial_error(self, mu: Mu, u: TimeSteppingSolution) -> float:
-        r"""
-        Compute the error of the initial value.
-        """
-        ...
-    
-    def __repr__(self):
-        return f"<{self.__class__.__name__} for {repr(self.rom)}>"
-    
-    
 
-class FullTimeSteppingResidualNormEvaluator(TimeSteppingResidualNormEvaluator[Mu]):
-    """Default implementation that delegates all computations to the full-order model. This is not online-efficient.
+
+class ResidualTimeSteppingStateEstimator(TimeSteppingStateEstimator[Mu], _ResidualEstimator[Mu]):
+    r"""
+    Residual-based estimator of the state errors of a reduced time-stepping model, see `StationaryTimeSteppingGalerkinFOM` for the scheme.
+    
+    With a lower bound :math:`\sigma^I_{\text{LB}}(\mu)` of the stability constant of the implicit operator :math:`\mathcal{L}^I(\mu)`, an upper bound :math:`\gamma^E_{\text{UB}}(\mu)` of the continuity constant of the explicit operator :math:`\mathcal{L}^E(\mu)` and the residuals :math:`r_k(\mu)` of the time steps, it holds :math:`e_k(\mu) \leq \Delta_k(\mu)` with
+    
+    .. math::
+        \Delta_0(\mu) = \|u_0(\mu) - W u_{N,0}(\mu)\|_W, \qquad \Delta_{k+1}(\mu) = \frac{\gamma^E_{\text{UB}}(\mu) \Delta_k(\mu) + \|r_k(\mu)\|_{W'}}{\sigma^I_{\text{LB}}(\mu)}.
+    
+    .. note::
+        As usual for time-stepping schemes, the bound grows exponentially in the number of time steps with the factor :math:`\gamma^E_{\text{UB}}(\mu) / \sigma^I_{\text{LB}}(\mu)`. Thus, for long time intervals, it might be very pessimistic.
     """
     
-    online_efficient = False
+    def __init__(self, stability: StabilityEstimator[Mu], continuity: ContinuityEstimator[Mu]):
+        r"""
+        Args:
+            stability:
+                Estimator for the stability constant of the implicit operator ``fom.LI``.
+            continuity:
+                Estimator for the continuity constant of the explicit operator ``fom.LE``.
+        """
+        self._stability: StabilityEstimator[Mu] = stability
+        r"""Estimator for the stability constant of the implicit operator."""
+        self._continuity: ContinuityEstimator[Mu] = continuity
+        r"""Estimator for the continuity constant of the explicit operator."""
     
-    def dual_norm(self, mu: Mu, u: TimeSteppingSolution) -> float:
-        u = self.rom.reconstruct(mu, u).u
-        K = self.rom.fom.K
-        LIu = self.rom.fom.LI.B(mu) @ u[:,1:K+1]
-        LEu = self.rom.fom.LE.B(mu) @ u[:,0:K]
-        b = self.rom.fom.b(mu)
-        r = LEu + b - LIu
-        return self.rom.fom.W.dual.norm(mu, r)
+    def _link_rom(self, rom: StationaryTimeSteppingGalerkinROM[Mu]):
+        if self._stability.B is not rom.fom.LI:
+            raise ValueError("The stability estimator does not belong to the implicit operator of the reduced order model.")
+        if self._continuity.B is not rom.fom.LE:
+            raise ValueError("The continuity estimator does not belong to the explicit operator of the reduced order model.")
+        super()._link_rom(rom)
     
-    def initial_error(self, mu: Mu, u: TimeSteppingSolution) -> float:
-        u0 = self.rom.reconstruct(mu, u).u[:,0]
-        return self.rom.fom.W.norm(mu, u0 - self.rom.fom.u0(mu))
-        
-        
+    def _enrich(self, mu: Mu):
+        self._stability.enrich(mu)
+        self._continuity.enrich(mu)
     
-    
-class AffineTimeSteppingResidualNormEvaluator(TimeSteppingResidualNormEvaluator[Mu]):
-    """Exploiting the affine structure of the full-order model for online-efficient residual norm evaluation. Only applicable for FOMs with parameter-independent test space inner product.
-    """
-    
-    online_efficient = True
-    
-    def _initialize(self):
-        pass
-    
-    def add_basis(self, basis: Vector):
-        pass
-    
-    def rotate_basis(self, rotation: np.ndarray):
-        pass
-    
-    def dual_norm(self, mu: Mu, u: TimeSteppingSolution) -> float:
-        pass
-    
-    def initial_error(self, mu: Mu, u: TimeSteppingSolution) -> float:
-        pass
+    def upper_bound(self, mu: Mu, u: TimeSteppingSolution) -> np.ndarray:
+        residual = self.rom._residual
+        r = residual.residual_norms(mu, u.u)
+        stability, continuity = self._stability.lower_bound(mu), self._continuity.upper_bound(mu)
+        delta = np.empty(len(r) + 1)
+        delta[0] = residual.initial_error(mu, u.u)
+        for k in range(len(r)):
+            delta[k+1] = _quotient(continuity * delta[k] + r[k], stability, np.inf)
+        return delta
