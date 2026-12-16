@@ -127,7 +127,7 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
             mus:
                 Parameter set from which to select the ``Mp`` in the online linear optimization problem. Selecting these parameters is done online for each new parameter value. Thus, the SCM online-phase scales with the length of ``mus``. On the other hand, being able to select parameters form ``mus`` that are close to the parameter for which the bounds are evaluated online might enhance the quality of the bounds.
             Me:
-                Number of constraints added to the online linear optimization problem based on the exact constants :math:`\sigma(\tilde\mu)`, where the parameters :math:`\tilde\mu` are the ``Me`` nearest neigbors selected from the parameter set that was created using :meth:`update`.
+                Number of constraints added to the online linear optimization problem based on the exact constants :math:`\sigma(\tilde\mu)`, where the parameters :math:`\tilde\mu` are the ``Me`` nearest neigbors selected from the parameter set that was created using :meth:`enrich`.
             Mp:
                 Number of constraints added to the online linear optimization problem based on approximations :math:`\hat\sigma(\tilde\mu)`, where the parameters :math:`\tilde\mu` are the ``Mp`` nearest neighbors selected from the parameter set ``mus``.
                 
@@ -169,8 +169,8 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         raise NotImplementedError("This method should be implemented in the subclass.")
     
     def lower_bound(self, mu: Mu) -> float:
-        if not self.n > 0:
-            raise RuntimeError("No precomputed constants available. Call 'update' method at least once.")
+        if not self.num_samples > 0:
+            raise RuntimeError("No precomputed constants available. Call 'enrich' at least once.")
         
         val = abs(self._lower_bound(mu))
         if not self._coercive_branch: 
@@ -178,8 +178,8 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         return val
     
     def upper_bound(self, mu: Mu) -> float:
-        if not self.n > 0:
-            raise RuntimeError("No precomputed constants available. Call 'update' method at least once.")
+        if not self.num_samples > 0:
+            raise RuntimeError("No precomputed constants available. Call 'enrich' at least once.")
         
         val = abs(self._upper_bound(mu))
         if not self._coercive_branch: 
@@ -206,7 +206,7 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         self._Y_UB = self._eval_y(W)
         
         
-    def _update(self, mu: Mu):
+    def _enrich(self, mu: Mu):
         idx = np.argwhere(self._dist(mu, self._mus) < 1e-14)
         self._mus       = np.delete(self._mus, idx, axis=0)
         self._sigmas_LB = np.delete(self._sigmas_LB, idx, axis=0)

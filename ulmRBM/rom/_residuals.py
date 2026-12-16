@@ -30,6 +30,7 @@ from ulmRBM.core import NO_MU, Matrix, Mu, Vector
 from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import TimeSteppingSolution
 from ulmRBM.products import InnerProduct, OperatorInnerProduct
+from ulmRBM.rom._constants._interface import _Enrichable
 
 if TYPE_CHECKING:
     from ulmRBM.fom import FOM
@@ -244,13 +245,15 @@ def _quotient(a: float | np.ndarray, b: float | np.ndarray, default: float) -> f
     return q if q.ndim > 0 else float(q)
 
 
-class ErrorEstimator(Generic[Mu]):
+class ErrorEstimator(_Enrichable[Mu]):
     r"""
     Base class for a-posteriori estimators of the error between a reduced-order model and its full-order model.
     
     An estimator provides a guaranteed upper bound :math:`\Delta(\mu)` of the absolute error by its method ``upper_bound``, whose arguments depend on the kind of error, see `StateEstimator`, `OutputEstimator` and `PrimalDualOutputEstimator`.
     
     An estimator belongs to exactly one reduced-order model, set by its constructor or by ``estimator.rom = rom``. Several estimators can belong to the same model.
+    
+    :meth:`enrich` enriches the estimator with an offline sample to increase its accuracy. Subclasses implement it in ``_enrich``, see `_Enrichable`.
     """
     
     _rom: ROM[Mu] | None = None
@@ -360,6 +363,11 @@ class ResidualStateEstimator(StateEstimator[Mu], EfficientErrorEstimator[Mu]):
             if constant is not None and constant.B is not rom.fom:
                 raise ValueError(f"The fom of the {name} estimator does not match the fom of the reduced order model.")
     
+    def _enrich(self, mu: Mu):
+        self._stability.enrich(mu)
+        if self._continuity is not None:
+            self._continuity.enrich(mu)
+    
     def upper_bound(self, mu: Mu, u: Vector) -> float:
         return _quotient(self.rom._residual_norm(mu, u),
                          self._stability.lower_bound(mu),
@@ -371,7 +379,7 @@ class ResidualStateEstimator(StateEstimator[Mu], EfficientErrorEstimator[Mu]):
                          0.0)
 
 
-class DualNormBound(_BasisDependent[Mu]):
+class DualNormBound(_BasisDependent[Mu], _Enrichable[Mu]):
     r"""
     Base class for upper bounds of
     
@@ -424,10 +432,6 @@ class DualNormBound(_BasisDependent[Mu]):
         self.assemble()
         return self._bound(mu, x)
     
-    def update(self, mu: Mu):
-        r"""Enrich the estimators of the constants the bound is based on with the parameter :math:`\mu`. Does nothing by default."""
-        pass
-    
     @abstractmethod
     def _bound(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
         r"""Upper bound for the coefficients ``x`` (``None`` for :math:`v = 0`), with the data of the current basis."""
@@ -469,8 +473,8 @@ class StabilityDualNorm(DualNormBound[Mu]):
     def _rotate_basis(self, rotation: np.ndarray):
         self._norm.rotate_basis(rotation)
     
-    def update(self, mu: Mu):
-        self._stability.update(mu)
+    def _enrich(self, mu: Mu):
+        self._stability.enrich(mu)
     
     def _bound(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
         return _quotient(self._norm(mu, x), self._stability.lower_bound(mu), np.inf)
@@ -547,6 +551,9 @@ class ResidualOutputEstimator(OutputEstimator[Mu]):
         if self._dual_norm.fom is not rom.fom:
             raise ValueError("The fom of the dual norm bound does not match the fom of the reduced order model.")
     
+    def _enrich(self, mu: Mu):
+        self._dual_norm.enrich(mu)
+    
     def upper_bound(self, mu: Mu, u: Vector) -> float | np.ndarray:
         return self.rom._residual_norm(mu, u) * self._dual_norm(mu, 0)
 
@@ -599,6 +606,9 @@ class PrimalDualResidualOutputEstimator(PrimalDualOutputEstimator[Mu]):
         super()._check_rom(rom)
         if self._dual_norm.fom is not rom.fom:
             raise ValueError("The fom of the dual norm bound does not match the fom of the reduced order model.")
+    
+    def _enrich(self, mu: Mu):
+        self._dual_norm.enrich(mu)
     
     def upper_bound(self, mu: Mu, u: Vector, z: Vector) -> float | np.ndarray:
         return self.rom._residual_norm(mu, u) * self._dual_norm(mu, -z)

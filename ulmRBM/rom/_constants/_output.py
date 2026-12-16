@@ -32,8 +32,8 @@ class StabilityOutput(OutputConstantEstimator[Mu]):
     evaluated online-efficiently using the affine decomposition of :math:`l(\mu)`. Otherwise, it is
     evaluated by the full-order model (not online-efficient), and a warning is issued on construction.
 
-    The estimator itself stores no offline data; to enrich it, update its stability estimator, e.g.
-    via `ROM.update_estimators` (which updates the stability estimator only once, even if it is shared
+    The estimator itself stores no offline data; to enrich it, enrich its stability estimator, e.g.
+    via `ROM.update_estimators` (which enriches the stability estimator only once, even if it is shared
     with the `ROM`).
     """
 

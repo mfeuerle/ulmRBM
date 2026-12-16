@@ -146,15 +146,15 @@ def test_estimators_are_optional(fom):
 def test_update_estimators(fom):
     class Counting(ExactStability):
         calls = 0
-        def update(self, mu):
+        def enrich(self, mu):
             self.calls += 1
-            super().update(mu)
+            super().enrich(mu)
 
     LI, LE = Counting(fom.LI), ExactContinuity(fom.LE)
     rom = StationaryTimeSteppingGalerkinROM(fom, LI, LE, residual='full')
     rom.update_estimators(MUS[0], LI_stability=True)
-    assert LI.calls == 1 and LE.n == 0
+    assert LI.calls == 1 and LE.num_samples == 0
     rom.update_estimators(MUS[1], LE_continuity=True)
-    assert LI.calls == 1 and LE.n == 1
+    assert LI.calls == 1 and LE.num_samples == 1
     with pytest.raises(ValueError):
         StationaryTimeSteppingGalerkinROM(fom, residual='full').update_estimators(MUS[0], LI_stability=True)

@@ -23,31 +23,79 @@ from ulmRBM.fom import ParametricOperator
 if TYPE_CHECKING:
     from ulmRBM.fom import FOM
 
-class ConstantEstimator(Generic[Mu]):
+class _Enrichable(Generic[Mu]):
+    r"""
+    Base class for objects that are enriched with offline samples :math:`\mu` by :meth:`enrich`.
+    
+    A sample already used is skipped. Samples can be arbitrary objects and are compared by identity, numpy arrays additionally by their entries.
+    
+    Subclasses implement ``_enrich`` and ``_initialize`` if needed.
+    """
+    
+    _samples: list[Mu] | None = None
+    r"""Samples already used by :meth:`enrich`, ``None`` before the first one."""
+    
+    @property
+    def num_samples(self) -> int:
+        r"""Number of offline samples used so far."""
+        return 0 if self._samples is None else len(self._samples)
+    
+    def enrich(self, mu: Mu):
+        r"""
+        Enrich with the offline sample :math:`\mu`. Does nothing if :math:`\mu` was already used.
+        
+        Args:
+            mu:
+                Parameter value :math:`\mu`.
+        """
+        if self._has_sample(mu):
+            return
+        if self._samples is None:
+            self._initialize()
+            self._samples = []
+        self._samples.append(mu)  # already counted in _enrich, removed again if it fails
+        try:
+            self._enrich(mu)
+        except BaseException:
+            self._samples.pop()
+            raise
+    
+    def _has_sample(self, mu: Mu) -> bool:
+        r"""Whether :math:`\mu` was already used by :meth:`enrich`."""
+        for other in self._samples or []:
+            if other is mu:
+                return True
+            if isinstance(mu, np.ndarray) and isinstance(other, np.ndarray) and np.array_equal(mu, other):
+                return True
+        return False
+    
+    def _initialize(self):
+        r"""Setup before the first offline sample. Does nothing by default."""
+        pass
+    
+    def _enrich(self, mu: Mu):
+        r"""Enrich with the new offline sample :math:`\mu`. Does nothing by default."""
+        pass
+
+
+class ConstantEstimator(_Enrichable[Mu]):
     r"""
     Base class for estimating stability and continuity constants of a `ParametricOperator`.
     
     For a parameter :math:`\mu`, let :math:`\sigma(\mu)` be the parameter-dependent constant of the operator (stability or continuity constant). Then, the constant estimator provides an estimate :math:`\hat\sigma(\mu) \approx \sigma(\mu)`.
 
     The estimator can be used with an offline/online workflow. During the
-    offline stage, :meth:`update` is called for selected training parameters
+    offline stage, :meth:`enrich` is called for selected training parameters
     :math:`\mu` for which subclasses might precompute expensive operations. During
     the online stage, :meth:`__call__` evaluates the estimator :math:`\hat\sigma(\mu)`
     for new parameter value using only the stored data.
 
-    Subclasses implement the actual bound logic by defining :meth:`__call__`, ``_initialize`` and ``_update``.
+    Subclasses implement the actual bound logic by defining :meth:`__call__`, and optionally ``_initialize`` and ``_enrich``, see `_Enrichable`.
     """
-    
-    B: ParametricOperator[Mu]
-    """The operator for which the constant is estimated."""
-    
-    n: int
-    """Number of offline samples used for the estimator."""
-    
-    _initialized: bool = False
     
     @property
     def B(self) -> ParametricOperator[Mu]:
+        r"""The operator for which the constant is estimated."""
         return self._B
     
     def __init__(self, B: ParametricOperator[Mu]):
@@ -56,34 +104,13 @@ class ConstantEstimator(Generic[Mu]):
             B:
                 Operator for which to estimate the constant.
         """
-        self._B = B
-        self.n = 0
-    
-    def update(self, mu: Mu):
-        r"""
-        Update the estimator with one offline sample.
-
-        Args:
-            mu:
-                Parameter value :math:`\mu` used to enrich the offline data set.
-        """
-        if not self._initialized:
-            self._initialize()
-            self._initialized = True
-        self.n += 1
-        self._update(mu)
-        
-    def _initialize(self):
-        pass
-        
-    def _update(self, mu: Mu):
-        pass
+        self._B: ParametricOperator[Mu] = B
     
     def _update_targets(self) -> list[ConstantEstimator]:
         r"""
-        Estimators that hold the offline data of this estimator, i.e. which have to be updated to enrich it.
+        Estimators that hold the offline data of this estimator, i.e. which have to be enriched to enrich it.
         
-        Used by `ROM.update_estimators` to update estimators shared by several others only once. Defaults to ``[self]``.
+        Used by `ROM.update_estimators` to enrich estimators shared by several others only once. Defaults to ``[self]``.
         """
         return [self]
     

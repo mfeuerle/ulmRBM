@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
-from ulmRBM.rom import SCMStability, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, StabilityEstimator, ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM, ExactStability, ExactContinuity, ExactOutput, StabilityOutput
+from ulmRBM.rom import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, StabilityEstimator, ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM, ExactStability, ExactContinuity, ExactOutput, StabilityOutput
 from ulmRBM.solver import DirectSolver
 from ulmRBM.rom._models import _MissingEstimator
 from ulmRBM.products import EuclideanInnerProduct
@@ -139,6 +139,21 @@ class TestResidualStateEstimator:
         estimator.rom = rom
         u = rom.solve(TEST_MUS[0])
         assert estimator.upper_bound(TEST_MUS[0], u) == np.inf
+
+    def test_update(self, rom):
+        """The update is passed on to the estimators of the constants."""
+        stability = SCMStability(rom.fom, TEST_MUS, eigenvalues='direct')
+        continuity = SCMContinuity(rom.fom, TEST_MUS, eigenvalues='direct')
+        ResidualStateEstimator(stability, continuity).enrich(TEST_MUS[0])
+        assert stability.num_samples == 1 and continuity.num_samples == 1
+
+    def test_known_parameter_is_not_passed_on(self, rom):
+        """A parameter already used is skipped by the error estimator itself."""
+        stability = CountingStability(rom.fom)
+        estimator = ResidualStateEstimator(stability)
+        estimator.enrich(TEST_MUS[0])
+        estimator.enrich(TEST_MUS[0].copy())
+        assert stability.calls == 1
 
     def test_lower_bound_requires_continuity(self, rom):
         estimator = self.make(rom, continuity=False)
@@ -273,12 +288,30 @@ class TestResidualOutputEstimator:
         with pytest.raises(ValueError, match="output functional"):
             ExactDualNorm(other)
 
+    def test_shared_constant_is_updated_once(self, rom):
+        """A constant shared by a state and an output estimator is enriched only once for the same parameter."""
+        stability = SCMStability(rom.fom, TEST_MUS, eigenvalues='direct')
+        state, output = ResidualStateEstimator(stability), ResidualOutputEstimator(StabilityDualNorm(stability))
+        state.enrich(TEST_MUS[0])
+        output.enrich(TEST_MUS[0])
+        assert stability.num_samples == 1
+
     def test_update(self, rom):
         """The update is passed on to the stability estimator."""
         stability = SCMStability(rom.fom, TEST_MUS, eigenvalues='direct')
         dual_norm = StabilityDualNorm(stability)
-        dual_norm.update(TEST_MUS[0])
-        assert stability.n == 1
+        dual_norm.enrich(TEST_MUS[0])
+        assert stability.num_samples == 1
+        ResidualOutputEstimator(dual_norm).enrich(TEST_MUS[1])
+        assert stability.num_samples == 2
+
+    def test_known_parameter_is_not_passed_on(self, rom):
+        """A parameter already used is skipped by the dual norm bound itself."""
+        stability = CountingStability(rom.fom)
+        dual_norm = StabilityDualNorm(stability)
+        dual_norm.enrich(TEST_MUS[0])
+        dual_norm.enrich(TEST_MUS[0].copy())
+        assert stability.calls == 1
 
 
 class TestPrimalDualResidualOutputEstimator:
@@ -325,6 +358,12 @@ class TestPrimalDualResidualOutputEstimator:
             if kind == 'exact':
                 e = problem.dual_solution(mu) - rom.dual.U_basis @ z
                 np.testing.assert_allclose(dual_norm(mu, -z), np.sqrt(e @ problem.MV @ e), rtol=1e-6)
+
+    def test_update(self, rom):
+        """The update is passed on to the dual norm bound."""
+        stability = SCMStability(rom.fom, TEST_MUS, eigenvalues='direct')
+        PrimalDualResidualOutputEstimator(StabilityDualNorm(stability)).enrich(TEST_MUS[0])
+        assert stability.num_samples == 1
 
     def test_invalid_rom(self, problem, rom):
         primal = ROM(rom.fom, ExactStability(rom.fom)) if not problem.galerkin else GalerkinROM(rom.fom, ExactStability(rom.fom))
@@ -762,15 +801,15 @@ class TestPrimalDualGalerkinROM(PrimalDualROMContract, TestGalerkinROM):
 
 
 class CountingStability(ExactStability):
-    def update(self, mu):
+    def enrich(self, mu):
         self.calls = getattr(self, 'calls', 0) + 1
-        super().update(mu)
+        super().enrich(mu)
 
 
 class CountingContinuity(ExactContinuity):
-    def update(self, mu):
+    def enrich(self, mu):
         self.calls = getattr(self, 'calls', 0) + 1
-        super().update(mu)
+        super().enrich(mu)
 
 
 class TestUpdateEstimators:
@@ -808,7 +847,7 @@ class TestUpdateEstimators:
         stability = CountingStability(fom)
         rom = GalerkinROM(fom, stability, output=ExactOutput(fom))
         rom.update_estimators(TEST_MUS[0], output=True)
-        assert self.calls(stability) == [0] and rom._output_estimator.n == 0
+        assert self.calls(stability) == [0] and rom._output_estimator.num_samples == 0
 
     def test_missing_selected_estimator(self, fom):
         rom = GalerkinROM(fom, ExactStability(fom))

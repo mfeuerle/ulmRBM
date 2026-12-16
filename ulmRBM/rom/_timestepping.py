@@ -160,7 +160,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
         
     def update_estimators(self, mu: Mu, LI_stability: bool = False, LE_continuity: bool = False):
         r"""
-        Update the selected estimators with the offline sample :math:`\mu`, see `ConstantEstimator.update`.
+        Update the selected estimators with the offline sample :math:`\mu`, see `ConstantEstimator.enrich`.
         
         Estimators shared between the selected ones are updated only once.
         

@@ -84,16 +84,23 @@ class EstimatorContract:
     def estimator(self, operator):
         estimator = self.make(operator)
         for mu in TRAIN[::6]:
-            estimator.update(mu)
+            estimator.enrich(mu)
         return estimator
 
     def test_counts_updates(self, operator):
         estimator = self.make(operator)
-        assert estimator.n == 0
-        estimator.update(TRAIN[0])
-        estimator.update(TRAIN[1])
-        assert estimator.n == 2
+        assert estimator.num_samples == 0
+        estimator.enrich(TRAIN[0])
+        estimator.enrich(TRAIN[1])
+        assert estimator.num_samples == 2
         assert estimator.B is operator
+
+    def test_skips_known_parameters(self, operator):
+        """A parameter already used is skipped, also with other parameters in between and for numpy arrays with the same entries."""
+        estimator = self.make(operator)
+        for mu in [TRAIN[0], TRAIN[1], TRAIN[0], TRAIN[0].copy()]:
+            estimator.enrich(mu)
+        assert estimator.num_samples == 2
 
     def test_rigorous_bound(self, estimator, problem):
         for mu in TEST:
@@ -123,10 +130,10 @@ class EstimatorContract:
 
     def test_improves_with_updates(self, operator):
         estimator = self.make(operator)
-        estimator.update(TRAIN[0])
+        estimator.enrich(TRAIN[0])
         before = max(estimator.error_bound(mu) for mu in TEST)
         for mu in TRAIN[1::3]:
-            estimator.update(mu)
+            estimator.enrich(mu)
         assert max(estimator.error_bound(mu) for mu in TEST) <= before * (1 + 1e-10)
 
 
@@ -143,7 +150,7 @@ class OfflineEstimatorContract(EstimatorContract):
         op = ParametricGalerkinOperator(problem.B, Up, coercive=True) if problem.galerkin else ParametricOperator(problem.B, Up, problem.V)
         with pytest.raises(ValueError):
             estimator = self.make(op)
-            estimator.update(TRAIN[0])
+            estimator.enrich(TRAIN[0])
 
 
 class TestExactStability(EstimatorContract):
@@ -155,6 +162,17 @@ class TestExactStability(EstimatorContract):
     def test_zero_error(self, estimator):
         assert estimator.error_bound(TEST[0]) == 0.0
         assert estimator.error_bound(TEST[0], abs=True) == (0.0, 0.0)
+
+
+def test_parameters_compared_by_identity(operator):
+    """Parameters that are no numpy arrays can be arbitrary objects and are only compared by identity."""
+    estimator = ExactStability(operator)
+    mu = [0.5, 1.0]
+    estimator.enrich(mu)
+    estimator.enrich(mu)
+    assert estimator.num_samples == 1
+    estimator.enrich([0.5, 1.0])
+    assert estimator.num_samples == 2
 
 
 class TestExactContinuity(TestExactStability):
@@ -175,7 +193,7 @@ class TestThetaStability(RequiresCoerciveGalerkin, OfflineEstimatorContract):
         B = AffineLinear([lambda mu: mu[0] * mu[1]], [np.diag([1.0, 2.0, 3.0])])
         op = ParametricGalerkinOperator(B, EuclideanInnerProduct(3), stability='direct', continuity='direct', coercive=True)
         estimator = self.make(op)
-        estimator.update(TRAIN[0])
+        estimator.enrich(TRAIN[0])
         for mu in TEST:
             np.testing.assert_allclose(estimator.lower_bound(mu), getattr(op, self.constant)(mu), rtol=1e-10)
             np.testing.assert_allclose(estimator.upper_bound(mu), getattr(op, self.constant)(mu), rtol=1e-10)
@@ -183,7 +201,7 @@ class TestThetaStability(RequiresCoerciveGalerkin, OfflineEstimatorContract):
     def test_rejects_sign_changing_coefficients(self):
         B = AffineLinear([lambda mu: mu], [np.eye(2)])
         estimator = self.make(ParametricGalerkinOperator(B, EuclideanInnerProduct(2), stability='direct', continuity='direct', coercive=True))
-        estimator.update(1.0)
+        estimator.enrich(1.0)
         with pytest.raises(ValueError):
             estimator.lower_bound(-1.0)
 
@@ -197,7 +215,7 @@ class TestThetaStability(RequiresCoerciveGalerkin, OfflineEstimatorContract):
         op, problem = nonsymmetric_operator(coercive=True)
         estimator = ThetaStability(op)
         for mu in TRAIN[::6]:
-            estimator.update(mu)
+            estimator.enrich(mu)
         for mu in TEST:
             assert estimator.lower_bound(mu) <= problem.stability(mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
 
@@ -240,7 +258,7 @@ class TestSCMStability(OfflineEstimatorContract):
         estimator_class = SCMStability if self.constant == 'stability' else SCMContinuity
         estimator = estimator_class(operator, TRAIN, Me=10, Mp=10, eigenvalues='estimate')
         for mu in TRAIN[::6]:
-            estimator.update(mu)
+            estimator.enrich(mu)
         for mu in TEST:
             assert estimator.lower_bound(mu) <= self.exact(problem, mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
 
@@ -252,7 +270,7 @@ class TestSCMStability(OfflineEstimatorContract):
         """The eigenvectors of the box constraints sharpen the bound from the other side, the linear program is not affected."""
         estimator, reference = self.make(operator), self.make(operator)
         for est in (estimator, reference):
-            est.update(TRAIN[0])
+            est.enrich(TRAIN[0])
         assert len(estimator._Y_UB) > 1
         reference._Y_UB = reference._Y_UB[-1:]  # only the sample
         improved = False
@@ -283,18 +301,18 @@ class TestSCMStability(OfflineEstimatorContract):
         mus = np.array([[1, 0.1], [0.1, 1]])
         estimator = (SCMStability if self.constant == 'stability' else SCMContinuity)(op, mus)
         for mu in mus:
-            estimator.update(mu)
+            estimator.enrich(mu)
         exact = [np.linalg.eigvalsh(mu[0] * B1 + mu[1] * B2)[0 if self.constant == 'stability' else -1] for mu in mus]
         np.testing.assert_allclose(estimator._sigmas, exact, rtol=RTOL)
 
     def test_failed_linear_program(self, operator, monkeypatch):
         """If the linear program cannot be solved, a warning is issued and the trivial bound is used."""
         estimator = self.make(operator)
-        estimator.update(TRAIN[0])
+        estimator.enrich(TRAIN[0])
         monkeypatch.setattr('ulmRBM.rom._constants._scm.linprog', lambda *args, **kwargs: OptimizeResult(status=4, message='failed', fun=None))
         with pytest.warns(RuntimeWarning, match="linear program"):
             assert estimator(TEST[0]) == (0.0 if self.constant == 'stability' else np.inf)
-            estimator.update(TRAIN[1])
+            estimator.enrich(TRAIN[1])
         monkeypatch.undo()
         assert 0 < estimator(TEST[0]) < np.inf
 
@@ -305,7 +323,7 @@ class TestSCMStability(OfflineEstimatorContract):
         estimator = self.make(op)
         exact = (lambda mu: problem.stability(mu)) if coercive and self.constant == 'stability' else (lambda mu: getattr(op, self.constant)(mu))
         for mu in TRAIN[::6]:
-            estimator.update(mu)
+            estimator.enrich(mu)
             np.testing.assert_allclose(estimator(mu), exact(mu), rtol=RTOL)
         for mu in TEST:
             assert estimator.lower_bound(mu) <= exact(mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
@@ -342,13 +360,13 @@ class TestGreedyConstantEstimator(RequiresCoerciveGalerkin):
         assert flag == 0
         assert err[-1] <= tol
         assert max(estimator.error_bound(mu) for mu in TRAIN) <= tol
-        assert len(set(idx)) == len(idx) == estimator.n
+        assert len(set(idx)) == len(idx) == estimator.num_samples
 
     def test_maximum_number_of_updates(self, operator):
         estimator = ThetaStability(operator)
         flag, err, idx = greedy_constant_estimator(estimator, TRAIN, N=2, tol=0.0)
         assert flag == 1
-        assert estimator.n == 2 and len(idx) == 2
+        assert estimator.num_samples == 2 and len(idx) == 2
         assert np.isnan(err[-1])
 
     def test_training_set_exhausted(self, operator):

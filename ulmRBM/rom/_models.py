@@ -51,7 +51,7 @@ def _update_estimators(mu: Mu, estimators: list[ConstantEstimator]):
         for target in estimator._update_targets():
             targets.setdefault(id(target), target)
     for target in targets.values():
-        target.update(mu)
+        target.enrich(mu)
 
 
 def _primal_dual_pair(value, message: str) -> list:
@@ -228,7 +228,7 @@ class ROM(FOM[Mu]):
         
     def update_estimators(self, mu: Mu, stability: bool = False, continuity: bool = False, output: bool = False):
         r"""
-        Update the selected estimators with the offline sample :math:`\mu`, see `ConstantEstimator.update`.
+        Update the selected estimators with the offline sample :math:`\mu`, see `ConstantEstimator.enrich`.
         
         Estimators shared between the selected ones (e.g. the stability estimator of a `StabilityOutput`) are updated only once. Non-selected estimators sharing data with selected ones are thus enriched as well.
         
