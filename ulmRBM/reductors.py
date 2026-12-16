@@ -166,14 +166,15 @@ def greedy_rbm(
             break
         
         if display: print(f"{time.time() - start_time:6.1f}s:\t computing errors for {len(mu_train)} parameters...")
+        # for several outputs, the maximum over the outputs
         if strong:
             if use_output:
-                err = np.array([rom.output_error(mu, u_fom=u_mu) for mu, u_mu in zip(mu_train, u_fom)])
+                err = np.array([np.max(rom.output_error(mu, u_fom=u_mu)) for mu, u_mu in zip(mu_train, u_fom)])
             else:
                 err = np.array([rom.error(mu, u_fom=u_mu) for mu, u_mu in zip(mu_train, u_fom)])
         else:
             if use_output:
-                err = np.array([rom.output_error_bound(mu) for mu in mu_train])
+                err = np.array([np.max(rom.output_error_bound(mu)) for mu in mu_train])
             else:
                 err = np.array([rom.error_bound(mu) for mu in mu_train])
             
@@ -671,14 +672,15 @@ def primaldual_greedy_rbm(
         u_rom = np.array([rom.solve(mu) for mu in mu_train])
         u_rom_dual = np.array([rom.dual.solve(mu) for mu in mu_train])
 
+        # for several outputs, the maximum over the outputs (the dual solution has a column for each output)
         if strong:
             err = np.array([rom.error(mu, u=u_N_mu, u_fom=u_mu) for mu, u_N_mu, u_mu in zip(mu_train, u_rom, u_fom)])
-            err_dual = np.array([rom.dual.error(mu, u=z_N_mu, u_fom=z_mu) for mu, z_N_mu, z_mu in zip(mu_train, u_rom_dual, u_fom_dual)])
-            err_out = np.array([rom.output_error(mu, u_N_mu, u_mu) for mu, u_N_mu, u_mu in zip(mu_train, u_rom, u_fom)])
+            err_dual = np.array([np.max(rom.dual.error(mu, u=z_N_mu, u_fom=z_mu)) for mu, z_N_mu, z_mu in zip(mu_train, u_rom_dual, u_fom_dual)])
+            err_out = np.array([np.max(rom.output_error(mu, u_N_mu, u_mu)) for mu, u_N_mu, u_mu in zip(mu_train, u_rom, u_fom)])
         else:
             err = np.array([rom.error_bound(mu, u_N_mu) for mu, u_N_mu in zip(mu_train, u_rom)])
-            err_dual = np.array([rom.dual.error_bound(mu, z_N_mu) for mu, z_N_mu in zip(mu_train, u_rom_dual)])
-            err_out = np.array([rom.output_error_bound(mu, u_N_mu, z_N_mu) for mu, u_N_mu,z_N_mu in zip(mu_train, u_rom, u_rom_dual)])
+            err_dual = np.array([np.max(rom.dual.error_bound(mu, z_N_mu)) for mu, z_N_mu in zip(mu_train, u_rom_dual)])
+            err_out = np.array([np.max(rom.output_error_bound(mu, u_N_mu, z_N_mu)) for mu, u_N_mu, z_N_mu in zip(mu_train, u_rom, u_rom_dual)])
             
         idx = _max_err_idx(err)
         idx_dual = _max_err_idx(err_dual)

@@ -72,10 +72,10 @@ class ROM(FOM[Mu]):
     with an optional output of interest functional
     
     .. math::
-        s_N(\mu) = l_N(\mu) u_N,
+        s_N(\mu) = l_N(\mu)^T u_N,
     
     where :math:`B_N(\mu) = V_N^T(\mu) B(\mu) U_N`, :math:`f_N(\mu) = V_N^T(\mu) f(\mu)`
-    and :math:`l_N(\mu) = l(\mu) U_N`,
+    and :math:`l_N(\mu) = U_N^T l(\mu)`,
     with :math:`U_N \in \mathbb{R}^{n \times N}` the reduced trial basis and
     :math:`V_N(\mu) \in \mathbb{R}^{m \times M}` the reduced test basis with affine parameter dependence.
     Then, :math:`u_N \in \mathbb{R}^N` is the reduced solution vector and :math:`U_N u_N \in \mathbb{R}^n`
@@ -313,11 +313,11 @@ class ROM(FOM[Mu]):
                 self._f = None
                 
     def _assemble_l(self):
-        r"""Assemble the reduced output functional :math:`l_N(\mu) = l(\mu) U_N`."""
+        r"""Assemble the reduced output functional :math:`l_N(\mu) = U_N^T l(\mu)`."""
         if self._need_assemble_l:
             self._need_assemble_l = False
             if self.U_basis is not None and self.fom.l is not None:
-                self._l = self.fom.l @ self.U_basis
+                self._l = self.U_basis.T @ self.fom.l
             else:
                 self._l = None
         
@@ -479,7 +479,7 @@ class ROM(FOM[Mu]):
     def output_error(self, mu: Mu, u: Vector = None, u_fom: Vector = None) -> float:
         r"""Compute the true error in the output of interest.
         
-        Computes :math:`|l(\mu) u(\mu) - l_N(\mu) u_N(\mu)|` where :math:`u(\mu)` is the
+        Computes :math:`|l(\mu)^T u(\mu) - l_N(\mu)^T u_N(\mu)|` (per output) where :math:`u(\mu)` is the
         full-order solution and :math:`u_N(\mu)` is the reduced output of interest.
         
         Args:
@@ -652,7 +652,7 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
             raise ValueError("No output functional defined for this model.")
         if u is None: u = self.solve(mu)
         if z is None: z = self.dual.solve(mu)
-        return (self.l(mu) @ u # Classical primal output
+        return (self.l(mu).T @ u # Classical primal output
                 + super(PrimalDualROM, self.dual).output(mu, z) + z.T @ self._B_mixed(mu) @ u) # Primal dual correction (primal residual evaluated at dual solution)
     
     def output_error_bound(self: PrimalDualROM[Mu], mu: Mu, u: Vector = None, z: Vector = None,

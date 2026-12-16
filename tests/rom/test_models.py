@@ -402,12 +402,15 @@ class ROMContract:
     def problem(self):
         return StationaryProblem(galerkin=self.galerkin)
 
-    @pytest.fixture
-    def fom(self, problem):
-        kwargs = dict(l=problem.l, stability='direct', continuity='direct', solver=DirectSolver())
+    def make_fom(self, problem, l=None):
+        kwargs = dict(l=problem.l if l is None else l, stability='direct', continuity='direct', solver=DirectSolver())
         if self.galerkin:
             return self.fom_class(problem.B, problem.f, problem.U, coercive=True, **kwargs)
         return self.fom_class(problem.B, problem.f, problem.U, problem.V, **kwargs)
+
+    @pytest.fixture
+    def fom(self, problem):
+        return self.make_fom(problem)
 
     @pytest.fixture
     def mus(self):
@@ -452,11 +455,11 @@ class ROMContract:
 
     def test_empty_rom(self, fom, problem):
         rom = self.make_rom(fom)
-        assert rom.shape == (0, 0, problem.n)
+        assert rom.shape == (0, 0, 1)
         assert rom.U_basis is None and rom.V_basis is None
 
     def test_add_basis(self, rom, problem):
-        assert rom.shape == (3, 3, problem.n)
+        assert rom.shape == (3, 3, 1)
         assert rom.U_basis.shape == (problem.n, 3)
         assert rom.V_basis.shape == (problem.n, 3)
         self.add_basis(rom, problem.solution(np.array([1.5, 1.5])))
@@ -646,6 +649,20 @@ class ROMContract:
             rom.enrich_estimators(mu, state=True)
         with pytest.raises(ValueError, match="No output estimator"):
             rom.enrich_estimators(mu, output=True)
+
+    def test_several_outputs(self, problem, mus):
+        """For two outputs, output, output error and output bounds are given per output, and the bounds hold for each."""
+        l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        fom = self.make_fom(problem, l=l2)
+        rom = self.make_rom(fom)
+        dual_snapshots = np.hstack([fom.dual.solve(mu) for mu in SNAPSHOT_MUS]) if hasattr(fom, 'dual') else None
+        self.add_basis(rom, self.snapshots(problem)[:, :2], dual_snapshots)
+        assert rom.shape[2] == 2
+        for mu in mus:
+            err, s = rom.output_error(mu), fom.output(mu)
+            b = rom.output_error_bound(mu, rub=True)
+            assert rom.output(mu).shape == err.shape == b['aub'].shape == b['rub'].shape == (2,)
+            assert np.all(err <= b['aub'] * (1 + 1e-8)) and np.all(err / np.abs(s) <= b['rub'] * (1 + 1e-8))
 
     # --- nothing is computed that is not needed
 

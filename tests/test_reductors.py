@@ -11,7 +11,7 @@ from ulmRBM.fom import GalerkinFOM, FOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.rom import (GalerkinROM, ROM, PrimalDualGalerkinROM, StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity,
                         ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm)
 from ulmRBM.reductors import greedy_rbm, pod_rbm, pod_greedy_rbm, primaldual_greedy_rbm
-from ulmRBM.affine import wrap_affinelinear
+from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import EuclideanInnerProduct
 from tests.problems import StationaryProblem, HeatProblem, parameter_grid
@@ -25,9 +25,9 @@ def problem(request):
     return StationaryProblem(n=12, galerkin=request.param)
 
 
-def make_rom(problem, fom_class=None, rom_class=None, stability_class=ExactStability):
+def make_rom(problem, fom_class=None, rom_class=None, stability_class=ExactStability, l=None):
     """Reduced model with state and output estimator (and dual state estimator for primal-dual models), all sharing one stability estimator."""
-    kwargs = dict(l=problem.l, stability='direct', continuity='direct', solver=DirectSolver())
+    kwargs = dict(l=problem.l if l is None else l, stability='direct', continuity='direct', solver=DirectSolver())
     if problem.galerkin:
         fom = (fom_class or GalerkinFOM)(problem.B, problem.f, problem.U, coercive=True, **kwargs)
         rom_class = rom_class or GalerkinROM
@@ -59,6 +59,15 @@ class TestGreedy:
         else:
             measure = rom.error if strong else rom.error_bound
         assert max(measure(mu) for mu in TRAIN) < tol
+
+    @pytest.mark.parametrize("strong", [False, True], ids=['weak', 'strong'])
+    def test_several_outputs(self, problem, strong):
+        """For several outputs, the greedy uses the maximum over the outputs."""
+        l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        rom, tol = make_rom(problem, l=l2), 1e-3
+        flag, err, _ = greedy_rbm(rom, TRAIN, N=problem.n, tol=tol, strong=strong, use_output=True, display=False)
+        measure = rom.output_error if strong else rom.output_error_bound
+        assert flag == 0 and max(np.max(measure(mu)) for mu in TRAIN) < tol
 
     def test_errors_decrease(self, problem):
         rom = make_rom(problem)
@@ -227,6 +236,15 @@ class TestPrimalDualGreedy:
         measure = rom.output_error if strong else rom.output_error_bound
         assert max(measure(mu) for mu in TRAIN) < tol
         assert rom.shape[1] == rom.dual.shape[1]
+
+    @pytest.mark.parametrize("strong", [False, True], ids=['weak', 'strong'])
+    def test_several_outputs(self, strong):
+        problem = StationaryProblem(n=12)
+        l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        rom, tol = make_rom(problem, PrimalDualGalerkinFOM, PrimalDualGalerkinROM, l=l2), 1e-6
+        flag, (err_out, _, _), _ = primaldual_greedy_rbm(rom, TRAIN, N=12, tol=tol, strong=strong, display=False)
+        measure = rom.output_error if strong else rom.output_error_bound
+        assert flag == 0 and max(np.max(measure(mu)) for mu in TRAIN) < tol
 
     def test_output_bound_better_than_primal_bound(self, rom):
         """The primal-dual output bound decays like the product of primal and dual residual."""
