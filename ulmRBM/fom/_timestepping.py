@@ -17,7 +17,7 @@ __all__ = [
 ]
 
 from collections.abc import Callable
-from typing import Generic, Optional
+from typing import Generic
 from dataclasses import dataclass
 
 import numpy as np
@@ -41,8 +41,6 @@ class TimeSteppingSolution(Generic[Mu]):
     r"""Time points at which the solution is computed."""
     u: np.ndarray[float]
     r"""Solution values at the time points in `t`, i.e. ``u[:,k]`` is the solution at time ``t[k]``."""
-    s: Optional[np.ndarray[float]] = None
-    r"""Output values at the time points in `t`, i.e. ``s(u[:,k])=lu[:,k]``."""
     
     def __iter__(self) -> zip[float, np.ndarray[float]]:
         r"""Iterate over the time points and corresponding solution values."""
@@ -178,12 +176,8 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
         if self.l is None:
             raise ValueError("No output functional defined for this model.")
         if u is None: u = self.solve(mu)
-        u = u.u
-        # s = np.zeros_like(self.t)
-        # for k in range(self.K+1):
-        #     s[k] = self.l(mu) @ u[:,k]
-        # return TimeSteppingSolution(self.t, u, s)
-        return self.l(mu) @ u[:,-1]
+        # TODO: only the output at the final time t_K is computed; check whether this is intended, or whether the output should be computed at all time points
+        return self.l(mu) @ u.u[:,-1]
 
 class DualStationaryTimeSteppingGalerkinFOM():
     r"""Model for dual time-stepping problems with a Galerkin operator and stationary operators.
