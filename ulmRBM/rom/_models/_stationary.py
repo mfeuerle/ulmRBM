@@ -158,7 +158,10 @@ class ROM(FOM[Mu], _ResidualProvider[Mu]):
         The estimators are linked to the model, see `ErrorEstimator.rom`. Both are optional; requesting a bound whose estimator is missing raises a ``ValueError``.
         """
         
-        if trial2test is None: trial2test = fom.supremizer
+        if trial2test is None:
+            if fom.V.is_parametric and fom._supremizer_func is None:
+                raise ValueError("The test space inner product is parameter-dependent, so the default supremizer gives no affine test basis. Provide a trial-to-test operator 'trial2test' or a supremizer of the full-order model.")
+            trial2test = fom.supremizer
         if solver is None: solver = DirectSolver()
         
         self.fom = fom

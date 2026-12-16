@@ -456,6 +456,14 @@ class TestROM(ROMContract):
             ResidualStateEstimator(ExactStability(fom)).rom = rom
         assert isinstance(rom._residual, _FullNormEvaluator)
 
+    def test_parametric_test_space_needs_trial2test(self, problem):
+        """For a parameter-dependent test space inner product, the default supremizer gives no affine test basis."""
+        V = type(problem.V)(AffineLinear([lambda mu: mu[0], 1.0], [problem.MV, problem.MV]))
+        fom = FOM(problem.B, problem.f, problem.U, V, l=problem.l, solver=DirectSolver())
+        with pytest.raises(ValueError, match="trial-to-test operator"):
+            ROM(fom)
+        ROM(fom, trial2test=lambda basis: basis)
+
     def test_shape_follows_fom_convention(self, rom):
         """Like ``FOM.shape``, ``ROM.shape`` is (test dimension, trial dimension, number of outputs)."""
         assert rom.shape == (rom.V_basis.shape[1], rom.U_basis.shape[1], rom.fom.shape[2])
