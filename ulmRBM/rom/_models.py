@@ -88,7 +88,7 @@ class _FollowableBasis(Generic[Mu]):
     
     @abstractmethod
     def _store_basis(self, value: Vector | None):
-        r"""Store the basis and mark the dependent components for assembly, without informing the followers."""
+        r"""Store the basis without informing the followers."""
         ...
     
     def _append_basis(self, basis: Vector):

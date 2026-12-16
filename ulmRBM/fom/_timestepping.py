@@ -50,7 +50,7 @@ class TimeSteppingSolution(Generic[Mu]):
 class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
     r"""Model for time-stepping problems with a Galerkin operator and stationary operators.
     
-    For some time-interval :math:`I = [t_0, t_K]`, two Galerkin operators :math:`M(\mu), A(\mu) : W \to W'`, a right-hand side :math:`f(\mu) \in C(I;W')` and a initial value :math:`u_0(\mu) \in W`, consider the problem of finding :math:`u(\mu) \in C^1(I;W)` such that
+    For some time-interval :math:`I = [t_0, t_K]`, two Galerkin operators :math:`M(\mu), A(\mu) : W \to W'`, a right-hand side :math:`f(\mu) \in C(I;W')` and an initial value :math:`u_0(\mu) \in W`, consider the problem of finding :math:`u(\mu) \in C^1(I;W)` such that
     
     .. math::
         \begin{aligned}
@@ -60,7 +60,7 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
     
     which can be solved by a time-stepping scheme.
     
-    For a given sequence of time points :math:`t_0, ..., t_K` in :math:`I`, this class represents a abstract time-stepping scheme of finding :math:`u_k(\mu) \approx u(t_k; \mu)` for :math:`k=0,\ldots,K` such that
+    For a given sequence of time points :math:`t_0, ..., t_K` in :math:`I`, this class represents an abstract time-stepping scheme of finding :math:`u_k(\mu) \approx u(t_k; \mu)` for :math:`k=0,\ldots,K` such that
     
     .. math::
         \begin{aligned}
@@ -88,7 +88,7 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
     K: int
     """Number of time intervals, i.e. ``K+1`` time points."""
     l: AffineLinear[Mu, Vector]
-    r"""Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`. Might be ``None``, if no output of interest is given."""
+    r"""Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q \in \mathbb{R}^{n \times p}`, a vector for a single output and a column for each output otherwise. Might be ``None``, if no output of interest is given."""
     
     
     @property
@@ -123,11 +123,14 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
             solver:
                 Solver for the linear system per time step. Defaults to a factorizing `DirectSolver`.
             l:
-                Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`. Might be ``None``, if no output of interest is given.
+                Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q \in \mathbb{R}^{n \times p}`, a vector for a single output and a column for each output otherwise. Might be ``None``, if no output of interest is given.
         """
-        assert LI.shape == LE.shape
-        assert LI.V is LE.V is LE.U is LI.U
-        assert b.shape == (LI.shape[0], len(t)-1)
+        if LI.shape != LE.shape:
+            raise ValueError("The implicit and explicit operator must have the same shape.")
+        if not (LI.V is LE.V is LE.U is LI.U):
+            raise ValueError("The implicit and explicit operator must be Galerkin operators on the same space.")
+        if b.shape != (LI.shape[0], len(t)-1):
+            raise ValueError("The inhomogeneity b(mu) must have shape (n, K), with a column for each time step.")
         
         self.LI = LI
         self.LE = LE
@@ -162,7 +165,7 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
 
     def output(self, mu: Mu, u: TimeSteppingSolution | None = None):
         r"""
-        Compute the output of interest :math:`s(\mu) = l(\mu) u(\mu)` at the given parameter value.
+        Compute the output of interest :math:`s(\mu) = l(\mu)^T u_K(\mu)` at the final time :math:`t_K` for the given parameter value.
         
         Args:
             mu:
@@ -171,13 +174,13 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
                 Optional time-stepping solution. If ``None``, the state is computed via :meth:`solve`.
         
         Returns:
-            Output of interest :math:`s(\mu) \in \mathbb{R}^p`.
+            Output of interest :math:`s(\mu) \in \mathbb{R}^p`, a scalar for a single output.
         """
         if self.l is None:
             raise ValueError("No output functional defined for this model.")
         if u is None: u = self.solve(mu)
         # TODO: only the output at the final time t_K is computed; check whether this is intended, or whether the output should be computed at all time points
-        return self.l(mu) @ u.u[:,-1]
+        return self.l(mu).T @ u.u[:,-1]
 
 class DualStationaryTimeSteppingGalerkinFOM():
     r"""Model for dual time-stepping problems with a Galerkin operator and stationary operators.
@@ -228,9 +231,12 @@ class DualStationaryTimeSteppingGalerkinFOM():
             solver:
                 Solver for the linear system per time step. Defaults to a factorizing `DirectSolver`.
         """
-        assert LI.shape == LE.shape
-        assert LI.V is LE.V is LE.U is LI.U
-        assert b.shape == (LI.shape[0],)
+        if LI.shape != LE.shape:
+            raise ValueError("The implicit and explicit operator must have the same shape.")
+        if not (LI.V is LE.V is LE.U is LI.U):
+            raise ValueError("The implicit and explicit operator must be Galerkin operators on the same space.")
+        if b.shape != (LI.shape[0],):
+            raise ValueError("The inhomogeneity b(mu) must be a vector of length n.")
         
         self.LI = LI
         self.LE = LE
@@ -293,9 +299,10 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
             solver:
                 List of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. Defaults to a factorizing `DirectSolver` for each model.
             l:
-                Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`. Required, as it defines the right-hand side of the dual problem.
+                Affine decomposition of the output of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`, a vector of length :math:`n`. Required, as it defines the right-hand side of the dual problem.
         """
-        assert l is not None
+        if l is None:
+            raise ValueError("Primal-dual models require an output functional l, as it defines the right-hand side of the dual model.")
         if solver is None:
             solver = [None, None]
         try:
@@ -320,7 +327,7 @@ def theta_scheme(A: Matrix | AffineLinear[Mu, Matrix],
                  theta: float) -> tuple[AffineLinear[Mu, Matrix], AffineLinear[Mu, Matrix], AffineLinear[Mu, Vector], np.ndarray[float]]:
     r"""Constructs time-stepping components for the :math:`\vartheta`-scheme.
     
-    For two Galerkin operators :math:`M(\mu), A(\mu) : W \to W'`, a right-hand side :math:`f(\mu) \in C(I;W')`, a initial value :math:`u_0(\mu) \in W` and a time-interval :math:`I = (t_0, t_K)`, consider the linear time-invariant initial value problem of finding :math:`u(\mu) \in C^1(I;W)` such that
+    For two Galerkin operators :math:`M(\mu), A(\mu) : W \to W'`, a right-hand side :math:`f(\mu) \in C(I;W')`, an initial value :math:`u_0(\mu) \in W` and a time-interval :math:`I = (t_0, t_K)`, consider the linear time-invariant initial value problem of finding :math:`u(\mu) \in C^1(I;W)` such that
     
     .. math::
         \begin{aligned}

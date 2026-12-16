@@ -119,6 +119,22 @@ class TestStationaryTimeSteppingGalerkinFOM:
         with pytest.raises(ValueError):
             fom.output(1.0)
 
+    @pytest.mark.parametrize("mu", MUS)
+    def test_several_outputs(self, heat_problem, scheme, mu):
+        """For an output functional with p columns, each column is an output at the final time."""
+        L = np.column_stack([heat_problem.l_vec, np.ones(heat_problem.n)])
+        fom = build_fom(heat_problem, scheme, l=wrap_affinelinear(L))
+        np.testing.assert_allclose(fom.output(mu), L.T @ heat_problem.discrete_solution(scheme, mu)[:, -1], rtol=1e-8)
+
+    def test_invalid_components(self, heat_problem, scheme):
+        LI, LE, b, t = SCHEMES[scheme](heat_problem.A, heat_problem.M, heat_problem.f, (0, heat_problem.T), heat_problem.K)
+        W = heat_problem.W
+        LI, LE = ParametricGalerkinOperator(LI, W), ParametricGalerkinOperator(LE, W)
+        with pytest.raises(ValueError, match="same space"):
+            StationaryTimeSteppingGalerkinFOM(LI, ParametricGalerkinOperator(LE.B, heat_problem.W), b, heat_problem.u0, t)
+        with pytest.raises(ValueError, match="inhomogeneity"):
+            StationaryTimeSteppingGalerkinFOM(LI, LE, b, heat_problem.u0, t[:-1])
+
 
 class TestPrimalDualStationaryTimeSteppingGalerkinFOM(TestStationaryTimeSteppingGalerkinFOM):
     """Inherits all primal tests and checks the dual problem additionally."""
@@ -149,7 +165,7 @@ class TestPrimalDualStationaryTimeSteppingGalerkinFOM(TestStationaryTimeStepping
         np.testing.assert_allclose(dual_output, fom.output(mu), rtol=1e-8)
 
     def test_output_requires_functional(self, heat_problem, scheme):
-        with pytest.raises(AssertionError):
+        with pytest.raises(ValueError, match="output functional"):
             build_fom(heat_problem, scheme, PrimalDualStationaryTimeSteppingGalerkinFOM)
 
     def test_dual_flags(self, fom):

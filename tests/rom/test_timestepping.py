@@ -145,6 +145,16 @@ def test_output(full_rom, fom):
     np.testing.assert_allclose(full_rom.output(MUS[0]), fom.output(MUS[0]), rtol=1e-8)
 
 
+def test_several_outputs(heat_problem, scheme):
+    L = np.column_stack([heat_problem.l_vec, np.ones(heat_problem.n)])
+    fom = build_fom(heat_problem, scheme, l=wrap_affinelinear(L))
+    rom = make_rom(fom)
+    rom.add_basis(np.eye(heat_problem.n))
+    out = rom.output(MUS[0])
+    assert out.shape == (2,)
+    np.testing.assert_allclose(out, fom.output(MUS[0]), rtol=1e-8)
+
+
 def test_empty_rom_has_no_operators(fom):
     rom = make_rom(fom)
     assert rom.LI is None and rom.LE is None and rom.l is None

@@ -166,7 +166,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
             self.LI = W_basis.T @ self.fom.LI.B @ W_basis
             self.LE = W_basis.T @ self.fom.LE.B @ W_basis
             self.b = W_basis.T @ self.fom.b
-            self.l = self.fom.l @ W_basis if self.fom.l is not None else None
+            self.l = W_basis.T @ self.fom.l if self.fom.l is not None else None
             
             if not self.fom.W.is_parametric:
                 # orthogonal projection of u0 onto W_basis w.r.t. the self.fom.W inner product if W is parameter-independent
