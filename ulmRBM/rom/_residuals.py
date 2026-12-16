@@ -182,8 +182,11 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
     
     online_efficient = True
     
+    _c: Vector
+    r"""Affine terms :math:`g_q` and :math:`A_q w_j`, as columns."""
+    
     _r: Vector
-    r"""Riesz representatives of the affine terms :math:`g_q` and :math:`A_q w_j`, as columns."""
+    r"""Riesz representatives of the columns of :attr:`_c`."""
     
     _R: np.ndarray
     r"""Gram matrix of the affine terms."""
@@ -199,21 +202,25 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
         self._columns: int | None = None if np.ndim(g.data[0]) == 1 else np.shape(g.data[0])[1]
         r"""Number of columns of :math:`g(\mu)`, ``None`` if :math:`g(\mu)` is a vector."""
     
+    # the Gram matrix is the symmetrized pairing of c and riesz(c), which only solves if the norm requires it (e.g. for dual norms)
     def _reset_basis(self):
-        self._r: np.ndarray = self._ip.riesz(NO_MU, np.column_stack(self._g.data))  # columns of g_1, then of g_2, ...
-        r"""Riesz representatives of the columns of the affine terms of :math:`g` and of :math:`A W`."""
-        self._R: np.ndarray = self._ip.dual.inner(NO_MU, self._r)
-        r"""Gram matrix of :attr:`_r`."""
+        self._c = np.column_stack(self._g.data)  # columns of g_1, then of g_2, ...
+        self._r = self._ip.riesz(NO_MU, self._c)
+        R = self._c.T @ self._r
+        self._R = 0.5 * (R + R.T)
     
     def _add_basis(self, basis: Vector):
-        r_new = np.empty((self._r.shape[0], basis.shape[1], self._QA))
+        c_new = np.empty((self._c.shape[0], basis.shape[1], self._QA))
         for q, (_, Aq_basis) in enumerate(self._A @ basis):
-            r_new[:,:,q] = self._ip.riesz(NO_MU, Aq_basis)
-        r_new = r_new.reshape((r_new.shape[0], -1))
+            c_new[:,:,q] = Aq_basis
+        c_new = c_new.reshape((c_new.shape[0], -1))
+        r_new = self._ip.riesz(NO_MU, c_new)
         
-        R_old_new = self._ip.dual.inner(NO_MU, self._r, r_new)
-        R_new_new = self._ip.dual.inner(NO_MU, r_new)
+        R_old_new = 0.5 * (self._c.T @ r_new + self._r.T @ c_new)
+        R_new_new = c_new.T @ r_new
+        R_new_new = 0.5 * (R_new_new + R_new_new.T)
         
+        self._c = np.hstack([self._c, c_new])
         self._r = np.hstack([self._r, r_new])
         self._R = np.block([[self._R,     R_old_new],
                             [R_old_new.T, R_new_new]])
@@ -221,6 +228,7 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
     def _rotate_basis(self, rotation: np.ndarray):
         rotation = np.kron(rotation, np.eye(self._QA))
         Qg = self._Qg * (self._columns or 1)
+        self._c[:,Qg:] = self._c[:,Qg:] @ rotation
         self._r[:,Qg:] = self._r[:,Qg:] @ rotation
         self._R[Qg:,:] = rotation.T @ self._R[Qg:,:]
         self._R[:,Qg:] = self._R[:,Qg:] @ rotation
