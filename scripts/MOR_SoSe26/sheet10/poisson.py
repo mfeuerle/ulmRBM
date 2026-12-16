@@ -14,7 +14,7 @@ n = [50, 50]
 
 B, f, U_fnx, V_fnx = simple_elliptic(n)
 U = norms.h10(U_fnx, solver=DirectSolver(factorize=True))
-fom = GalerkinFOM(B, f, U, stability='direct', continuity='direct', solver=DirectSolver())
+fom = GalerkinFOM(B, f, U, stability='direct', continuity='direct', solver=DirectSolver(), coercive=True)
 
 def solve_fom(mu):
     u = fom.solve(mu)

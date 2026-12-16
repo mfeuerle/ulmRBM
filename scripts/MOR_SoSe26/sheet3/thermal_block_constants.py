@@ -2,7 +2,7 @@ import numpy as np
 import time
 
 from ulmRBM.fenicsx import norms
-from ulmRBM.fenicsx.problems import thermal_block, assemble_system
+from ulmRBM.fenicsx.problems import thermal_block
 from ulmRBM.solver import DirectSolver
 from ulmRBM.fom import FOM, GalerkinFOM
 
@@ -21,7 +21,7 @@ U_H10 = norms.h10(U, solver)
 V_H10 = norms.h10(V, solver)
 
 fom_pg = FOM(B, f, U_H10, V_H10, solver=solver)
-fom_g  = GalerkinFOM(B, f, U_H10, solver=solver)
+fom_g  = GalerkinFOM(B, f, U_H10, solver=solver, coercive=True)
 
 continuity_exact = lambda mu: np.max(mu)
 coercivity_exact = lambda mu: np.min(mu)

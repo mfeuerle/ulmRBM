@@ -38,11 +38,11 @@ def greedy_rbm(
     N: int,
     tol: float = 1e-5,
     strong: bool | Sequence[Vector] = False,
-    ortho: bool | InnerProduct[Mu] | Matrix = True,
-    update_stability: bool = False,
-    update_continuity: bool = False,
-    display: bool = True,
     use_output: bool = False,
+    ortho: bool | InnerProduct[Mu] | Matrix = True,
+    enrich_state: bool = False,
+    enrich_output: bool = False,
+    display: bool = True,
     callback: Callable[[ROM[Mu], Mu, Vector], None] | None = None
 ) -> tuple[int, np.ndarray, np.ndarray]:
     """
@@ -58,17 +58,17 @@ def greedy_rbm(
         tol: 
             Error tolerance for stopping criterion.
         strong: 
-            If True, use the true error (and thus compute the fom solutions for all parameters) (strong greedy). If False, use the online efficent error bound (weak greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``stong[i]`` should be the fom solution for ``mu_train[i]``.
+            If True, use the true error (and thus compute the fom solutions for all parameters) (strong greedy). If False, use the online-efficient error bound (weak greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``strong[i]`` should be the fom solution for ``mu_train[i]``.
+        use_output:
+            Use output error (estimate) instead of state error (estimate).
         ortho: 
             If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
-        update_stability:
-            Whether to update the stability estimator of the reduced model in each iteration using `StabilityEstimator.update`. This is useful if the stability estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
-        update_continuity:
-            Whether to update the continuity estimator of the reduced model in each iteration using `ContinuityEstimator.update`. This is useful if the continuity estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
+        enrich_state:
+            Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
+        enrich_output:
+            Whether to enrich the output estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. Estimators of constants shared with the state estimator are enriched only once.
         display:
             Whether to print information during the greedy procedure.
-        use_output:
-            Use output error (estimate) instead od of state error (estimate).
         callback: 
             Optional callback function invoked after each enrichment with signature ``(rom, mu, u_mu)``, where ``rom`` is the reduced model after enrichment, ``mu`` the parameter value of the last enrichment, and ``u_mu`` the corresponding FOM solution.
 
@@ -133,13 +133,9 @@ def greedy_rbm(
             if display: print(f"{time.time() - start_time:6.1f}s:\t orthonormalizing...")
             rom.orthonormalize(U_ortho)
             
-        if update_stability:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating stability estimator...")
-            rom._fom_stability_estimator.update(mu_train[idx])
-            
-        if update_continuity:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating continuity estimator...")
-            rom._fom_continuity_estimator.update(mu_train[idx])
+        if enrich_state or enrich_output:
+            if display: print(f"{time.time() - start_time:6.1f}s:\t enriching estimators...")
+            rom.enrich_estimators(mu_train[idx], state=enrich_state, output=enrich_output)
             
         if callback is not None:
             callback(rom, mu_train[idx], u_mu)
@@ -171,20 +167,21 @@ def greedy_rbm(
             break
         
         if display: print(f"{time.time() - start_time:6.1f}s:\t computing errors for {len(mu_train)} parameters...")
+        # for several outputs, the maximum over the outputs
         if strong:
             if use_output:
-                err = np.array([rom.output_error(mu, u_fom=u_mu) for mu, u_mu in zip(mu_train, u_fom)])
+                err = np.array([np.max(rom.output_error(mu, u_fom=u_mu)) for mu, u_mu in zip(mu_train, u_fom)])
             else:
                 err = np.array([rom.error(mu, u_fom=u_mu) for mu, u_mu in zip(mu_train, u_fom)])
         else:
             if use_output:
-                err = np.array([rom.output_error_bound(mu) for mu in mu_train])
+                err = np.array([np.max(rom.output_error_bound(mu)) for mu in mu_train])
             else:
                 err = np.array([rom.error_bound(mu) for mu in mu_train])
             
         if np.isinf(err.max()):
             inf_mask = np.argwhere(np.isinf(err)).flatten()
-            idx = inf_mask[np.random.randint(0, len(inf_mask)-1)]
+            idx = inf_mask[np.random.randint(len(inf_mask))]
         else:
             idx = np.argmax(err)
         
@@ -224,7 +221,7 @@ def pod_rbm(
     display: bool = True
 ) -> tuple[int, np.ndarray, np.ndarray]:
     """
-    Construct a reduced basis model using a greedy algorithm.
+    Construct a reduced basis model using the proper orthogonal decomposition (POD).
 
     Args:
         rom: 
@@ -245,9 +242,9 @@ def pod_rbm(
     Returns
     ---------
     flag:
-        0 if tolerance reached, 1 if N reached
+        0 if tolerance reached, 1 if N reached (or the tolerance can not be reached, e.g. for ``tol <= 0``).
     err:
-        ``err[i-1]`` is the avarage error over the training set of the POD-ROM using ``i`` basis vectors, with i ranging from 1 to the number of basis vectors added.
+        ``err[i-1]`` is the average error over the training set of the POD-ROM using ``i`` basis vectors, with i ranging from 1 to the number of basis vectors added.
     err_full:
         Same as ``err``, but ranging from 1 to ``len(mu_train)``, i.e. the error of the POD-ROM, if more basis vectors would be used.
     """
@@ -287,14 +284,16 @@ def pod_rbm(
     if display: print(f"{time.time() - start_time:6.1f}s: solving eigenvalue problem...")
     v, E = eigh(C)
     v = abs(v)
-    err = np.r_[0, np.sqrt(np.cumsum(v)), np.inf]
+    # err[k] is the error of the POD-ROM with k basis vectors, i.e. of the n-k discarded (smallest) eigenvalues
+    err = np.sqrt(np.r_[np.cumsum(v)[::-1], 0])
     
-    n = np.argmax(err[::-1] < tol)
+    below_tol = err < tol
+    n = np.argmax(below_tol) if np.any(below_tol) else N_train
     
     flag = 0
-    if n > N:
+    if n > N or not np.any(below_tol):
         flag = 1
-        n = N
+        n = min(n, N)
     
     if display: print(f"{time.time() - start_time:6.1f}s: extending rom by {n} basis vectors...")
     basis = 1/np.sqrt(v[-n:]) * (S.T @ E[:,-n:])
@@ -305,9 +304,9 @@ def pod_rbm(
     
     codes= {0: "tolerance reached", 1: "Nmax reached"}
     
-    if display: print(f"{time.time() - start_time:6.1f}s: finished ({codes[flag]}); added {n:3d}{f" (i.e. N={rom.shape[1]:3d})" if rom.shape[1] > n else ""} basis functions, avg. error={err[-n-1]:.2e}\n")
+    if display: print(f"{time.time() - start_time:6.1f}s: finished ({codes[flag]}); added {n:3d}{f" (i.e. N={rom.shape[1]:3d})" if rom.shape[1] > n else ""} basis functions, avg. error={err[n]:.2e}\n")
     
-    return flag, err[-n-1:-1][::-1], err[-2::-1]
+    return flag, err[1:n+1], err[1:]
 
 
 def pod_greedy_rbm(
@@ -318,8 +317,7 @@ def pod_greedy_rbm(
     Npod: int = 1,
     strong: bool | Sequence[TimeSteppingSolution] = False,
     ortho: bool | InnerProduct[Mu] | Matrix = True,
-    update_LI_stability: bool = False,
-    update_LE_continuity: bool = False,
+    enrich_state: bool = False,
     W: InnerProduct[Mu] | Matrix = None,
     display: bool = True,
     eig: str = "direct",
@@ -339,15 +337,13 @@ def pod_greedy_rbm(
         Npod: 
             The number of POD modes added in each iteration.
         strong: 
-            If True, use the true error (and thus compute the fom solutions for all parameters) (strong POD-greedy). If False, use the online efficent error bound (weak POD-greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``stong[i]`` should be the fom solution for ``mu_train[i]``.
+            If True, use the true error (and thus compute the fom solutions for all parameters) (strong POD-greedy). If False, use the online-efficient error bound (weak POD-greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``strong[i]`` should be the fom solution for ``mu_train[i]``.
         ortho: 
             If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `StationaryTimeSteppingGalerkinROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
-        update_LI_stability:
-            Whether to update the used stability estimator for `StationaryTimeSteppingGalerkinFOM.LI` in each iteration using `StabilityEstimator.update`. This is useful if the stability estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
-        update_LE_continuity:
-            Whether to update the used continuity estimator for `StationaryTimeSteppingGalerkinFOM.LE` in each iteration using `ContinuityEstimator.update`. This is useful if the continuity estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
+        enrich_state:
+            Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `StationaryTimeSteppingGalerkinROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
         W:
-            Inner product used for the POD. If None, uses ``rom.fom.U`` if it is parameter-independent, otherwise the Euclidean inner product.
+            Inner product used for the POD. If None, uses ``rom.fom.W`` if it is parameter-independent, otherwise the Euclidean inner product.
         display:
             Whether to print information during the greedy procedure.
         eig:
@@ -402,7 +398,7 @@ def pod_greedy_rbm(
     if isinstance(strong, bool):
         if display: opening_message(strong)
         if strong: 
-            print(f"{time.time() - start_time:6.1f}s: Computing {len(mu_train)} full solutions for strong POD-greedy...")
+            if display: print(f"{time.time() - start_time:6.1f}s: Computing {len(mu_train)} full solutions for strong POD-greedy...")
             u_fom = np.asarray([fom.solve(mu) for mu in mu_train], dtype=TimeSteppingSolution)
     else:
         if len(strong) != len(mu_train):
@@ -440,13 +436,9 @@ def pod_greedy_rbm(
             if display: print(f"{time.time() - start_time:6.1f}s:\t orthonormalizing...")
             rom.orthonormalize(U_ortho)
             
-        if update_LI_stability:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating LI stability estimator...")
-            rom._LI_stability_estimator.update(mu_train[idx])
-            
-        if update_LE_continuity:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating LE continuity estimator...")
-            rom._LE_continuity_estimator.update(mu_train[idx])
+        if enrich_state:
+            if display: print(f"{time.time() - start_time:6.1f}s:\t enriching estimators...")
+            rom.enrich_estimators(mu_train[idx], state=True)
             
         if callback is not None:
             callback(rom, mu_train[idx], u_mu)
@@ -459,7 +451,7 @@ def pod_greedy_rbm(
     start = 0
     if rom.n == 0:
         start = 1
-        print(f"{time.time() - start_time:6.1f}s: Iteration {0:3d}:")
+        if display: print(f"{time.time() - start_time:6.1f}s: Iteration {0:3d}:")
         _perform_iteration(0, np.min([Npod, N]))
     
     ########################
@@ -469,7 +461,7 @@ def pod_greedy_rbm(
     n = start
     while n*Npod < N:
         
-        print(f"{time.time() - start_time:6.1f}s:\t computing errors for {len(mu_train)} parameters...")
+        if display: print(f"{time.time() - start_time:6.1f}s:\t computing errors for {len(mu_train)} parameters...")
         if strong:
             err = np.array([np.max(rom.error(mu, u_fom=u_mu)) for mu, u_mu in zip(mu_train, u_fom)])
         else:
@@ -477,7 +469,7 @@ def pod_greedy_rbm(
             
         if np.isinf(err.max()):
             inf_mask = np.argwhere(np.isinf(err)).flatten()
-            idx = inf_mask[np.random.randint(0, len(inf_mask)-1)]
+            idx = inf_mask[np.random.randint(len(inf_mask))]
         else:
             idx = np.argmax(err)
         
@@ -488,7 +480,7 @@ def pod_greedy_rbm(
             flag = 0
             break
         
-        print(f"{time.time() - start_time:6.1f}s: Iteration {n:3d}{f" (N={rom.n:3d})" if not start or Npod != 1 else ""}: max. error={err:.2e} at mu_train[{idx}]")
+        if display: print(f"{time.time() - start_time:6.1f}s: Iteration {n:3d}{f" (N={rom.n:3d})" if not start or Npod != 1 else ""}: max. error={err:.2e} at mu_train[{idx}]")
         _perform_iteration(idx, np.min([Npod, N - n*Npod]))
         n += 1
     
@@ -497,7 +489,7 @@ def pod_greedy_rbm(
     
     codes= {0: "tolerance reached", 1: "Nmax reached"}
     
-    print(f"{time.time() - start_time:6.1f}s: Iteration {len(selected_mu_idx):3d}{f" (N={rom.n:3d})" if not start or Npod != 1 else ""}: stopping due to {codes[flag]}, max. error={err:.2e}\n")
+    if display: print(f"{time.time() - start_time:6.1f}s: Iteration {len(selected_mu_idx):3d}{f" (N={rom.n:3d})" if not start or Npod != 1 else ""}: stopping due to {codes[flag]}, max. error={err:.2e}\n")
     
     if flag != 0:
         err_decay.append(np.nan)
@@ -513,32 +505,34 @@ def primaldual_greedy_rbm(
     tol: float = 1e-5,
     strong: bool | Sequence[Vector] = False,
     ortho: bool | InnerProduct[Mu] | Matrix = True,
-    update_stability: bool = False,
-    update_continuity: bool = False,
+    enrich_state: bool = False,
+    enrich_output: bool = False,
     mu_select_mode: int = 0,
     display: bool = True,
     callback: Callable[[ROM[Mu], Mu, Vector], None] | None = None
 ) -> tuple[int, np.ndarray, np.ndarray]:
     """
-    Construct a reduced basis model using a greedy algorithm.
+    Construct a primal-dual reduced basis model using a greedy algorithm.
+    
+    In each iteration, both the primal and the dual reduced model (``rom.dual``) are enriched. The algorithm stops if the (estimated) output error is below the tolerance.
 
     Args:
         rom: 
-            The reduced order model to enrich.
+            The primal-dual reduced order model to enrich, e.g. `PrimalDualROM` or `PrimalDualGalerkinROM`.
         mu_train: 
             Training set of parameter values.
         N: 
             Maximum number of iterations / of basis vectors to add (not maximum size of the reduced model, which is  ``rom.shape[1] + N``).
         tol: 
-            Error tolerance for stopping criterion.
+            Error tolerance of the output error for stopping criterion.
         strong: 
-            If True, use the true error (and thus compute the fom solutions for all parameters) (strong greedy). If False, use the online efficent error bound (weak greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``stong[i]`` should be the fom solution for ``mu_train[i]``.
+            If True, use the true error (and thus compute the primal and dual fom solutions for all parameters) (strong greedy). If False, use the online-efficient error bound (weak greedy). Alternatively, provide a tuple ``(u_fom, z_fom)`` of primal and dual fom solutions to perform a strong greedy, in this case ``u_fom[i]`` and ``z_fom[i]`` should be the primal and dual fom solution for ``mu_train[i]``. If ``z_fom`` is ``None``, the dual solutions are computed.
         ortho: 
             If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
-        update_stability:
-            Whether to update the stability estimator of the reduced model in each iteration using `StabilityEstimator.update`. This is useful if the stability estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the stability estimator should be enhanced further.
-        update_continuity:
-            Whether to update the continuity estimator of the reduced model in each iteration using `ContinuityEstimator.update`. This is useful if the continuity estimator can not be setup seperately, e.g. using `greedy_constant_estimator`, or if the continuity estimator should be enhanced further.
+        enrich_state:
+            Whether to enrich the state estimators of the primal and dual model in each iteration with their selected parameters, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
+        enrich_output:
+            Whether to enrich the output estimator in each iteration with the parameter selected for the primal model, see `ROM.enrich_estimators`. Estimators of constants shared with the state estimators are enriched only once.
         mu_select_mode:
             Mode for parameter selection in the greedy. 0 if parameters are to be chosen based on respective state error. 1 if primal and dual parameters are to be chosen based on output error.
         display:
@@ -551,15 +545,18 @@ def primaldual_greedy_rbm(
     flag:
         0 if tolerance reached, 1 if N reached, 2 if training set exhausted.
     err:
-        ``err[i]`` is the maximum error over the training set at iteration ``i``. Note that the last entry might be ``np.nan``, if the error of the last iteration was not computed (e.g. if ``N`` is reached).
+        List ``[err_output, err_primal, err_dual]`` of arrays, where e.g. ``err_output[i]`` is the maximum output error over the training set at iteration ``i``. Note that the last entry of ``err_output`` might be ``np.nan``, if the error of the last iteration was not computed (e.g. if ``N`` is reached).
     idx: 
-        Array of selected parameter indices, i.e. ``mu_train[idx]`` gives the selected parameter values.
+        Array of parameter indices with the maximum output error in each iteration, i.e. ``mu_train[idx]`` gives the corresponding parameter values.
     """
     
     ########################
     # initialize
 
     n_disp_t = 3
+    
+    if mu_select_mode not in (0, 1):
+        raise ValueError(f"Invalid mu_select_mode {mu_select_mode}. Must be 0 (select by state errors) or 1 (select by output error).")
     
     start_time = time.time()
     
@@ -611,7 +608,7 @@ def primaldual_greedy_rbm(
 
     original_idx = np.arange(len(mu_train))
     
-    def _perform_iteration(idx, fom, rom, u_fom):
+    def _perform_iteration(idx, fom, rom, u_fom, enrich_output):
         nonlocal mu_train, original_idx
         
         if display: print(f"{time.time() - start_time:6.1f}s:\t\t computing snapshot...".expandtabs(n_disp_t))
@@ -624,13 +621,9 @@ def primaldual_greedy_rbm(
             if display: print(f"{time.time() - start_time:6.1f}s:\t\t orthonormalizing...".expandtabs(n_disp_t))
             rom.orthonormalize(U_ortho)
             
-        if update_stability:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t updating stability estimator...".expandtabs(n_disp_t))
-            rom._fom_stability_estimator.update(mu_train[idx])
-            
-        if update_continuity:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t\t updating continuity estimator...".expandtabs(n_disp_t))
-            rom._fom_continuity_estimator.update(mu_train[idx])
+        if enrich_state or enrich_output:
+            if display: print(f"{time.time() - start_time:6.1f}s:\t\t enriching estimators...".expandtabs(n_disp_t))
+            rom.enrich_estimators(mu_train[idx], state=enrich_state, output=enrich_output)
             
         if callback is not None:
             callback(rom, mu_train[idx], u_mu)
@@ -649,9 +642,9 @@ def primaldual_greedy_rbm(
         start = 1
         if display: print(f"{time.time() - start_time:6.1f}s: Iteration {0:3d}:")
         if display: print(f"{time.time() - start_time:6.1f}s:\t Primal:".expandtabs(n_disp_t))
-        _perform_iteration(0, fom, rom, u_fom)
+        _perform_iteration(0, fom, rom, u_fom, enrich_output)
         if display: print(f"{time.time() - start_time:6.1f}s:\t Dual:".expandtabs(n_disp_t))
-        _perform_iteration(0, fom.dual, rom.dual, u_fom_dual)
+        _perform_iteration(0, fom.dual, rom.dual, u_fom_dual, False)
     
     ########################
     # main loop
@@ -659,12 +652,13 @@ def primaldual_greedy_rbm(
     def _max_err_idx(err):
         if np.isinf(err.max()):
             inf_mask = np.argwhere(np.isinf(err)).flatten()
-            return inf_mask[np.random.randint(0, len(inf_mask)-1)]
+            return inf_mask[np.random.randint(len(inf_mask))]
         else:
             return np.argmax(err)
 
     
     flag = 1
+    err_out = np.nan  # in case no error is computed, e.g. for N=1 and an empty rom
     for n in range(start, N):
         
         if len(mu_train) == 0:
@@ -676,14 +670,15 @@ def primaldual_greedy_rbm(
         u_rom = np.array([rom.solve(mu) for mu in mu_train])
         u_rom_dual = np.array([rom.dual.solve(mu) for mu in mu_train])
 
+        # for several outputs, the maximum over the outputs (the dual solution has a column for each output)
         if strong:
             err = np.array([rom.error(mu, u=u_N_mu, u_fom=u_mu) for mu, u_N_mu, u_mu in zip(mu_train, u_rom, u_fom)])
-            err_dual = np.array([rom.dual.error(mu, u=z_N_mu, u_fom=z_mu) for mu, z_N_mu, z_mu in zip(mu_train, u_rom_dual, u_fom_dual)])
-            err_out = np.array([rom.output_error(mu, u_N_mu, u_mu) for mu, u_N_mu, u_mu in zip(mu_train, u_rom, u_fom)])
+            err_dual = np.array([np.max(rom.dual.error(mu, u=z_N_mu, u_fom=z_mu)) for mu, z_N_mu, z_mu in zip(mu_train, u_rom_dual, u_fom_dual)])
+            err_out = np.array([np.max(rom.output_error(mu, u_N_mu, u_mu)) for mu, u_N_mu, u_mu in zip(mu_train, u_rom, u_fom)])
         else:
             err = np.array([rom.error_bound(mu, u_N_mu) for mu, u_N_mu in zip(mu_train, u_rom)])
-            err_dual = np.array([rom.dual.error_bound(mu, z_N_mu) for mu, z_N_mu in zip(mu_train, u_rom_dual)])
-            err_out = np.array([rom.output_error_bound(mu, u_N_mu, z_N_mu) for mu, u_N_mu,z_N_mu in zip(mu_train, u_rom, u_rom_dual)])
+            err_dual = np.array([np.max(rom.dual.error_bound(mu, z_N_mu)) for mu, z_N_mu in zip(mu_train, u_rom_dual)])
+            err_out = np.array([np.max(rom.output_error_bound(mu, u_N_mu, z_N_mu)) for mu, u_N_mu, z_N_mu in zip(mu_train, u_rom, u_rom_dual)])
             
         idx = _max_err_idx(err)
         idx_dual = _max_err_idx(err_dual)
@@ -693,11 +688,9 @@ def primaldual_greedy_rbm(
         if mu_select_mode==0:
             selected_mu_idx.append(idx)
             selected_mu_idx_dual.append(idx_dual)
-        elif mu_select_mode==1:
+        else:
             selected_mu_idx.append(idx_out)
             selected_mu_idx_dual.append(idx_out)
-        else:
-            raise ValueError()
             
         err = err[idx]
         err_dual = err_dual[idx_dual]
@@ -717,10 +710,10 @@ def primaldual_greedy_rbm(
             print(f"{time.time() - start_time:6.1f}s:\t Max. output error = {err_out:.2e} at mu_train[{original_idx[idx_out]}]".expandtabs(n_disp_t))
             print(f"{time.time() - start_time:6.1f}s:\t Primal:".expandtabs(n_disp_t))
         # Primal greedy iteration
-        _perform_iteration(selected_mu_idx[-1], fom, rom, u_fom)
+        _perform_iteration(selected_mu_idx[-1], fom, rom, u_fom, enrich_output)
         # Dual greedy iteration
         if display: print(f"{time.time() - start_time:6.1f}s:\t Dual:".expandtabs(n_disp_t))
-        _perform_iteration(selected_mu_idx_dual[-1], fom.dual, rom.dual, u_fom_dual)
+        _perform_iteration(selected_mu_idx_dual[-1], fom.dual, rom.dual, u_fom_dual, False)
     
     ########################
     # finishing up

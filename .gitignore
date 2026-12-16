@@ -214,3 +214,11 @@ __marimo__/
 
 # cpython profiling data
 **/*.prof
+
+# result files in scripts/feuerle/FLSU_PartII
+scripts/feuerle/FLSU_PartII/data/*
+
+# generated plots and plot data
+*.png
+*.dat
+*.npz

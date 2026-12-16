@@ -5,10 +5,11 @@ import time
 
 from ulmRBM.core import NO_MU
 from ulmRBM.fenicsx import utils, norms
-from ulmRBM.fenicsx.problems import thermal_block, assemble_system
+from ulmRBM.fenicsx.problems import thermal_block
 from ulmRBM.solver import DirectSolver, IterativeSolver
 from ulmRBM.fom import GalerkinFOM, FOM
 from ulmRBM.rom import *
+from ulmRBM.rom.estimators import *
 from ulmRBM.reductors import pod_rbm, greedy_rbm
 
 nblocks = [2, 2]
@@ -29,7 +30,6 @@ Nmax = 50
 #########################
 
 B, f, U, V = thermal_block(n_dofs, nblocks)
-B, f = assemble_system(B, f, U, V)
 
 print(f"System matrix shape: {B.shape}")
 print(f"Number of affine terms in B: {len(B)}")
@@ -41,7 +41,7 @@ coercivity_analytic = lambda mu, *args: np.min(mu)
 continuity_analytic = lambda mu, *args: np.max(mu)
 
 if galerkin:
-    fom = GalerkinFOM(B, f, U_H10, solver=solver_B, 
+    fom = GalerkinFOM(B, f, U_H10, solver=solver_B, coercive=True,
                     stability =coercivity_analytic, 
                     continuity=continuity_analytic)
 else:
@@ -60,11 +60,11 @@ coercivity = ThetaStability(fom)
 continuity = ThetaContinuity(fom)
 
 if galerkin:
-    rom_greedy = GalerkinROM(fom, stability=coercivity, continuity=continuity)
-    rom_pod = GalerkinROM(fom, stability=coercivity, continuity=continuity)
+    rom_greedy = GalerkinROM(fom, state=ResidualStateEstimator(coercivity, continuity))
+    rom_pod = GalerkinROM(fom, state=ResidualStateEstimator(coercivity, continuity))
 else:
-    rom_greedy = ROM(fom, stability=coercivity, continuity=continuity)
-    rom_pod = ROM(fom, stability=coercivity, continuity=continuity)
+    rom_greedy = ROM(fom, state=ResidualStateEstimator(coercivity, continuity))
+    rom_pod = ROM(fom, state=ResidualStateEstimator(coercivity, continuity))
 
 
 #########################

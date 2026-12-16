@@ -7,6 +7,7 @@ from ulmRBM.fenicsx.problems import simple_heat_timestepping
 from ulmRBM.solver import DirectSolver
 from ulmRBM.fom import *
 from ulmRBM.rom import *
+from ulmRBM.rom.estimators import *
 
 
 K = 50
@@ -17,7 +18,7 @@ nx = [50]
 
 LI, LE, b, u0, t, W_fnx = simple_heat_timestepping(K, nx)
 W = norms.h10(W_fnx, DirectSolver(factorize=True))
-LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct')
+LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True)
 LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct')
 fom = StationaryTimeSteppingGalerkinFOM(LI, LE, b, u0, t)
 

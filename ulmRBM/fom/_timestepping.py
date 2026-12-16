@@ -8,6 +8,7 @@ from __future__ import annotations
 __all__ = [
     'TimeSteppingSolution',
     'StationaryTimeSteppingGalerkinFOM',
+    'theta_scheme',
     'explicit_euler',
     'implicit_euler',
     'crank_nicolson',
@@ -16,7 +17,7 @@ __all__ = [
 ]
 
 from collections.abc import Callable
-from typing import Generic, Optional
+from typing import Generic
 from dataclasses import dataclass
 
 import numpy as np
@@ -28,7 +29,7 @@ from ulmRBM.solver import Solver, DirectSolver, wrap_solver
 from ulmRBM.affine import AffineLinear, AffineFunction, wrap_affinelinear
 from ulmRBM.products import InnerProduct, MatrixInnerProduct
 
-from ._basic import FOM, GalerkinFOM
+from ._models import FOM, GalerkinFOM
 from ._operators import ParametricGalerkinOperator, ParametricOperator
 
     
@@ -40,8 +41,6 @@ class TimeSteppingSolution(Generic[Mu]):
     r"""Time points at which the solution is computed."""
     u: np.ndarray[float]
     r"""Solution values at the time points in `t`, i.e. ``u[:,k]`` is the solution at time ``t[k]``."""
-    # s: Optional[np.ndarray[float]] = None
-    # r"""Output values at the time points in `t`, i.e. ``s(u[:,k])=lu[:,k]``."""
     
     def __iter__(self) -> zip[float, np.ndarray[float]]:
         r"""Iterate over the time points and corresponding solution values."""
@@ -68,7 +67,7 @@ class TimeSteppingSolution(Generic[Mu]):
 class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
     r"""Model for time-stepping problems with a Galerkin operator and stationary operators.
     
-    For some time-interval :math:`I = [t_0, t_K]`, two Galerkin operators :math:`M(\mu), A(\mu) : W \to W'`, a right-hand side :math:`f(\mu) \in C(I;W')` and a initial value :math:`u_0(\mu) \in W`, consider the problem of finding :math:`u(\mu) \in C^1(I;W)` such that
+    For some time-interval :math:`I = [t_0, t_K]`, two Galerkin operators :math:`M(\mu), A(\mu) : W \to W'`, a right-hand side :math:`f(\mu) \in C(I;W')` and an initial value :math:`u_0(\mu) \in W`, consider the problem of finding :math:`u(\mu) \in C^1(I;W)` such that
     
     .. math::
         \begin{aligned}
@@ -78,7 +77,7 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
     
     which can be solved by a time-stepping scheme.
     
-    For a given sequence of time points :math:`t_0, ..., t_K` in :math:`I`, this class represents a abstract time-stepping scheme of finding :math:`u_k(\mu) \approx u(t_k; \mu)` for :math:`k=0,\ldots,K` such that
+    For a given sequence of time points :math:`t_0, ..., t_K` in :math:`I`, this class represents an abstract time-stepping scheme of finding :math:`u_k(\mu) \approx u(t_k; \mu)` for :math:`k=0,\ldots,K` such that
     
     .. math::
         \begin{aligned}
@@ -106,7 +105,7 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
     K: int
     """Number of time intervals, i.e. ``K+1`` time points."""
     l: AffineLinear[Mu, Vector]
-    """Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`. Might be ``None``, if no output of interest is given."""
+    r"""Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q \in \mathbb{R}^{n \times p}`, a vector for a single output and a column for each output otherwise. Might be ``None``, if no output of interest is given."""
     
     
     @property
@@ -124,7 +123,7 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
                  b: AffineLinear[Mu, Vector],
                  u0: AffineLinear[Mu, Vector],
                  t: np.ndarray[float],
-                 solver = DirectSolver(factorize=True),
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None,
                  l: AffineLinear[Mu, Vector] | None = None):
         r"""
         Args:
@@ -139,13 +138,16 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
             t:
                 Time points ``t_0, ..., t_K`` at which the solution is approximated.
             solver:
-                Solver for the linear system per time step. Defaults to `DirectSolver`.
+                Solver for the linear system per time step. Defaults to a factorizing `DirectSolver`.
             l:
-                Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`. Might be ``None``, if no output of interest is given.
+                Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q \in \mathbb{R}^{n \times p}`, a vector for a single output and a column for each output otherwise. Might be ``None``, if no output of interest is given.
         """
-        assert LI.shape == LE.shape
-        assert LI.V is LE.V is LE.U is LI.U
-        assert b.shape == (LI.shape[0], len(t)-1)
+        if LI.shape != LE.shape:
+            raise ValueError("The implicit and explicit operator must have the same shape.")
+        if not (LI.V is LE.V is LE.U is LI.U):
+            raise ValueError("The implicit and explicit operator must be Galerkin operators on the same space.")
+        if b.shape != (LI.shape[0], len(t)-1):
+            raise ValueError("The inhomogeneity b(mu) must have shape (n, K), with a column for each time step.")
         
         self.LI = LI
         self.LE = LE
@@ -153,8 +155,8 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
         self.u0 = wrap_affinelinear(u0).compress()
         self.t = t
         self.W = LI.U
-        self._solver = wrap_solver(solver)
-        self.l = l
+        self._solver = wrap_solver(solver if solver is not None else DirectSolver(factorize=True))
+        self.l = wrap_affinelinear(l) if l is not None else None
         
     def solve(self, mu: Mu) -> TimeSteppingSolution[Mu]:
         r"""Solve the time-stepping problem for a given parameter.
@@ -180,7 +182,7 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
 
     def output(self, mu: Mu, u: TimeSteppingSolution | None = None):
         r"""
-        Compute the output of interest :math:`s(\mu) = l(\mu) u(\mu)` at the given parameter value.
+        Compute the output of interest :math:`s(\mu) = l(\mu)^T u_K(\mu)` at the final time :math:`t_K` for the given parameter value.
         
         Args:
             mu:
@@ -189,17 +191,13 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
                 Optional time-stepping solution. If ``None``, the state is computed via :meth:`solve`.
         
         Returns:
-            Output of interest :math:`s(\mu) \in \mathbb{R}^p`.
+            Output of interest :math:`s(\mu) \in \mathbb{R}^p`, a scalar for a single output.
         """
         if self.l is None:
             raise ValueError("No output functional defined for this model.")
         if u is None: u = self.solve(mu)
-        u = u.u
-        # s = np.zeros_like(self.t)
-        # for k in range(self.K+1):
-        #     s[k] = self.l(mu) @ u[:,k]
-        # return TimeSteppingSolution(self.t, u, s)
-        return self.l(mu) @ u[:,-1]
+        # TODO: only the output at the final time t_K is computed; check whether this is intended, or whether the output should be computed at all time points
+        return self.l(mu).T @ u.u[:,-1]
 
 class DualStationaryTimeSteppingGalerkinFOM(Generic[Mu]):
     r"""Model for dual time-stepping problems with a Galerkin operator and stationary operators.
@@ -240,7 +238,7 @@ class DualStationaryTimeSteppingGalerkinFOM(Generic[Mu]):
                  LE: ParametricGalerkinOperator[Mu, Matrix],
                  b: AffineLinear[Mu, Vector],
                  primal_t: np.ndarray[float],
-                 solver: list[Solver] | Solver = [DirectSolver(factorize=True), DirectSolver(factorize=True)]):
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
         r"""
         Args:
             LI:
@@ -252,11 +250,14 @@ class DualStationaryTimeSteppingGalerkinFOM(Generic[Mu]):
             t:
                 Time points ``t_0, ..., t_K`` at which the solution is approximated.
             solver:
-                Solver for the linear system per time step. Defaults to `DirectSolver`.
+                Solver for the linear system per time step. Defaults to a factorizing `DirectSolver`.
         """
-        assert LI.shape == LE.shape
-        assert LI.V is LE.V is LE.U is LI.U
-        assert b.shape == (LI.shape[0],)
+        if LI.shape != LE.shape:
+            raise ValueError("The implicit and explicit operator must have the same shape.")
+        if not (LI.V is LE.V is LE.U is LI.U):
+            raise ValueError("The implicit and explicit operator must be Galerkin operators on the same space.")
+        if b.shape != (LI.shape[0],):
+            raise ValueError("The inhomogeneity b(mu) must be a vector of length n.")
         
         self.LI = LI
         self.LE = LE
@@ -269,7 +270,7 @@ class DualStationaryTimeSteppingGalerkinFOM(Generic[Mu]):
         self.t = np.concatenate((primal_t[1:], [primal_t[-1] + self.dt]))
 
         self.W = LI.U
-        self._solver = wrap_solver(solver)
+        self._solver = wrap_solver(solver if solver is not None else DirectSolver(factorize=True))
         
     def solve(self, mu: Mu) -> TimeSteppingSolution[Mu]:
         r"""Solve the time-stepping problem for a given parameter.
@@ -337,7 +338,7 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
                  l: AffineLinear[Mu, Vector],
                  M: ParametricGalerkinOperator[Mu, Matrix],
                  A: ParametricGalerkinOperator[Mu, Matrix],
-                 solver = DirectSolver(factorize=True)):
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
         r"""
         Args:
             LI:
@@ -345,17 +346,20 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
             LE:
                 Explicit part of the time-stepping scheme, i.e. the operator applied to the solution at the current time step.
             b:
-                Inhomogeneity at each iteration, i.e. ``b(mu)`` has shape ``(n, 1)``.
+                Inhomogeneity at each iteration, i.e. ``b(mu)`` has shape ``(n, K)``, with ``b(mu)[:,k]`` being :math:`b_k(\mu)`.
             u0:
                 Initial value at ``t_0``.
             t:
                 Time points ``t_0, ..., t_K`` at which the solution is approximated.
             solver:
-                Solver for the linear system per time step. Defaults to `DirectSolver`.
+                List of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. Defaults to a factorizing `DirectSolver` for each model.
             l:
-                Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`. Might be ``None``, if no output of interest is given.
+                Affine decomposition of the output of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`, a vector of length :math:`n`. Required, as it defines the right-hand side of the dual problem.
         """
-
+        if l is None:
+            raise ValueError("Primal-dual models require an output functional l, as it defines the right-hand side of the dual model.")
+        if solver is None:
+            solver = [None, None]
         try:
             solver = list(solver)
         except TypeError:
@@ -374,8 +378,8 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
 
         self.dt = t[1] - t[0]
         
-        LI_T = ParametricGalerkinOperator(LI.B.T, LI.U, stability=LI._stability_solver, continuity=LI._continuity_solver)
-        LE_T = ParametricGalerkinOperator(LE.B.T, LE.U, stability=LE._stability_solver, continuity=LE._continuity_solver)
+        LI_T = ParametricGalerkinOperator(LI.B.T, LI.U, stability=LI._stability_method, continuity=LI._continuity_method, **LI._flags())
+        LE_T = ParametricGalerkinOperator(LE.B.T, LE.U, stability=LE._stability_method, continuity=LE._continuity_method, **LE._flags())
         self.dual = DualStationaryTimeSteppingGalerkinFOM(LI_T, LE_T, l, t, solver[1])
         self.dual.primal = self
 
@@ -398,14 +402,15 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
 
         return np.concatenate(([np.nan],np.sqrt(m + a))) # Norm not defined for t_0
 
-def explicit_euler(A: Matrix | AffineLinear[Mu, Matrix],
-                   M: Matrix | AffineLinear[Mu, Matrix],
-                   f: AffineFunction[Mu],
-                   I: tuple[float, float],
-                   K: int) -> tuple[ParametricGalerkinOperator[Mu, Matrix], ParametricGalerkinOperator[Mu, Matrix], AffineLinear[Mu, Vector], np.ndarray[float]]:
-    r"""Constructs time-stepping components for the explicit Euler scheme.
+def theta_scheme(A: Matrix | AffineLinear[Mu, Matrix],
+                 M: Matrix | AffineLinear[Mu, Matrix],
+                 f: AffineFunction[Mu],
+                 I: tuple[float, float],
+                 K: int,
+                 theta: float) -> tuple[AffineLinear[Mu, Matrix], AffineLinear[Mu, Matrix], AffineLinear[Mu, Vector], np.ndarray[float]]:
+    r"""Constructs time-stepping components for the :math:`\vartheta`-scheme.
     
-    For two Galerkin operators :math:`M(\mu), A(\mu) : W \to W'`, a right-hand side :math:`f(\mu) \in C(I;W')`, a initial value :math:`u_0(\mu) \in W` and a time-interval :math:`I = (t_0, t_K)`, consider the linear time-invariant initial value problem of finding :math:`u(\mu) \in C^1(I;W)` such that
+    For two Galerkin operators :math:`M(\mu), A(\mu) : W \to W'`, a right-hand side :math:`f(\mu) \in C(I;W')`, an initial value :math:`u_0(\mu) \in W` and a time-interval :math:`I = (t_0, t_K)`, consider the linear time-invariant initial value problem of finding :math:`u(\mu) \in C^1(I;W)` such that
     
     .. math::
         \begin{aligned}
@@ -413,10 +418,12 @@ def explicit_euler(A: Matrix | AffineLinear[Mu, Matrix],
         M(\mu) u'(t; \mu) + A(\mu) u(t; \mu) &= f(t; \mu)\quad\text{in $W'$} &&\text{for } t \in (t_0, t_K].
         \end{aligned}
         
-    Using :math:`t_k = t_0 + k \cdot \Delta t` for a constant step-size :math:`k=0,\ldots,K` with :math:`\Delta t = (t_K - t_0) / K` and using the notation of `StationaryTimeSteppingGalerkinFOM`, the explicit Euler scheme is given by
+    Using :math:`t_k = t_0 + k \cdot \Delta t` for a constant step-size :math:`k=0,\ldots,K` with :math:`\Delta t = (t_K - t_0) / K` and using the notation of `StationaryTimeSteppingGalerkinFOM`, the :math:`\vartheta`-scheme with :math:`\vartheta \in [0,1]` is given by
     
     .. math::
-        \mathcal{L}^I(\mu) = M(\mu), \quad \mathcal{L}^E(\mu) = M(\mu) - \Delta t A(\mu), \quad b_k(\mu) = \Delta t f(t_k; \mu).
+        \mathcal{L}^I(\mu) = M(\mu) + \vartheta \Delta t A(\mu), \quad \mathcal{L}^E(\mu) = M(\mu) - (1-\vartheta) \Delta t A(\mu), \quad b_k(\mu) = \Delta t \big( (1-\vartheta) f(t_k; \mu) + \vartheta f(t_{k+1}; \mu) \big).
+    
+    Special cases are the explicit Euler (:math:`\vartheta=0`, `explicit_euler`), the implicit Euler (:math:`\vartheta=1`, `implicit_euler`) and the Crank-Nicolson scheme (:math:`\vartheta=1/2`, `crank_nicolson`).
     
     Args:
         A:
@@ -429,6 +436,8 @@ def explicit_euler(A: Matrix | AffineLinear[Mu, Matrix],
             The time interval.
         K:
             The number of discrete time intervals.
+        theta:
+            The weight :math:`\vartheta \in [0,1]` of the implicit part.
 
     Returns
     -------
@@ -442,79 +451,57 @@ def explicit_euler(A: Matrix | AffineLinear[Mu, Matrix],
     t:
         The time points at which the solution is computed.
     """
+    if not 0 <= theta <= 1:
+        raise ValueError("theta must be in [0, 1].")
+    
     t = np.linspace(*I, K+1)
     dt = (I[1] - I[0]) / K
     
+    # only add the A terms with nonzero weight, to keep the affine decompositions short
     LI = wrap_affinelinear(M)
-    LE = wrap_affinelinear(M) - dt * wrap_affinelinear(A)
+    LE = wrap_affinelinear(M)
+    if theta != 0: LI = LI + theta * dt * wrap_affinelinear(A)
+    if theta != 1: LE = LE - (1-theta) * dt * wrap_affinelinear(A)
     
     def assemble_b(f):
-        b = np.empty((A.shape[1], K))
+        b = np.zeros((A.shape[1], K))
         for k in range(K):
-            b[:,k] = dt * np.asarray(f(t[k])).reshape(-1)
+            if theta != 1: b[:,k] += (1-theta) * dt * np.asarray(f(t[k])).reshape(-1)
+            if theta != 0: b[:,k] +=    theta  * dt * np.asarray(f(t[k+1])).reshape(-1)
         return b
     
     b = AffineLinear(f.apply2data(assemble_b))
     return LI, LE, b, t
+
+
+def explicit_euler(A: Matrix | AffineLinear[Mu, Matrix],
+                   M: Matrix | AffineLinear[Mu, Matrix],
+                   f: AffineFunction[Mu],
+                   I: tuple[float, float],
+                   K: int) -> tuple[AffineLinear[Mu, Matrix], AffineLinear[Mu, Matrix], AffineLinear[Mu, Vector], np.ndarray[float]]:
+    r"""Constructs time-stepping components for the explicit Euler scheme, i.e. `theta_scheme` with :math:`\vartheta=0`:
+    
+    .. math::
+        \mathcal{L}^I(\mu) = M(\mu), \quad \mathcal{L}^E(\mu) = M(\mu) - \Delta t A(\mu), \quad b_k(\mu) = \Delta t f(t_k; \mu).
+    
+    For the arguments and return values refer to `theta_scheme`.
+    """
+    return theta_scheme(A, M, f, I, K, theta=0.0)
+
 
 def implicit_euler(A: Matrix | AffineLinear[Mu, Matrix],
                    M: Matrix | AffineLinear[Mu, Matrix],
                    f: AffineFunction[Mu],
                    I: tuple[float, float],
                    K: int) -> tuple[AffineLinear[Mu, Matrix], AffineLinear[Mu, Matrix], AffineLinear[Mu, Vector], np.ndarray[float]]:
-    r"""Constructs time-stepping components for the implicit Euler scheme.
-    
-    For two Galerkin operators :math:`M(\mu), A(\mu) : W \to W'`, a right-hand side :math:`f(\mu) \in C(I;W')`, a initial value :math:`u_0(\mu) \in W` and a time-interval :math:`I = (t_0, t_K)`, consider the linear time-invariant initial value problem of finding :math:`u(\mu) \in C^1(I;W)` such that
-    
-    .. math::
-        \begin{aligned}
-        u(t_0; \mu) &= u_0(\mu),\\
-        M(\mu) u'(t; \mu) + A(\mu) u(t; \mu) &= f(t; \mu)\quad\text{in $W'$} &&\text{for } t \in (t_0, t_K].
-        \end{aligned}
-        
-    Using :math:`t_k = t_0 + k \cdot \Delta t` for a constant step-size :math:`k=0,\ldots,K` with :math:`\Delta t = (t_K - t_0) / K` and using the notation of `StationaryTimeSteppingGalerkinFOM`, the implicit Euler scheme is given by
+    r"""Constructs time-stepping components for the implicit Euler scheme, i.e. `theta_scheme` with :math:`\vartheta=1`:
     
     .. math::
         \mathcal{L}^I(\mu) = M(\mu) + \Delta t A(\mu), \quad \mathcal{L}^E(\mu) = M(\mu), \quad b_k(\mu) = \Delta t f(t_{k+1}; \mu).
     
-    Args:
-        A:
-            The stiffness matrix.
-        M:
-            The mass matrix.
-        f:
-            The affine-linear right-hand side.
-        I:
-            The time interval.
-        K:
-            The number of discrete time intervals.
-
-    Returns
-    -------
-    LI:
-        The implicit part of the time-stepping scheme, i.e. the operator applied to the solution at the next time step.
-    LE:
-        The explicit part of the time-stepping scheme, i.e. the operator applied to the
-        solution at the current time step.
-    b:
-        The inhomogeneity of the time-stepping scheme at each time step.
-    t:
-        The time points at which the solution is computed.
+    For the arguments and return values refer to `theta_scheme`.
     """
-    t = np.linspace(*I, K+1)
-    dt = (I[1] - I[0]) / K
-    
-    LI = wrap_affinelinear(M) + dt * wrap_affinelinear(A)
-    LE = wrap_affinelinear(M)
-    
-    def assemble_b(f):
-        b = np.empty((A.shape[1], K))
-        for k in range(K):
-            b[:,k] = dt * np.asarray(f(t[k+1])).reshape(-1)
-        return b
-    
-    b = AffineLinear(f.apply2data(assemble_b))
-    return LI, LE, b, t
+    return theta_scheme(A, M, f, I, K, theta=1.0)
     
     
 def crank_nicolson(A: Matrix | AffineLinear[Mu, Matrix],
@@ -522,56 +509,11 @@ def crank_nicolson(A: Matrix | AffineLinear[Mu, Matrix],
                    f: AffineFunction[Mu],
                    I: tuple[float, float],
                    K: int) -> tuple[AffineLinear[Mu, Matrix], AffineLinear[Mu, Matrix], AffineLinear[Mu, Vector], np.ndarray[float]]:
-    r"""Constructs time-stepping components for the Crank-Nicolson scheme.
-    
-    For two Galerkin operators :math:`M(\mu), A(\mu) : W \to W'`, a right-hand side :math:`f(\mu) \in C(I;W')`, a initial value :math:`u_0(\mu) \in W` and a time-interval :math:`I = (t_0, t_K)`, consider the linear time-invariant initial value problem of finding :math:`u(\mu) \in C^1(I;W)` such that
-    
-    .. math::
-        \begin{aligned}
-        u(t_0; \mu) &= u_0(\mu),\\
-        M(\mu) u'(t; \mu) + A(\mu) u(t; \mu) &= f(t; \mu)\quad\text{in $W'$} &&\text{for } t \in (t_0, t_K].
-        \end{aligned}
-        
-    Using :math:`t_k = t_0 + k \cdot \Delta t` for a constant step-size :math:`k=0,\ldots,K` with :math:`\Delta t = (t_K - t_0) / K` and using the notation of `StationaryTimeSteppingGalerkinFOM`, the Crank-Nicolson scheme is given by
+    r"""Constructs time-stepping components for the Crank-Nicolson scheme, i.e. `theta_scheme` with :math:`\vartheta=1/2`:
     
     .. math::
         \mathcal{L}^I(\mu) = M(\mu) + \frac{\Delta t}{2} A(\mu), \quad \mathcal{L}^E(\mu) = M(\mu) - \frac{\Delta t}{2} A(\mu), \quad b_k(\mu) = \frac{\Delta t}{2} ( f(t_k; \mu) + f(t_{k+1}; \mu) ).
     
-    Args:
-        A:
-            The stiffness matrix.
-        M:
-            The mass matrix.
-        f:
-            The affine-linear right-hand side.
-        I:
-            The time interval.
-        K:
-            The number of discrete time intervals.
-
-    Returns
-    -------
-    LI:
-        The implicit part of the time-stepping scheme, i.e. the operator applied to the solution at the next time step.
-    LE:
-        The explicit part of the time-stepping scheme, i.e. the operator applied to the
-        solution at the current time step.
-    b:
-        The inhomogeneity of the time-stepping scheme at each time step.
-    t:
-        The time points at which the solution is computed.
+    For the arguments and return values refer to `theta_scheme`.
     """
-    t = np.linspace(*I, K+1)
-    dt = (I[1] - I[0]) / K
-    
-    LI = wrap_affinelinear(M) + dt/2 * wrap_affinelinear(A)
-    LE = wrap_affinelinear(M) - dt/2 * wrap_affinelinear(A)
-    
-    def assemble_b(f):
-        b = np.empty((A.shape[1], K))
-        for k in range(K):
-            b[:,k] = dt/2 * np.asarray(f(t[k]) + f(t[k+1])).reshape(-1)
-        return b
-    
-    b = AffineLinear(f.apply2data(assemble_b))
-    return LI, LE, b, t
+    return theta_scheme(A, M, f, I, K, theta=0.5)

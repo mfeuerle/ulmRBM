@@ -8,6 +8,7 @@ from ulmRBM.solver import DirectSolver
 from ulmRBM.products import OperatorInnerProduct
 from ulmRBM.fom import GalerkinFOM, FOM
 from ulmRBM.rom import *
+from ulmRBM.rom.estimators import *
 from ulmRBM.reductors import greedy_rbm
 
 SPACE = SpaceTimeKey.SPACE
@@ -63,8 +64,8 @@ fom_BiV = FOM(B, f, U_BiV, V_H10, stability=1.0, continuity=1.0, solver=B_solver
 stability_H10  = ExactStability(fom_H10)
 continuity_H10 = ExactContinuity(fom_H10)
 
-rom_H10 = ROM(fom_H10, stability_H10, continuity_H10)
-rom_BiV = ROM(fom_BiV, ExactStability(fom_BiV), ExactContinuity(fom_BiV))
+rom_H10 = ROM(fom_H10, ResidualStateEstimator(stability_H10, continuity_H10))
+rom_BiV = ROM(fom_BiV, ResidualStateEstimator(ExactStability(fom_BiV), ExactContinuity(fom_BiV)))
 
 
 ########################################

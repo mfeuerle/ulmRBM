@@ -1,0 +1,250 @@
+r"""
+Evaluators for norms of affine expressions with respect to a basis, e.g. dual norms of residuals, and the evaluator of the residuals of reduced time-stepping models.
+"""
+
+from __future__ import annotations
+
+__all__ = [
+]
+
+from abc import abstractmethod
+from typing import TYPE_CHECKING
+
+import numpy as np
+import scipy.sparse as sp
+
+from ulmRBM.core import NO_MU, Matrix, Mu, Vector
+from ulmRBM.affine import AffineLinear, wrap_affinelinear
+from ulmRBM.products import InnerProduct
+
+from .._following import _BasisFollower
+
+if TYPE_CHECKING:
+    from ulmRBM.fom import StationaryTimeSteppingGalerkinFOM
+
+
+class _NormEvaluator(_BasisFollower[Mu]):
+    r"""
+    Base class for evaluating norms of affine expressions
+    
+    .. math::
+        \|g(\mu) - A(\mu) W x\|,
+    
+    with :math:`g` and :math:`A` affine in :math:`\mu`, a basis :math:`W` and coefficients :math:`x`, e.g. the dual norm :math:`\|f(\mu) - B(\mu) U_N u_N\|_{V'}` of the residual of a `ROM`.
+    
+    If :math:`g(\mu)` has :math:`p` columns (e.g. several outputs), the norm is evaluated for each column, with the corresponding column of :math:`x`.
+    
+    The basis is handled as described in `_BasisFollower`; the first evaluation after a change of the basis calls :meth:`assemble`.
+    """
+    
+    online_efficient: bool
+    r"""Whether the cost of an evaluation is independent of the full dimension."""
+    
+    def __init__(self, ip: InnerProduct[Mu], g: AffineLinear[Mu, Vector], A: AffineLinear[Mu, Matrix]):
+        r"""
+        Args:
+            ip:
+                Inner product defining the norm.
+            g:
+                Affine decomposition of the vector :math:`g(\mu)`.
+            A:
+                Affine decomposition of the matrix :math:`A(\mu)`.
+        """
+        self._ip: InnerProduct[Mu] = ip
+        r"""Inner product defining the norm."""
+        self._g: AffineLinear[Mu, Vector] = g
+        r"""Affine decomposition of :math:`g(\mu)`."""
+        self._A: AffineLinear[Mu, Matrix] = A
+        r"""Affine decomposition of :math:`A(\mu)`."""
+        super().__init__()
+    
+    def __call__(self, mu: Mu, x: Vector | None = None) -> float:
+        r"""Evaluate :math:`\|g(\mu) - A(\mu) W x\|`, or :math:`\|g(\mu)\|` if ``x`` is ``None``. A float if :math:`g(\mu)` is a vector, an array of the norms of all columns otherwise."""
+        self.assemble()
+        return self._norm(mu, x)
+    
+    @abstractmethod
+    def _norm(self, mu: Mu, x: Vector | None) -> float:
+        r"""Evaluate the norm with the current data, without :meth:`assemble`."""
+        ...
+
+
+class _FullNormEvaluator(_NormEvaluator[Mu]):
+    r"""Evaluates the norm in the full dimension. Not online-efficient, but also applicable for parameter-dependent inner products."""
+    
+    online_efficient = False
+    
+    def _reset_basis(self):
+        self._W: Vector | None = None
+        r"""The basis :math:`W`, ``None`` if empty."""
+    
+    def _add_basis(self, basis: Vector):
+        self._W = basis if self._W is None else np.hstack([self._W, basis])
+    
+    def _rotate_basis(self, rotation: np.ndarray):
+        self._W = self._W @ rotation
+    
+    def _norm(self, mu: Mu, x: Vector | None) -> float:
+        r = self._g(mu)
+        if x is not None:
+            r = r - self._A(mu) @ (self._W @ x)
+        return self._ip.norm(mu, r)
+
+
+class _AffineNormEvaluator(_NormEvaluator[Mu]):
+    r"""Evaluates the norm online-efficiently from precomputed inner products of the affine terms. Only applicable for parameter-independent inner products."""
+    
+    online_efficient = True
+    
+    _c: Vector
+    r"""Affine terms :math:`g_q` and :math:`A_q w_j`, as columns."""
+    
+    _r: Vector
+    r"""Riesz representatives of the columns of :attr:`_c`."""
+    
+    _R: np.ndarray
+    r"""Gram matrix of the affine terms."""
+    
+    def __init__(self, ip: InnerProduct[Mu], g: AffineLinear[Mu, Vector], A: AffineLinear[Mu, Matrix]):
+        if ip.is_parametric:
+            raise ValueError("The affine evaluation of norms only supports parameter-independent inner products.")
+        super().__init__(ip, g, A)
+        self._Qg: int = len(g)
+        r"""Number of affine terms of :math:`g`."""
+        self._QA: int = len(A)
+        r"""Number of affine terms of :math:`A`."""
+        self._columns: int | None = None if np.ndim(g.data[0]) == 1 else np.shape(g.data[0])[1]
+        r"""Number of columns of :math:`g(\mu)`, ``None`` if :math:`g(\mu)` is a vector."""
+    
+    # the Gram matrix is the symmetrized pairing of c and riesz(c), which only solves if the norm requires it (e.g. for dual norms)
+    def _reset_basis(self):
+        self._c = np.column_stack(self._g.data)  # columns of g_1, then of g_2, ...
+        self._r = self._ip.riesz(NO_MU, self._c)
+        R = self._c.T @ self._r
+        self._R = 0.5 * (R + R.T)
+    
+    def _add_basis(self, basis: Vector):
+        c_new = np.empty((self._c.shape[0], basis.shape[1], self._QA))
+        for q, (_, Aq_basis) in enumerate(self._A @ basis):
+            c_new[:,:,q] = Aq_basis
+        c_new = c_new.reshape((c_new.shape[0], -1))
+        r_new = self._ip.riesz(NO_MU, c_new)
+        
+        R_old_new = 0.5 * (self._c.T @ r_new + self._r.T @ c_new)
+        R_new_new = c_new.T @ r_new
+        R_new_new = 0.5 * (R_new_new + R_new_new.T)
+        
+        self._c = np.hstack([self._c, c_new])
+        self._r = np.hstack([self._r, r_new])
+        self._R = np.block([[self._R,     R_old_new],
+                            [R_old_new.T, R_new_new]])
+    
+    def _rotate_basis(self, rotation: np.ndarray):
+        rotation = np.kron(rotation, np.eye(self._QA))
+        Qg = self._Qg * (self._columns or 1)
+        self._c[:,Qg:] = self._c[:,Qg:] @ rotation
+        self._r[:,Qg:] = self._r[:,Qg:] @ rotation
+        self._R[Qg:,:] = rotation.T @ self._R[Qg:,:]
+        self._R[:,Qg:] = self._R[:,Qg:] @ rotation
+    
+    def _norm(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
+        theta_g = np.array([theta(mu) for theta in self._g.theta]).reshape(-1)
+        p = self._columns or 1
+        if x is not None:
+            theta_A = np.array([theta(mu) for theta in self._A.theta]).reshape(-1)
+            x = np.reshape(x, (len(x), -1))
+        norms = np.empty(p)
+        for i in range(p):
+            idx = np.arange(self._Qg) * p + i  # rows of the terms of column i of g
+            theta = theta_g
+            if x is not None:
+                idx = np.concatenate((idx, np.arange(self._Qg * p, self._R.shape[0])))
+                theta = np.concatenate((theta_g, np.outer(-x[:, min(i, x.shape[1] - 1)], theta_A).reshape(-1)))
+            norms[i] = np.sqrt(abs(theta @ self._R[np.ix_(idx, idx)] @ theta))
+        return norms if self._columns else norms[0]
+
+
+def _hstack(left: Matrix, right: Matrix) -> Matrix:
+    r"""Horizontal concatenation of two matrices, sparse if one of them is sparse."""
+    if sp.issparse(left) or sp.issparse(right):
+        return sp.hstack([left, right], format='csr')
+    return np.hstack([left, right])
+
+
+class _TimeSteppingResidual(_BasisFollower[Mu]):
+    r"""
+    Evaluator of the dual norms of the residuals of a reduced time-stepping scheme, see `StationaryTimeSteppingGalerkinFOM`,
+    
+    .. math::
+        \|r_k(\mu)\|_{W'} = \|b_k(\mu) + \mathcal{L}^E(\mu) W u_{N,k} - \mathcal{L}^I(\mu) W u_{N,k+1}\|_{W'}, \quad k = 0, \ldots, K-1,
+    
+    and of the error :math:`\|u_0(\mu) - W u_{N,0}\|_W` of the initial value, for a basis :math:`W` and reduced coefficients :math:`u_{N,k}`.
+    
+    The residuals of all time steps are the columns of :math:`g(\mu) - A(\mu) \tilde W x` with :math:`g = (b_0, \ldots, b_{K-1})`, :math:`A = [\mathcal{L}^I, -\mathcal{L}^E]`, the block basis :math:`\tilde W = \operatorname{diag}(W, W)` and the columns :math:`x_k = (u_{N,k+1}, u_{N,k})`. Both quantities are thus evaluated by norm evaluators, online-efficiently if the inner product of :math:`W` is parameter-independent.
+    """
+    
+    def __init__(self, fom: StationaryTimeSteppingGalerkinFOM[Mu]):
+        r"""
+        Args:
+            fom:
+                Full-order time-stepping model.
+        """
+        evaluator = _FullNormEvaluator if fom.W.is_parametric else _AffineNormEvaluator
+        LI, LE = fom.LI.B, fom.LE.B
+        zero_I = sp.csr_matrix(LI.shape) if any(sp.issparse(d) for d in LI.data) else np.zeros(LI.shape)
+        zero_E = sp.csr_matrix(LE.shape) if any(sp.issparse(d) for d in LE.data) else np.zeros(LE.shape)
+        A = AffineLinear([(theta, _hstack(LI_q, zero_E)) for theta, LI_q in LI] + [(theta, _hstack(zero_I, -LE_q)) for theta, LE_q in LE])
+        self._residual: _NormEvaluator[Mu] = evaluator(fom.W.dual, fom.b, A)
+        r"""Evaluator of the dual norms of the residuals for the block basis :math:`\tilde W`."""
+        self._initial: _NormEvaluator[Mu] = evaluator(fom.W, fom.u0, wrap_affinelinear(sp.identity(fom.n, format='csr')))
+        r"""Evaluator of the error of the initial value for the basis :math:`W`."""
+        super().__init__()
+    
+    def _reset_basis(self):
+        self._residual.reset_basis()
+        self._initial.reset_basis()
+        self._upper: list[int] = []
+        r"""Columns of the block basis :math:`\tilde W` of the form :math:`(w, 0)`, in the order of the columns :math:`w` of :math:`W`."""
+        self._lower: list[int] = []
+        r"""Columns of the block basis :math:`\tilde W` of the form :math:`(0, w)`, in the order of the columns :math:`w` of :math:`W`."""
+    
+    def _add_basis(self, basis: Vector):
+        n, k = basis.shape
+        m = len(self._upper) + len(self._lower)
+        self._residual.add_basis(np.vstack([basis, np.zeros((n, k))]))
+        self._residual.add_basis(np.vstack([np.zeros((n, k)), basis]))
+        self._upper += list(range(m, m + k))
+        self._lower += list(range(m + k, m + 2*k))
+        self._initial.add_basis(basis)
+    
+    def _rotate_basis(self, rotation: np.ndarray):
+        block_rotation = np.zeros((2*len(self._upper), 2*len(self._upper)))
+        block_rotation[np.ix_(self._upper, self._upper)] = rotation
+        block_rotation[np.ix_(self._lower, self._lower)] = rotation
+        self._residual.rotate_basis(block_rotation)
+        self._initial.rotate_basis(rotation)
+    
+    def residual_norms(self, mu: Mu, u: np.ndarray) -> np.ndarray:
+        r"""
+        Dual norms :math:`\|r_k(\mu)\|_{W'}`, :math:`k = 0, \ldots, K-1`.
+        
+        Args:
+            mu:
+                Parameter value :math:`\mu`.
+            u:
+                Reduced coefficients :math:`(u_{N,0}, \ldots, u_{N,K})` of shape ``(N, K+1)``.
+        """
+        self.assemble()
+        if not self._upper:
+            return self._residual(mu)
+        x = np.zeros((2*len(self._upper), u.shape[1] - 1))
+        x[self._upper] = u[:, 1:]
+        x[self._lower] = u[:, :-1]
+        return self._residual(mu, x)
+    
+    def initial_error(self, mu: Mu, u: np.ndarray) -> float:
+        r"""
+        Error :math:`\|u_0(\mu) - W u_{N,0}\|_W` of the initial value, for the reduced coefficients ``u`` of shape ``(N, K+1)``.
+        """
+        self.assemble()
+        return self._initial(mu, u[:, 0] if self._upper else None)

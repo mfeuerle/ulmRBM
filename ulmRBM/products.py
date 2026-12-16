@@ -496,7 +496,7 @@ class OperatorInnerProduct(RestrictedInnerProduct[Mu]):
     Represents the inner product :math:`(u, v)_U = (Bu, Bv)_V` where :math:`B` is an
     operator and :math:`(\cdot, \cdot)_V` is an inner product on the range of :math:`B`.
     
-    This is implemented as a :class:`RestrictedInnerProduct` with basis :math:`B`, but the inverse inner product is computed via :math:`(u, v)_{U^{-1}} = u^T B^{-T} V^{-1} B^{-1} v` instead of :math:`u^T (B^TVB)^{-1} v`. This is usefull, if the inner product :math:`V` is expensive to compute, but :math:`V^{-1}` is cheap, e.g. if :math:`V` is a :class:`InverseInnerProduct`.
+    This is implemented as a :class:`RestrictedInnerProduct` with basis :math:`B`, but the inverse inner product is computed via :math:`(u, v)_{U^{-1}} = u^T B^{-1} V^{-1} B^{-T} v` instead of :math:`u^T (B^TVB)^{-1} v`. This is useful, if the inner product :math:`V` is expensive to compute, but :math:`V^{-1}` is cheap, e.g. if :math:`V` is a :class:`InverseInnerProduct`.
     """
     
     def __init__(self, 
@@ -541,7 +541,7 @@ class _InverseOperatorInnerProduct(InverseInnerProduct[Mu]):
         
     def riesz(self, mu: Mu, u: Vector) -> Vector:
         B = self._ip._basis(mu)
-        Binv_u = self.solver(B.T, u)
+        Binv_u = self.solver(B, u, transpose=True)
         Vinv = self._ip._ip._inverse
         Vinv_Binv_u = Vinv.riesz(mu, Binv_u)
         return self.solver(B, Vinv_Binv_u)
@@ -549,9 +549,9 @@ class _InverseOperatorInnerProduct(InverseInnerProduct[Mu]):
     def inner(self, mu: Mu, u: Vector, v: Vector = None) -> np.ndarray | float:
         B = self._ip._basis(mu)
         Vinv = self._ip._ip._inverse
-        Binv_u = self.solver(B.T, u)
+        Binv_u = self.solver(B, u, transpose=True)
         if v is not None:
-            Binv_v = self.solver(B.T, v)
+            Binv_v = self.solver(B, v, transpose=True)
             return Vinv.inner(mu, Binv_u, Binv_v)
         return Vinv.inner(mu, Binv_u)
     

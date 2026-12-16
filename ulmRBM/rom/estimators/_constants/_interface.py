@@ -1,5 +1,5 @@
 """
-Interfaces for stability and continuity estimators for parametric operator constants.
+Interfaces for estimators of stability and continuity constants.
 """
 
 from __future__ import annotations
@@ -19,31 +19,26 @@ import numpy as np
 from ulmRBM.core import Mu
 from ulmRBM.fom import ParametricOperator
 
-class ConstantEstimator(Generic[Mu]):
+from .._enrichable import _Enrichable
+
+class ConstantEstimator(_Enrichable[Mu]):
     r"""
     Base class for estimating stability and continuity constants of a `ParametricOperator`.
     
     For a parameter :math:`\mu`, let :math:`\sigma(\mu)` be the parameter-dependent constant of the operator (stability or continuity constant). Then, the constant estimator provides an estimate :math:`\hat\sigma(\mu) \approx \sigma(\mu)`.
 
     The estimator can be used with an offline/online workflow. During the
-    offline stage, :meth:`update` is called for selected training parameters
+    offline stage, :meth:`enrich` is called for selected training parameters
     :math:`\mu` for which subclasses might precompute expensive operations. During
     the online stage, :meth:`__call__` evaluates the estimator :math:`\hat\sigma(\mu)`
     for new parameter value using only the stored data.
 
-    Subclasses implement the actual bound logic by defining :meth:`__call__`, ``_initialize`` and ``_update``.
+    Subclasses implement the actual bound logic by defining :meth:`__call__`, and if needed the offline computations in ``_initialize`` (before the first sample) and ``_enrich`` (for each new sample). Samples already used are skipped by :meth:`enrich`.
     """
-    
-    B: ParametricOperator[Mu]
-    """The operator for which the constant is estimated."""
-    
-    n: int
-    """Number of offline samples used for the estimator."""
-    
-    _initialized: bool = False
     
     @property
     def B(self) -> ParametricOperator[Mu]:
+        r"""The operator for which the constant is estimated."""
         return self._B
     
     def __init__(self, B: ParametricOperator[Mu]):
@@ -52,28 +47,7 @@ class ConstantEstimator(Generic[Mu]):
             B:
                 Operator for which to estimate the constant.
         """
-        self._B = B
-        self.n = 0
-    
-    def update(self, mu: Mu):
-        r"""
-        Update the estimator with one offline sample.
-
-        Args:
-            mu:
-                Parameter value :math:`\mu` used to enrich the offline data set.
-        """
-        if not self._initialized:
-            self._initialize()
-            self._initialized = True
-        self.n += 1
-        self._update(mu)
-        
-    def _initialize(self):
-        pass
-        
-    def _update(self, mu: Mu):
-        pass
+        self._B: ParametricOperator[Mu] = B
     
     @abstractmethod
     def __call__(self, mu: Mu) -> float:
@@ -104,12 +78,7 @@ class StabilityEstimator(ConstantEstimator[Mu]):
         \frac{\sup_{v \in V \setminus \{0\}} |\langle B(\mu)u, v \rangle_{V'\times V}|}
         {\|u\|_U\,\|v\|_V}.
 
-    For Galerkin problems, where :math:`U = V`, this reduces to the coercivity
-    constant 
-    
-    .. math::
-        \sigma(\mu) = \inf_{u \in U \setminus \{0\}}
-        \frac{|\langle B(\mu)u, u \rangle_{U'\times U}|}{\|u\|_U^2}.
+    For Galerkin operators flagged ``coercive``, it is the coercivity constant instead, see `ParametricGalerkinOperator`.
 
     Subclasses only need to implement :meth:`lower_bound`; the default
     :meth:`__call__` returns that lower bound.
@@ -182,7 +151,7 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
     .. math::
         \sigma_{\text{LB}}(\mu) \leq \sigma(\mu) \leq \sigma_{\text{UB}}(\mu).
         
-    This allows to quantify the approximation quality of the estimator via
+    The gap between both bounds quantifies the approximation quality of the estimator, see :meth:`gap`:
     
     .. math::
         \|\sigma(\mu) - \hat\sigma(\mu)\| \leq \|\sigma_{\text{UB}}(\mu) - \sigma_{\text{LB}}(\mu)\|.
@@ -223,16 +192,16 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
         """
         ...
 
-    def error_bound(self, mu: Mu, rel: bool = True, abs: bool = False) -> float | tuple[float, float]:
+    def gap(self, mu: Mu, rel: bool = True, abs: bool = False) -> float | tuple[float, float]:
         r"""
-        Error bound for the approximation of the constant :math:`\sigma(\mu)`.
+        Gap between the upper and lower bound of the constant :math:`\sigma(\mu)`, which bounds the error of the estimate :math:`\hat\sigma(\mu)`.
 
-        Absolute error bound:
+        Absolute gap:
         
         .. math::
             \|\sigma(\mu) - \hat\sigma(\mu)\| \leq \|\sigma_{\text{UB}}(\mu) - \sigma_{\text{LB}}(\mu)\|.
         
-        Relative error bound:
+        Relative gap:
         
         .. math::
             \frac{\|\sigma(\mu) - \hat\sigma(\mu)\|}{\|\sigma(\mu)\|} \leq \frac{\|\sigma_{\text{UB}}(\mu) - \sigma_{\text{LB}}(\mu)\|}{\|\sigma_{\text{LB}}(\mu)\|}.
@@ -241,12 +210,12 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
             mu:
                 Parameter value :math:`\mu`.
             rel:
-                If ``True``, return a bound on the relative error.
+                If ``True``, return the relative gap.
             abs:
-                If ``True``, return a bound on the absolute error.
+                If ``True``, return the absolute gap.
 
         Returns:
-            Either the relative error bound, the absolute error bound, or a tuple with the first being the relative error bound and the second being the absolute error bound, depending on the flags.
+            Either the relative gap, the absolute gap, or a tuple with the first being the relative and the second being the absolute gap, depending on the flags.
         """
         lb = self.lower_bound(mu)
         ub = self.upper_bound(mu)
@@ -257,6 +226,3 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
         if rel and abs: return rel_err, abs_err
         if rel: return rel_err
         if abs: return abs_err
-    
-
-

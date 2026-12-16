@@ -1,5 +1,5 @@
-"""
-Reduced-Order Model (ROM) classes.
+r"""
+Reduced-Order Model (ROM) classes. Their error estimators are collected in `ulmRBM.rom.estimators`.
 
 Reduced-Order Models
 --------------------
@@ -18,65 +18,26 @@ Time-Stepping Reduced-Order Models
     
     StationaryTimeSteppingGalerkinROM
 
-Constant Estimators
--------------------
-
-Interface
-~~~~~~~~~
-.. autosummary::
-    :toctree: generated/
-     
-    ConstantEstimator
-    StabilityEstimator
-    ContinuityEstimator
-    EfficientConstantEstimator
-    
-Algorithms
-~~~~~~~~~~
-Setting up any `EfficientConstantEstimator`
-
+Subpackages
+-----------
 .. autosummary::
     :toctree: generated/
     
-    greedy_constant_estimator
+    estimators
 
-     
-Exact Estimators
-~~~~~~~~~~~~~~~~
-In general not online-efficient but usefull if the exact stability or continuity constant of the `ParametricOperator` can be evaluated fast via custom functions (e.g. if the constants are known analytically).
-
+Warnings
+--------
 .. autosummary::
     :toctree: generated/
     
-    ExactStability
-    ExactContinuity
-    
-Min/Max-Theta Estimators
-~~~~~~~~~~~~~~~~~~~~~~~~
-Online-efficient estimatators, under additional assumptions on the system matrices.
-
-.. autosummary::
-    :toctree: generated/
-    
-    ThetaStability
-    ThetaContinuity
-    
-Successive Constraint Method (SCM)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Online-efficient estimatators.
-
-.. autosummary::
-    :toctree: generated/
-    
-    SCMStability
-    SCMContinuity
+    OnlineEfficiencyWarning
 """
 
-from ._constants import *
-from ._rom import *
-from ._timestepping import *
+from ._models import *
+from ._utils import *
 
 _submodules = [
+    'estimators',
 ]
 
 import importlib as _importlib
