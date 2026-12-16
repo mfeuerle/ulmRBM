@@ -45,7 +45,7 @@ def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., flo
     return next(iter(bounds.values())) if len(bounds) == 1 else bounds
 
 
-def _connect_estimator(model, estimator: ErrorEstimator[Mu] | None, name: str, kind: type) -> ErrorEstimator[Mu] | None:
+def _connect_estimator(model: _ResidualProvider[Mu], estimator: ErrorEstimator[Mu] | None, name: str, kind: type) -> ErrorEstimator[Mu] | None:
     r"""Connect ``estimator`` to ``model`` after checking that it is of the given ``kind``, see `ErrorEstimator.rom`. Returns the estimator, ``None`` if it is ``None``."""
     if estimator is None:
         return None

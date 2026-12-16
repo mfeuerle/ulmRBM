@@ -60,7 +60,7 @@ class DualNormBound(_BasisFollower[Mu], _Enrichable[Mu]):
         r"""The full-order model."""
         return self._fom
     
-    def __call__(self, mu: Mu, v) -> float | np.ndarray:
+    def __call__(self, mu: Mu, v: Vector | int) -> float | np.ndarray:
         r"""
         Upper bound, a float for a single output and an array of shape ``(p,)`` for ``p`` outputs.
         

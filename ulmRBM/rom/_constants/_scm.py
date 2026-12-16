@@ -17,7 +17,7 @@ from scipy.optimize import linprog
 from scipy.linalg import eigh
 from scipy.sparse.linalg import eigsh, LinearOperator, aslinearoperator, onenormest
 
-from ulmRBM.core import Mu, NO_MU
+from ulmRBM.core import Mu, NO_MU, Matrix
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 from ulmRBM.products import OperatorInnerProduct
 
@@ -47,7 +47,7 @@ def _start_vector(mu: Mu, mus: list[Mu], W: np.ndarray, dist: Callable[[Mu, list
     return W[:, _nearest_neighbors(mu, mus, 1, dist)[0]]
 
 
-def _extreme_eigenpairs(A, M, Minv, method: str, eigsh_options: dict, semidefinite: bool = False) -> tuple[np.ndarray, np.ndarray]:
+def _extreme_eigenpairs(A: Matrix | LinearOperator, M: Matrix | LinearOperator, Minv: Matrix | LinearOperator, method: str, eigsh_options: dict, semidefinite: bool = False) -> tuple[np.ndarray, np.ndarray]:
     r"""Smallest and largest eigenvalue of :math:`Av = \lambda Mv` and the corresponding eigenvectors.
     
     Args:
@@ -263,7 +263,7 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
                 (lower[p,p], upper[p,p]), W = self._eigenpairs(A, (p, p))
                 vectors.append(W)
                 for q in range(p):
-                    def matmul(v):
+                    def matmul(v: np.ndarray) -> np.ndarray:
                         val  = self.B.B.data[p].T @ self.B.V.dual.riesz(NO_MU, self.B.B.data[q] @ v)
                         val += self.B.B.data[q].T @ self.B.V.dual.riesz(NO_MU, self.B.B.data[p] @ v)
                         return val
@@ -275,7 +275,7 @@ class _SCMBase(EfficientConstantEstimator[Mu]):
         return np.hstack([lower.reshape(-1,1), upper.reshape(-1,1)]), np.hstack(vectors)
         
         
-    def _eigenpairs(self, A, pq) -> tuple[np.ndarray, np.ndarray]:
+    def _eigenpairs(self, A: Matrix | LinearOperator, pq: tuple[int, ...]) -> tuple[np.ndarray, np.ndarray]:
         r"""Solves the eigenvalue problem :math:`Av = \lambda Uv` and returns the smallest and largest eigenvalue and the corresponding eigenvectors (as columns). There are no eigenvectors if the eigenvalues are only estimated or given by a custom function.
         
         Args:

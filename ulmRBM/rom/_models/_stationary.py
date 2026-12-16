@@ -27,7 +27,7 @@ from .._estimators import StateEstimator, OutputEstimator, PrimalDualOutputEstim
 from ._common import _ResidualProvider, _bounds, _connect_estimator
 
 
-def _primal_dual_pair(value, message: str) -> list:
+def _primal_dual_pair(value: object | list | tuple, message: str) -> list:
     r"""Return ``[primal, dual]`` for a list of two values, otherwise use the single ``value`` for both."""
     if isinstance(value, (list, tuple)):
         if len(value) != 2:
@@ -480,7 +480,7 @@ class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
         trial2test = lambda basis: wrap_affinelinear(basis)
         ROM.__init__(self, fom, state, output, trial2test, solver)
         
-    def _mark_for_assembly(self, U = False, V = False):
+    def _mark_for_assembly(self, U: bool = False, V: bool = False):
         super()._mark_for_assembly(U, U)
 
     def add_basis(self, basis: AffineLinear[Mu, Vector] | Vector):
