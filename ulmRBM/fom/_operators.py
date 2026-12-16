@@ -144,7 +144,7 @@ class ParametricOperator(Generic[Mu]):
         return f"<{self.__class__.__name__} of shape {shape}>"
     
     
-    def stability(self, mu: Mu, eigenvector: bool = False) -> float:
+    def stability(self, mu: Mu, eigenvector: bool = False, v0: Vector = None) -> float:
         r"""
         Compute the stability constant at parameter value :math:`\mu`, i.e. the inf-sup constant
         
@@ -158,13 +158,16 @@ class ParametricOperator(Generic[Mu]):
                 Parameter value at which to compute the stability constant.
             eigenvector:
                 Whether to return the corresponding eigenvector of the underlying eigenvalue problem defining the stability constant.
+            v0:
+                Optional start vector for the iterative eigenvalue solver, e.g. the eigenvector of a nearby parameter. Ignored if a start vector is set in ``op._eigsh_options_stability`` or if the constant is not computed iteratively.
                 
         Returns:
             Stability constant :math:`\beta(\mu) > 0`.
         """
-        return self._constant(mu, eigenvector, 'stability', self._stability_method, self._eigsh_options_stability, largest=False)
+        options = _set_start_vector(self._eigsh_options_stability, v0)
+        return self._constant(mu, eigenvector, 'stability', self._stability_method, options, largest=False)
         
-    def continuity(self, mu: Mu, eigenvector: bool = False) -> float:
+    def continuity(self, mu: Mu, eigenvector: bool = False, v0: Vector = None) -> float:
         r"""
         Compute the continuity constant at parameter value :math:`\mu`.
         
@@ -178,11 +181,14 @@ class ParametricOperator(Generic[Mu]):
                 Parameter value at which to compute the continuity constant.
             eigenvector:
                 Whether to also return the corresponding eigenvector of the underlying eigenvalue problem defining the continuity constant.
+            v0:
+                Optional start vector for the iterative eigenvalue solver, e.g. the eigenvector of a nearby parameter. Ignored if a start vector is set in ``op._eigsh_options_continuity`` or if the constant is not computed iteratively.
                 
         Returns:
             Continuity constant :math:`\gamma(\mu) < \infty`.
         """
-        return self._constant(mu, eigenvector, 'continuity', self._continuity_method, self._eigsh_options_continuity, largest=True)
+        options = _set_start_vector(self._eigsh_options_continuity, v0)
+        return self._constant(mu, eigenvector, 'continuity', self._continuity_method, options, largest=True)
     
     def _constant(self, mu: Mu, eigenvector: bool, constant: str, method, eigsh_options: dict, largest: bool):
         r"""Evaluate ``constant`` (``'stability'`` or ``'continuity'``), given by the smallest (``largest=False``) or largest eigenvalue of its eigenvalue problem, according to ``method`` (see the ``stability`` argument of `__init__`)."""
@@ -363,6 +369,13 @@ def _wrap_constant_option(option, name: str):
             raise ValueError(f"Invalid value for '{name}' parameter. Expected 'direct', 'iterative', 'estimate' or a callable.")
         return option
     return wrap_scalar(option)
+
+
+def _set_start_vector(eigsh_options: dict, v0: Vector | None) -> dict:
+    r"""Return ``eigsh_options`` with the start vector ``v0``, unless they already contain one."""
+    if v0 is None or eigsh_options.get('v0') is not None:
+        return eigsh_options
+    return eigsh_options | {'v0': v0}
 
 
 class _EigenProblem(NamedTuple):

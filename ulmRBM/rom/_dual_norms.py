@@ -1,0 +1,161 @@
+r"""
+Upper bounds of the dual norm used by output error estimators.
+"""
+
+from __future__ import annotations
+
+__all__ = [
+    'DualNormBound',
+    'StabilityDualNorm',
+    'ExactDualNorm',
+]
+
+from abc import abstractmethod
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from ulmRBM.core import Mu, Vector
+from ulmRBM.products import OperatorInnerProduct
+
+from ._following import _BasisFollower
+from ._enrichable import _Enrichable
+from ._norms import _NormEvaluator, _FullNormEvaluator, _AffineNormEvaluator
+from ._utils import _quotient, OnlineEfficiencyWarning
+
+if TYPE_CHECKING:
+    from ulmRBM.fom import FOM
+    from ulmRBM.rom import StabilityEstimator
+
+
+class DualNormBound(_BasisFollower[Mu], _Enrichable[Mu]):
+    r"""
+    Base class for upper bounds of
+    
+    .. math::
+        \|B(\mu)^{-*} l(\mu) - W v\|_V
+    
+    with the operator :math:`B(\mu)` and output functional :math:`l(\mu)` of a full-order model, a basis :math:`W` and coefficients :math:`v`.
+    
+    **Usage.** The basis :math:`W` starts empty and is controlled by :meth:`add_basis`, :meth:`rotate_basis` and :meth:`reset_basis`, usually following a basis of a reduced-order model. For a bound ``dual_norm``, ``dual_norm(mu, v)`` evaluates the bound for the coefficients :math:`v`, and ``dual_norm(mu, 0)`` the bound of :math:`\|B(\mu)^{-*} l(\mu)\|_V`. For several outputs, i.e. :math:`l(\mu) \in \mathbb{R}^{n \times p}`, it is evaluated for each output.
+    
+    **Online efficiency.** It holds :math:`B(\mu)^{-*} l(\mu) - W v = B(\mu)^{-*} (l(\mu) - B(\mu)^* W v)`. Subclasses bound this with norms of :math:`l(\mu) - B(\mu)^* W v`, e.g. :math:`\|l(\mu) - B(\mu)^* W v\|_{U'} / \sigma_{\text{LB}}(\mu)`. As this expression is affine in :math:`\mu`, its norms can be evaluated online-efficiently for parameter-independent inner products, from the inner products of the affine terms, precomputed for the current basis.
+    
+    Subclasses implement ``_bound`` and process the basis :math:`W` in ``_reset_basis``, ``_add_basis`` and ``_rotate_basis``.
+    """
+    
+    def __init__(self, fom: FOM[Mu]):
+        r"""
+        Args:
+            fom:
+                Full-order model, needs an output functional ``fom.l``.
+        """
+        if getattr(fom, 'l', None) is None:
+            raise ValueError("The full-order model has no output functional.")
+        self._fom: FOM[Mu] = fom
+        super().__init__()
+    
+    @property
+    def fom(self) -> FOM[Mu]:
+        r"""The full-order model."""
+        return self._fom
+    
+    def __call__(self, mu: Mu, v: Vector | int) -> float | np.ndarray:
+        r"""
+        Upper bound, a float for a single output and an array of shape ``(p,)`` for ``p`` outputs.
+        
+        Args:
+            mu:
+                Parameter value :math:`\mu`.
+            v:
+                ``0``, or coefficients :math:`v` of shape ``(N,)``, or ``(N, p)`` for ``p`` outputs, where :math:`N` is the number of columns of :math:`W`.
+        """
+        if isinstance(v, str):
+            raise ValueError(f"Invalid value v={v!r}, expected 0 or an array of coefficients.")
+        if np.isscalar(v) and v == 0:
+            x = None
+        else:
+            x = np.asarray(v)
+            if x.shape[0] != self._basis_size:
+                raise ValueError(f"v has {x.shape[0]} coefficients, but the basis W has {self._basis_size} columns.")
+        self.assemble()
+        return self._bound(mu, x)
+    
+    @abstractmethod
+    def _bound(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
+        r"""Upper bound for the coefficients ``x`` (``None`` for :math:`v = 0`), with the data of the current basis."""
+        ...
+
+
+class StabilityDualNorm(DualNormBound[Mu]):
+    r"""
+    Upper bound
+    
+    .. math::
+        \|B(\mu)^{-*} l(\mu) - W v\|_V \leq \frac{\|l(\mu) - B(\mu)^* W v\|_{U'}}{\sigma_{\text{LB}}(\mu)},
+    
+    with a lower bound :math:`\sigma_{\text{LB}}(\mu)` of the stability constant, see `StabilityEstimator`. If :math:`\sigma_{\text{LB}}(\mu) = 0`, the bound is infinite.
+    
+    The dual norm in :math:`U'` is evaluated online-efficiently if the inner product of the trial space :math:`U` is parameter-independent, otherwise in the full dimension.
+    """
+    
+    def __init__(self, stability: StabilityEstimator[Mu]):
+        r"""
+        Args:
+            stability:
+                Estimator for the stability constant of a full-order model with output functional.
+        """
+        super().__init__(stability.B)
+        fom = stability.B
+        if fom.U.is_parametric:
+            OnlineEfficiencyWarning.issue("StabilityDualNorm", "the trial space inner product is parameter-dependent, so the dual norm is evaluated in the full dimension")
+        evaluator = _FullNormEvaluator if fom.U.is_parametric else _AffineNormEvaluator
+        self._norm: _NormEvaluator[Mu] = evaluator(fom.U.dual, fom.l, fom.B.T)
+        r"""Evaluator of :math:`\|l(\mu) - B(\mu)^* W v\|_{U'}`."""
+        self._stability: StabilityEstimator[Mu] = stability
+        r"""Estimator for the stability constant."""
+    
+    def _reset_basis(self):
+        self._norm.reset_basis()
+    
+    def _add_basis(self, basis: Vector):
+        self._norm.add_basis(basis)
+    
+    def _rotate_basis(self, rotation: np.ndarray):
+        self._norm.rotate_basis(rotation)
+    
+    def _enrich(self, mu: Mu):
+        self._stability.enrich(mu)
+    
+    def _bound(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
+        return _quotient(self._norm(mu, x), self._stability.lower_bound(mu), np.inf)
+
+
+class ExactDualNorm(DualNormBound[Mu]):
+    r"""
+    The exact value of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, computed in each evaluation with a solve with :math:`B(\mu)^*` by the solver of the full-order model. Not online-efficient, mainly a reference.
+    """
+    
+    def __init__(self, fom: FOM[Mu]):
+        r"""
+        Args:
+            fom:
+                Full-order model, needs an output functional ``fom.l``.
+        """
+        super().__init__(fom)
+        OnlineEfficiencyWarning.issue("ExactDualNorm", "it solves a full-order system in each evaluation")
+        ip = OperatorInnerProduct(fom.B, fom.V.dual, fom.solver).dual 
+        self._norm: _NormEvaluator[Mu] = _FullNormEvaluator(ip, fom.l, fom.B.T)
+        r"""Evaluator of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`."""
+    
+    def _reset_basis(self):
+        self._norm.reset_basis()
+    
+    def _add_basis(self, basis: Vector):
+        self._norm.add_basis(basis)
+    
+    def _rotate_basis(self, rotation: np.ndarray):
+        self._norm.rotate_basis(rotation)
+    
+    def _bound(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
+        return self._norm(mu, x)

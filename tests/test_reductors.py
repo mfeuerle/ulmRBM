@@ -8,9 +8,11 @@ import numpy as np
 import pytest
 
 from ulmRBM.fom import GalerkinFOM, FOM, PrimalDualFOM, PrimalDualGalerkinFOM
-from ulmRBM.rom import GalerkinROM, ROM, PrimalDualGalerkinROM, StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity, StabilityOutput
+from ulmRBM.rom import (GalerkinROM, ROM, PrimalDualGalerkinROM, StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity,
+                        ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm,
+                        ResidualTimeSteppingStateEstimator)
 from ulmRBM.reductors import greedy_rbm, pod_rbm, pod_greedy_rbm, primaldual_greedy_rbm
-from ulmRBM.affine import wrap_affinelinear
+from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import EuclideanInnerProduct
 from tests.problems import StationaryProblem, HeatProblem, parameter_grid
@@ -24,17 +26,21 @@ def problem(request):
     return StationaryProblem(n=12, galerkin=request.param)
 
 
-def make_rom(problem, fom_class=None, rom_class=None):
-    kwargs = dict(l=problem.l, stability='direct', continuity='direct', solver=DirectSolver())
+def make_rom(problem, fom_class=None, rom_class=None, stability_class=ExactStability, l=None):
+    """Reduced model with state and output estimator (and dual state estimator for primal-dual models), all sharing one stability estimator."""
+    kwargs = dict(l=problem.l if l is None else l, stability='direct', continuity='direct', solver=DirectSolver())
     if problem.galerkin:
         fom = (fom_class or GalerkinFOM)(problem.B, problem.f, problem.U, coercive=True, **kwargs)
         rom_class = rom_class or GalerkinROM
     else:
         fom = (fom_class or FOM)(problem.B, problem.f, problem.U, problem.V, **kwargs)
         rom_class = rom_class or ROM
-    estimators = dict(stability=ExactStability(fom), continuity=ExactContinuity(fom))
-    if not isinstance(fom, PrimalDualFOM):
-        estimators['output'] = StabilityOutput(fom)
+    stability, continuity = stability_class(fom), ExactContinuity(fom)
+    estimators = dict(state=ResidualStateEstimator(stability, continuity))
+    if isinstance(fom, PrimalDualFOM):
+        estimators.update(output=PrimalDualResidualOutputEstimator(StabilityDualNorm(stability)), dual_state=ResidualStateEstimator(stability, continuity))
+    else:
+        estimators.update(output=ResidualOutputEstimator(StabilityDualNorm(stability)))
     return rom_class(fom, **estimators)
 
 
@@ -54,6 +60,15 @@ class TestGreedy:
         else:
             measure = rom.error if strong else rom.error_bound
         assert max(measure(mu) for mu in TRAIN) < tol
+
+    @pytest.mark.parametrize("strong", [False, True], ids=['weak', 'strong'])
+    def test_several_outputs(self, problem, strong):
+        """For several outputs, the greedy uses the maximum over the outputs."""
+        l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        rom, tol = make_rom(problem, l=l2), 1e-3
+        flag, err, _ = greedy_rbm(rom, TRAIN, N=problem.n, tol=tol, strong=strong, use_output=True, display=False)
+        measure = rom.output_error if strong else rom.output_error_bound
+        assert flag == 0 and max(np.max(measure(mu)) for mu in TRAIN) < tol
 
     def test_errors_decrease(self, problem):
         rom = make_rom(problem)
@@ -102,8 +117,7 @@ class TestGreedy:
             def lower_bound(self, mu):
                 return 0.0 if np.allclose(mu, TRAIN[5]) else super().lower_bound(mu)
 
-        rom = make_rom(problem)
-        rom._stability_estimator = VanishingStability(rom.fom)
+        rom = make_rom(problem, stability_class=VanishingStability)
         _, _, idx = greedy_rbm(rom, TRAIN, N=2, tol=0.0, display=False)
         assert idx[1] == 5
 
@@ -115,8 +129,7 @@ class TestGreedy:
         selected = set()
         np.random.seed(0)
         for _ in range(20):
-            rom = make_rom(problem)
-            rom._stability_estimator = VanishingStability(rom.fom)
+            rom = make_rom(problem, stability_class=VanishingStability)
             selected.add(greedy_rbm(rom, TRAIN, N=2, tol=0.0, display=False)[2][1])
         assert selected == {4, 5}
 
@@ -188,7 +201,7 @@ class TestPODGreedy:
     @pytest.fixture
     def rom(self, heat):
         fom = build_fom(heat, 'implicit_euler', l=wrap_affinelinear(heat.l_vec))
-        return StationaryTimeSteppingGalerkinROM(fom, ExactStability(fom.LI), ExactContinuity(fom.LE), residual='full')
+        return StationaryTimeSteppingGalerkinROM(fom, ResidualTimeSteppingStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE)))
 
     @pytest.mark.parametrize("strong", [False, True], ids=['weak', 'strong'])
     @pytest.mark.parametrize("eig", ['direct', 'iterative'])
@@ -225,11 +238,20 @@ class TestPrimalDualGreedy:
         assert max(measure(mu) for mu in TRAIN) < tol
         assert rom.shape[1] == rom.dual.shape[1]
 
+    @pytest.mark.parametrize("strong", [False, True], ids=['weak', 'strong'])
+    def test_several_outputs(self, strong):
+        problem = StationaryProblem(n=12)
+        l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        rom, tol = make_rom(problem, PrimalDualGalerkinFOM, PrimalDualGalerkinROM, l=l2), 1e-6
+        flag, (err_out, _, _), _ = primaldual_greedy_rbm(rom, TRAIN, N=12, tol=tol, strong=strong, display=False)
+        measure = rom.output_error if strong else rom.output_error_bound
+        assert flag == 0 and max(np.max(measure(mu)) for mu in TRAIN) < tol
+
     def test_output_bound_better_than_primal_bound(self, rom):
         """The primal-dual output bound decays like the product of primal and dual residual."""
         primaldual_greedy_rbm(rom, TRAIN, N=3, tol=0.0, display=False)
         mu = TRAIN[7]
-        primal_only = rom._residual_evaluator.dual_norm(mu, rom.solve(mu)) * np.linalg.norm(rom.fom.l(mu)) / rom._stability_estimator(mu)
+        primal_only = rom._residual(mu, rom.solve(mu)) * np.linalg.norm(rom.fom.l(mu)) / ExactStability(rom.fom)(mu)
         assert rom.output_error_bound(mu) < primal_only
 
     def test_single_iteration_with_display(self, rom, capsys):
@@ -247,7 +269,7 @@ class TestPrimalDualGreedy:
 def _heat_rom():
     heat = HeatProblem(n=10, K=10)
     fom = build_fom(heat, 'implicit_euler', l=wrap_affinelinear(heat.l_vec))
-    return StationaryTimeSteppingGalerkinROM(fom, ExactStability(fom.LI), ExactContinuity(fom.LE), residual='full')
+    return StationaryTimeSteppingGalerkinROM(fom, ResidualTimeSteppingStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE)))
 
 
 @pytest.mark.parametrize("strong", [False, True], ids=['weak', 'strong'])
@@ -263,47 +285,43 @@ def test_display_false_prints_nothing(reductor, strong, capsys):
     assert capsys.readouterr().out == ""
 
 
-def _record_updates(rom):
-    """Replace ``rom.update_estimators`` by a spy recording the selected estimators of each call."""
-    calls, update = [], rom.update_estimators
+def _record_enrichments(rom):
+    """Replace ``rom.enrich_estimators`` by a spy recording the selected estimators of each call."""
+    calls, enrich = [], rom.enrich_estimators
 
     def spy(mu, **flags):
         calls.append({k for k, v in flags.items() if v})
-        update(mu, **flags)
+        enrich(mu, **flags)
 
-    rom.update_estimators = spy
+    rom.enrich_estimators = spy
     return calls
 
 
-class TestEstimatorUpdates:
+class TestEstimatorEnrichment:
 
-    @pytest.mark.parametrize("flags", [dict(), dict(update_stability=True), dict(update_continuity=True),
-                                       dict(update_output=True), dict(update_stability=True, update_output=True)])
+    @pytest.mark.parametrize("flags", [dict(), dict(enrich_state=True), dict(enrich_output=True), dict(enrich_state=True, enrich_output=True)])
     def test_greedy_flags(self, flags):
         rom = make_rom(StationaryProblem())
-        calls = _record_updates(rom)
+        calls = _record_enrichments(rom)
         greedy_rbm(rom, TRAIN, N=2, tol=0.0, display=False, **flags)
-        expected = {k.removeprefix('update_') for k in flags}
+        expected = {k.removeprefix('enrich_') for k in flags}
         assert calls == ([expected] * 2 if expected else [])
 
-    def test_greedy_shared_stability_updated_once(self):
+    def test_greedy_shared_stability_enriched_once(self):
         rom = make_rom(StationaryProblem())
-        assert rom._output_estimator.stability is rom._stability_estimator
-        greedy_rbm(rom, TRAIN, N=3, tol=0.0, update_stability=True, update_output=True, display=False)
-        assert rom._stability_estimator.n == 3 and rom._continuity_estimator.n == 0
+        greedy_rbm(rom, TRAIN, N=3, tol=0.0, enrich_state=True, enrich_output=True, display=False)
+        assert rom._state._stability.num_samples == 3 and rom._state._continuity.num_samples == 3
 
-    @pytest.mark.parametrize("flags", [dict(update_LI_stability=True), dict(update_LE_continuity=True),
-                                       dict(update_LI_stability=True, update_LE_continuity=True)])
-    def test_pod_greedy_flags(self, flags):
+    @pytest.mark.parametrize("enrich", [False, True])
+    def test_pod_greedy_flags(self, enrich):
         rom = _heat_rom()
-        calls = _record_updates(rom)
-        pod_greedy_rbm(rom, np.linspace(0.5, 2, 4), N=2, tol=0.0, display=False, **flags)
-        assert calls == [{k.removeprefix('update_') for k in flags}] * 2
-        assert rom._LI_stability_estimator.n == 2 * ('update_LI_stability' in flags)
-        assert rom._LE_continuity_estimator.n == 2 * ('update_LE_continuity' in flags)
+        calls = _record_enrichments(rom)
+        pod_greedy_rbm(rom, np.linspace(0.5, 2, 4), N=2, tol=0.0, display=False, enrich_state=enrich)
+        assert calls == ([{'state'}] * 2 if enrich else [])
+        assert rom._state._stability.num_samples == rom._state._continuity.num_samples == 2 * enrich
 
     def test_primaldual_greedy_flags(self):
         rom = make_rom(StationaryProblem(), PrimalDualGalerkinFOM, PrimalDualGalerkinROM)
-        primaldual_greedy_rbm(rom, TRAIN, N=2, tol=0.0, update_stability=True, display=False)
-        assert rom._stability_estimator.n == 4  # primal and dual enrichment share the estimator
-        assert rom._continuity_estimator.n == 0
+        primal, dual = _record_enrichments(rom), _record_enrichments(rom.dual)
+        primaldual_greedy_rbm(rom, TRAIN, N=2, tol=0.0, enrich_state=True, enrich_output=True, display=False)
+        assert primal == [{'state', 'output'}] * 2 and dual == [{'state'}] * 2

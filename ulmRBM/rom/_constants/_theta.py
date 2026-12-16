@@ -36,7 +36,7 @@ class _ThetaBase(EfficientConstantEstimator[Mu]):
     .. math::
         \sigma(\tilde\mu)\min_{p,q=1,\ldots,Q,\ p\leq q} \sqrt{\frac{\theta_p(\mu)\theta_q(\mu)}{\theta_p(\tilde\mu)\theta_q(\tilde\mu)}} =: \sigma_{\text{LB}}(\mu) \leq \sigma(\mu) \leq \sigma_{\text{UB}}(\mu) := \sigma(\tilde\mu)\max_{p,q=1,\ldots,Q,\ p\leq q} \sqrt{\frac{\theta_p(\mu)\theta_q(\mu)}{\theta_p(\tilde\mu)\theta_q(\tilde\mu)}}.
         
-    To enhance the quality of the bounds, one precomputes :math:`\sigma(\tilde\mu)` for several parameters :math:`\tilde\mu` using :meth:`update` and takes the largest lower bound and the smallest upper bound over these precomputed parameters :math:`\tilde\mu`. 
+    To enhance the quality of the bounds, one precomputes :math:`\sigma(\tilde\mu)` for several parameters :math:`\tilde\mu` using :meth:`enrich` and takes the largest lower bound and the smallest upper bound over these precomputed parameters :math:`\tilde\mu`. 
         
     These bounds only hold, if the operator :math:`B(\mu)` is affine semi-definite, i.e. if for Galerkin problems it holds for each :math:`q=1,\ldots,Q` that :math:`\theta_q(\mu) > 0` for all :math:`\mu` and :math:`B_q^T + B_q` is positive semi-definite, or :math:`\theta_q(\mu) < 0` for all :math:`\mu` and :math:`B_q^T + B_q` is negative semi-definite while for for Petrov-Galerkin problems it holds for each :math:`p,q=1,\ldots,Q` that :math:`\theta_p(\mu)\theta_q(\mu) > 0` for all :math:`\mu` and :math:`B_p^T V^{-1} B_q + B_q^T V^{-1} B_p` is positive semi-definite, or :math:`\theta_p(\mu)\theta_q(\mu) < 0` for all :math:`\mu` and :math:`B_p^T V^{-1} B_q + B_q^T V^{-1} B_p` is negative semi-definite, where :math:`V` is the test space inner product matrix.
 
@@ -57,7 +57,7 @@ class _ThetaBase(EfficientConstantEstimator[Mu]):
         self._thetas = None
         self._signs = None
     
-    def _update(self, mu: Mu):
+    def _enrich(self, mu: Mu):
         if self._sigmas is None:
             self._sigmas = np.array([self._get_exact_constant(mu)])
             self._thetas = np.array(self._eval_theta(mu))
@@ -66,16 +66,16 @@ class _ThetaBase(EfficientConstantEstimator[Mu]):
             self._thetas = np.vstack([self._thetas, self._eval_theta(mu)])
 
     def upper_bound(self, mu: Mu):
-        if not self.n > 0:
-            raise RuntimeError("No precomputed constants available. Call 'update' method at least once.")
+        if not self.num_samples > 0:
+            raise RuntimeError("No precomputed constants available. Call 'enrich' at least once.")
         theta = self._eval_theta(mu)
         max = np.max(theta.T / self._thetas.T, axis=0)
         if not isinstance(self.B, ParametricGalerkinOperator): max = np.sqrt(max)
         return np.min(self._sigmas * max)
     
     def lower_bound(self, mu: Mu):
-        if not self.n > 0:
-            raise RuntimeError("No precomputed constants available. Call 'update' method at least once.")
+        if not self.num_samples > 0:
+            raise RuntimeError("No precomputed constants available. Call 'enrich' at least once.")
         theta = self._eval_theta(mu)
         min = np.min(theta.T / self._thetas.T, axis=0)
         if not isinstance(self.B, ParametricGalerkinOperator): min = np.sqrt(min)

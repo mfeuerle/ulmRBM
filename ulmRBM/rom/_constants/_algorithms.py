@@ -18,7 +18,7 @@ from ulmRBM.core import Mu
 from ._interface import EfficientConstantEstimator, StabilityEstimator
 
 def _get_max_error(estimator: EfficientConstantEstimator[Mu], mu_train: np.ndarray) -> tuple[float, float, int]:
-    err = np.array([estimator.error_bound(mu, rel=True, abs=True) for mu in mu_train])
+    err = np.array([estimator.gap(mu, rel=True, abs=True) for mu in mu_train])
     rel_err = err[:,0]
     abs_err = err[:,1]
     
@@ -40,7 +40,7 @@ def greedy_constant_estimator(
 ) -> tuple[int, np.ndarray, np.ndarray]:
     r"""Greedy algorithm to construct a constant estimator.
     
-    Iteratively updates the estimator using the parameter in ``mu_train`` with the largest relative error.
+    Iteratively enriches the estimator using the parameter in ``mu_train`` with the largest relative error.
     
     Args:
         estimator: 
@@ -48,7 +48,7 @@ def greedy_constant_estimator(
         mu_train: 
             Training set of parameter values.
         N: 
-            Maximum number of iterations / updates to the estimator (not maximum total number of updates, which is  ``estimator.n + N``).
+            Maximum number of iterations / samples added to the estimator (not maximum total number of samples, which is  ``estimator.num_samples + N``).
         tol: 
             Error tolerance for stopping criterion.
         callback: 
@@ -76,11 +76,11 @@ def greedy_constant_estimator(
     flag = 1
     start = 0
     
-    if estimator.n == 0:
+    if estimator.num_samples == 0:
         start = 1
     
-        print(f"{time.time() - start_time:6.1f}s: Iteration {0:3d}: initializing & updating estimator at mu_train[{0}]...")
-        estimator.update(mu_train[0])
+        print(f"{time.time() - start_time:6.1f}s: Iteration {0:3d}: initializing & enriching estimator at mu_train[{0}]...")
+        estimator.enrich(mu_train[0])
         
         if callback is not None:
             callback(estimator, mu_train[0])
@@ -106,9 +106,9 @@ def greedy_constant_estimator(
             flag = 0
             break
         
-        print(f"{time.time() - start_time:6.1f}s: Iteration {n:3d}{f" (n={estimator.n:3d})" if not start else ""}: max. error={err:.2e}, updating estimator at mu_train[{mu_idx}]...")
+        print(f"{time.time() - start_time:6.1f}s: Iteration {n:3d}{f" (n={estimator.num_samples:3d})" if not start else ""}: max. error={err:.2e}, enriching estimator at mu_train[{mu_idx}]...")
         
-        estimator.update(mu_train[idx])
+        estimator.enrich(mu_train[idx])
         
         if callback is not None:
             callback(estimator, mu_train[idx])
@@ -119,7 +119,7 @@ def greedy_constant_estimator(
         
     codes= {0: "tolerance reached", 1: "Nmax reached", 2: "training set exhausted"}
         
-    print(f"{time.time() - start_time:6.1f}s: Iteration {len(selected_mu_idx):3d}{f" (n={estimator.n:3d})" if not start else ""}: stopping due to {codes[flag]}, max. error={err:.2e}\n")
+    print(f"{time.time() - start_time:6.1f}s: Iteration {len(selected_mu_idx):3d}{f" (n={estimator.num_samples:3d})" if not start else ""}: stopping due to {codes[flag]}, max. error={err:.2e}\n")
     
     if flag != 0:
         err_decay.append(np.nan)

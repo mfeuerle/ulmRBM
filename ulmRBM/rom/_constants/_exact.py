@@ -1,5 +1,5 @@
 """
-Exact stability, continuity and residual-to-output constants.
+Exact stability and continuity constants.
 """
 
 from __future__ import annotations
@@ -7,14 +7,14 @@ from __future__ import annotations
 __all__ = [
     'ExactStability',
     'ExactContinuity',
-    'ExactOutput',
 ]
 
-import numpy as np
 
 from ulmRBM.core import Mu
+from ulmRBM.fom import ParametricOperator
 
-from ._interface import ConstantEstimator, StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator, OutputConstantEstimator
+from .._utils import OnlineEfficiencyWarning
+from ._interface import StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator
 
 
 class _ExactEstimator(EfficientConstantEstimator[Mu]):
@@ -22,13 +22,27 @@ class _ExactEstimator(EfficientConstantEstimator[Mu]):
     Common base class for estimators that return the exact constant.
     """
     
+    _constant: str
+    r"""The constant of the operator, ``'stability'`` or ``'continuity'``."""
+    
+    def __init__(self, B: ParametricOperator[Mu]):
+        r"""
+        Args:
+            B:
+                Operator for which to estimate the constant.
+        """
+        super().__init__(B)
+        method = getattr(B, f'_{self._constant}_method')
+        if isinstance(method, str):
+            OnlineEfficiencyWarning.issue(self.__class__.__name__, f"the {self._constant} constant of the operator is computed by an eigenvalue problem ('{method}') in each evaluation")
+    
     def upper_bound(self, mu: Mu) -> float:
         return self.__call__(mu)
     
     def lower_bound(self, mu: Mu) -> float:
         return self.__call__(mu)
     
-    def error_bound(self, mu: Mu, rel: bool = True, abs: bool = False, lb: float = None, ub: float = None) -> float | tuple[float, float]:
+    def gap(self, mu: Mu, rel: bool = True, abs: bool = False) -> float | tuple[float, float]:
         if rel+abs == 0: return []
         if rel+abs == 1: return 0.0
         return 0.0, 0.0
@@ -42,6 +56,8 @@ class ExactStability(_ExactEstimator[Mu], StabilityEstimator[Mu]):
     The estimator is online-efficient if the exact stability constant of the `ParametricOperator` can be evaluated fast via custom functions (e.g. if the constants are known analytically).
     """
     
+    _constant = 'stability'
+    
     def __call__(self, mu: Mu) -> float:
         return self.B.stability(mu)
     
@@ -54,27 +70,7 @@ class ExactContinuity(_ExactEstimator[Mu], ContinuityEstimator[Mu]):
     The estimator is online-efficient if the exact continuity constant of the `ParametricOperator` can be evaluated fast via custom functions (e.g. if the constants are known analytically).
     """
     
+    _constant = 'continuity'
+    
     def __call__(self, mu: Mu) -> float:
         return self.B.continuity(mu)
-
-
-class ExactOutput(_ExactEstimator[Mu], OutputConstantEstimator[Mu]):
-    r"""
-    Uses the exact residual-to-output constant.
-
-    The constant :math:`c_l(\mu) = \|z(\mu)\|_V` is evaluated by solving the transposed system
-    :math:`B(\mu)^T z(\mu) = l(\mu)^T` with the solver of the full-order model.
-
-    This estimator is not online-efficient, as it requires a full-order solve for every evaluation.
-
-    It holds no offline data, so `ROM.update_estimators` does not update it (``_update_targets`` is empty).
-    """
-
-    def _update_targets(self) -> list[ConstantEstimator]:
-        return []
-
-    def __call__(self, mu: Mu) -> float | np.ndarray:
-        fom = self.B
-        l = fom.l(mu)
-        z = fom.solver(fom.B(mu), l, transpose=True)
-        return self._per_output(fom.V.norm(mu, z), l)

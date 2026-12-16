@@ -35,9 +35,9 @@ class _Model(ParametricOperator[Mu]):
     with an optional output of interest functional
     
     .. math::
-        s(\mu) = l(\mu) u(\mu),
+        s(\mu) = l(\mu)^T u(\mu),
     
-    where :math:`B(\mu) \in \mathbb{R}^{m \times n}` is the system matrix, :math:`f(\mu) \in \mathbb{R}^{m}` is the right-hand side and :math:`l(\mu) \in \mathbb{R}^{p \times n}` is the output of interest functional, all with affine parameter dependence, and :math:`u(\mu) \in \mathbb{R}^n` is the unknown solution vector and :math:`s(\mu)\in \mathbb{R}^p` the optional output of interest.
+    where :math:`B(\mu) \in \mathbb{R}^{m \times n}` is the system matrix, :math:`f(\mu) \in \mathbb{R}^{m}` is the right-hand side and :math:`l(\mu) \in \mathbb{R}^{n \times p}` is the output of interest functional (a vector for a single output, a column for each output otherwise), all with affine parameter dependence, and :math:`u(\mu) \in \mathbb{R}^n` is the unknown solution vector and :math:`s(\mu)\in \mathbb{R}^p` the optional output of interest.
     """
     
     shape: tuple[int, int, int]
@@ -54,7 +54,9 @@ class _Model(ParametricOperator[Mu]):
     
     @property
     def shape(self):
-        p = self.l.shape[0] if self.l is not None else 0
+        if self.l is None: p = 0
+        elif len(self.l.shape) == 1: p = 1
+        else: p = self.l.shape[1]
         return (*super().shape,p)
     
     @property
@@ -103,7 +105,7 @@ class _Model(ParametricOperator[Mu]):
     
     def output(self, mu: Mu, u: Vector | None = None) -> Vector:
         r"""
-        Compute the output of interest :math:`s(\mu) = l(\mu) u(\mu)` at the given parameter value.
+        Compute the output of interest :math:`s(\mu) = l(\mu)^T u(\mu)` at the given parameter value.
         
         Args:
             mu:
@@ -112,12 +114,12 @@ class _Model(ParametricOperator[Mu]):
                 Optional state vector to use instead of solving for :math:`u(\mu)`. If ``None``, the state is computed via :meth:`solve`.
         
         Returns:
-            Output of interest :math:`s(\mu) \in \mathbb{R}^p`.
+            Output of interest :math:`s(\mu) \in \mathbb{R}^p`, a scalar for a single output.
         """
         if self.l is None:
             raise ValueError("No output functional defined for this model.")
         if u is None: u = self.solve(mu)
-        return self.l(mu) @ u
+        return self.l(mu).T @ u
     
     
 class FOM(_Model[Mu], ParametricOperator[Mu]):
@@ -131,9 +133,9 @@ class FOM(_Model[Mu], ParametricOperator[Mu]):
     with an optional output of interest functional
     
     .. math::
-        s(\mu) = l(\mu) u(\mu),
+        s(\mu) = l(\mu)^T u(\mu),
     
-    where :math:`B(\mu) \in \mathbb{R}^{m \times n}` is the system matrix, :math:`f(\mu) \in \mathbb{R}^{m}` is the right-hand side and :math:`l(\mu) \in \mathbb{R}^{p \times n}` is the output of interest functional, all with affine parameter dependence, and :math:`u(\mu) \in \mathbb{R}^n` is the unknown solution vector and :math:`s(\mu)\in \mathbb{R}^p` the optional output of interest.
+    where :math:`B(\mu) \in \mathbb{R}^{m \times n}` is the system matrix, :math:`f(\mu) \in \mathbb{R}^{m}` is the right-hand side and :math:`l(\mu) \in \mathbb{R}^{n \times p}` is the output of interest functional (a vector for a single output, a column for each output otherwise), all with affine parameter dependence, and :math:`u(\mu) \in \mathbb{R}^n` is the unknown solution vector and :math:`s(\mu)\in \mathbb{R}^p` the optional output of interest.
     """
     
     def __init__(self,
@@ -192,9 +194,9 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
     with an optional output of interest functional
     
     .. math::
-        s(\mu) = l(\mu) u(\mu),
+        s(\mu) = l(\mu)^T u(\mu),
     
-    where :math:`B(\mu) \in \mathbb{R}^{n \times n}` is the system matrix, :math:`f(\mu) \in \mathbb{R}^{n}` is the right-hand side and :math:`l(\mu) \in \mathbb{R}^{p \times n}` is the output of interest functional, all with affine parameter dependence, and :math:`u(\mu) \in \mathbb{R}^n` is the unknown solution vector and :math:`s(\mu)\in \mathbb{R}^p` the optional output of interest.
+    where :math:`B(\mu) \in \mathbb{R}^{n \times n}` is the system matrix, :math:`f(\mu) \in \mathbb{R}^{n}` is the right-hand side and :math:`l(\mu) \in \mathbb{R}^{n \times p}` is the output of interest functional (a vector for a single output, a column for each output otherwise), all with affine parameter dependence, and :math:`u(\mu) \in \mathbb{R}^n` is the unknown solution vector and :math:`s(\mu)\in \mathbb{R}^p` the optional output of interest.
     """
     
     def __init__(self,

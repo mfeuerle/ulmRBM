@@ -14,6 +14,7 @@ from ulmRBM.fom import (
 )
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import MatrixInnerProduct
+from ulmRBM.affine import AffineLinear
 from tests.problems import StationaryProblem
 from tests.fom.test_operators import OperatorContract
 
@@ -43,8 +44,17 @@ class ModelContract(OperatorContract):
 
     def test_shape_includes_output_dimension(self, case):
         model, problem = case
-        assert model.shape == (problem.n, problem.n, problem.n)
+        assert model.shape == (problem.n, problem.n, 1)
         assert model.dim == model.shape
+
+    def test_several_outputs(self, problem, mus):
+        """For l(mu) with p columns, each column is an output."""
+        l1 = AffineLinear(problem.l.theta, [2 * l_q + 1 for l_q in problem.l_terms])
+        l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        model, model0, model1 = self.make(problem, l=l2), self.make(problem), self.make(problem, l=l1)
+        assert model.shape[2] == 2
+        for mu in mus:
+            np.testing.assert_allclose(model.output(mu), [model0.output(mu), model1.output(mu)], rtol=1e-10)
 
     def test_default_solver(self, problem):
         problem.fmt = 'dense'
@@ -94,6 +104,16 @@ class PrimalDualContract:
         model, problem = case
         for mu in mus:
             np.testing.assert_allclose(model.dual.output(mu), problem.output(mu), rtol=RTOL)
+
+    def test_dual_several_outputs(self, problem, mus):
+        """For several outputs, the dual model has a right-hand side and a solution column for each output."""
+        l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        model = self.make(problem, l=l2)
+        for mu in mus:
+            z = model.dual.solve(mu)
+            assert z.shape == (problem.n, 2)
+            np.testing.assert_allclose(z[:, 0], problem.dual_solution(mu), rtol=RTOL)
+            np.testing.assert_allclose(model.dual.output(mu), model.output(mu), rtol=RTOL)
 
     def test_dual_spaces_are_swapped(self, case):
         model, _ = case

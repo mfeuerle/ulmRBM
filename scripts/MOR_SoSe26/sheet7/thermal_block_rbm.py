@@ -59,9 +59,9 @@ coercivity = ThetaStability(fom)
 continuity = ThetaContinuity(fom)
 
 if galerkin:
-    rom = GalerkinROM(fom, stability=coercivity, continuity=continuity)
+    rom = GalerkinROM(fom, state=ResidualStateEstimator(coercivity, continuity))
 else:
-    rom = ROM(fom, stability=coercivity, continuity=continuity)
+    rom = ROM(fom, state=ResidualStateEstimator(coercivity, continuity))
 
 
 #########################

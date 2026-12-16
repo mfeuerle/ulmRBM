@@ -13,7 +13,7 @@ def poisson(K, nx):
     B, f, U_fnx, _ = simple_elliptic(n)
     U = norms.h10(U_fnx, solver=DirectSolver(factorize=True))
     fom = GalerkinFOM(B, f, U, stability='direct', continuity='direct', solver=DirectSolver(), coercive=True)
-    rom = GalerkinROM(fom, stability=ExactStability(fom), continuity=ExactContinuity(fom), solver=DirectSolver())
+    rom = GalerkinROM(fom, state=ResidualStateEstimator(ExactStability(fom), ExactContinuity(fom)), solver=DirectSolver())
     return fom, rom
 
 def heat(K, nx):
@@ -28,7 +28,7 @@ def heat(K, nx):
                         [{TIME: 'l2',  SPACE: 'h10'}], 
                         solver=DirectSolver(factorize=True))
     fom = FOM(B, f, U, V, stability='direct', continuity='direct', solver=DirectSolver())
-    rom = ROM(fom, stability=ExactStability(fom), continuity=ExactContinuity(fom), solver=DirectSolver())
+    rom = ROM(fom, state=ResidualStateEstimator(ExactStability(fom), ExactContinuity(fom)), solver=DirectSolver())
     return fom, rom
 
 def heat_timestepping(K, nx):
@@ -37,7 +37,7 @@ def heat_timestepping(K, nx):
     LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True)
     LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct')
     fom = StationaryTimeSteppingGalerkinFOM(LI, LE, b, u0, t)
-    rom = StationaryTimeSteppingGalerkinROM(fom, LI_stability=ExactStability(LI), LE_continuity=ExactContinuity(LE))
+    rom = StationaryTimeSteppingGalerkinROM(fom, state=ResidualTimeSteppingStateEstimator(ExactStability(LI), ExactContinuity(LE)))
     return fom, rom
 
 def wave(K, nx):
@@ -45,7 +45,7 @@ def wave(K, nx):
     U = norms.h10(U_fnx, solver=DirectSolver(factorize=True))
     V = norms.h10(V_fnx, solver=DirectSolver(factorize=True))
     fom = FOM(B, f, U, V, stability='direct', continuity='direct', solver=DirectSolver())
-    rom = ROM(fom, stability=ExactStability(fom), continuity=ExactContinuity(fom), solver=DirectSolver())
+    rom = ROM(fom, state=ResidualStateEstimator(ExactStability(fom), ExactContinuity(fom)), solver=DirectSolver())
     return fom, rom
 
 K = 50

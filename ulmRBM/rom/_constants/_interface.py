@@ -1,5 +1,5 @@
 """
-Interfaces for estimators of stability, continuity and residual-to-output constants.
+Interfaces for estimators of stability and continuity constants.
 """
 
 from __future__ import annotations
@@ -9,45 +9,36 @@ __all__ = [
     'StabilityEstimator',
     'ContinuityEstimator',
     'EfficientConstantEstimator',
-    'OutputConstantEstimator',
 ]
 
 from abc import abstractmethod
-from typing import Generic, TYPE_CHECKING
+from typing import Generic
 
 import numpy as np
 
 from ulmRBM.core import Mu
 from ulmRBM.fom import ParametricOperator
 
-if TYPE_CHECKING:
-    from ulmRBM.fom import FOM
+from .._enrichable import _Enrichable
 
-class ConstantEstimator(Generic[Mu]):
+class ConstantEstimator(_Enrichable[Mu]):
     r"""
     Base class for estimating stability and continuity constants of a `ParametricOperator`.
     
     For a parameter :math:`\mu`, let :math:`\sigma(\mu)` be the parameter-dependent constant of the operator (stability or continuity constant). Then, the constant estimator provides an estimate :math:`\hat\sigma(\mu) \approx \sigma(\mu)`.
 
     The estimator can be used with an offline/online workflow. During the
-    offline stage, :meth:`update` is called for selected training parameters
+    offline stage, :meth:`enrich` is called for selected training parameters
     :math:`\mu` for which subclasses might precompute expensive operations. During
     the online stage, :meth:`__call__` evaluates the estimator :math:`\hat\sigma(\mu)`
     for new parameter value using only the stored data.
 
-    Subclasses implement the actual bound logic by defining :meth:`__call__`, ``_initialize`` and ``_update``.
+    Subclasses implement the actual bound logic by defining :meth:`__call__`, and if needed the offline computations in ``_initialize`` (before the first sample) and ``_enrich`` (for each new sample). Samples already used are skipped by :meth:`enrich`.
     """
-    
-    B: ParametricOperator[Mu]
-    """The operator for which the constant is estimated."""
-    
-    n: int
-    """Number of offline samples used for the estimator."""
-    
-    _initialized: bool = False
     
     @property
     def B(self) -> ParametricOperator[Mu]:
+        r"""The operator for which the constant is estimated."""
         return self._B
     
     def __init__(self, B: ParametricOperator[Mu]):
@@ -56,36 +47,7 @@ class ConstantEstimator(Generic[Mu]):
             B:
                 Operator for which to estimate the constant.
         """
-        self._B = B
-        self.n = 0
-    
-    def update(self, mu: Mu):
-        r"""
-        Update the estimator with one offline sample.
-
-        Args:
-            mu:
-                Parameter value :math:`\mu` used to enrich the offline data set.
-        """
-        if not self._initialized:
-            self._initialize()
-            self._initialized = True
-        self.n += 1
-        self._update(mu)
-        
-    def _initialize(self):
-        pass
-        
-    def _update(self, mu: Mu):
-        pass
-    
-    def _update_targets(self) -> list[ConstantEstimator]:
-        r"""
-        Estimators that hold the offline data of this estimator, i.e. which have to be updated to enrich it.
-        
-        Used by `ROM.update_estimators` to update estimators shared by several others only once. Defaults to ``[self]``.
-        """
-        return [self]
+        self._B: ParametricOperator[Mu] = B
     
     @abstractmethod
     def __call__(self, mu: Mu) -> float:
@@ -189,7 +151,7 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
     .. math::
         \sigma_{\text{LB}}(\mu) \leq \sigma(\mu) \leq \sigma_{\text{UB}}(\mu).
         
-    This allows to quantify the approximation quality of the estimator via
+    The gap between both bounds quantifies the approximation quality of the estimator, see :meth:`gap`:
     
     .. math::
         \|\sigma(\mu) - \hat\sigma(\mu)\| \leq \|\sigma_{\text{UB}}(\mu) - \sigma_{\text{LB}}(\mu)\|.
@@ -230,16 +192,16 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
         """
         ...
 
-    def error_bound(self, mu: Mu, rel: bool = True, abs: bool = False) -> float | tuple[float, float]:
+    def gap(self, mu: Mu, rel: bool = True, abs: bool = False) -> float | tuple[float, float]:
         r"""
-        Error bound for the approximation of the constant :math:`\sigma(\mu)`.
+        Gap between the upper and lower bound of the constant :math:`\sigma(\mu)`, which bounds the error of the estimate :math:`\hat\sigma(\mu)`.
 
-        Absolute error bound:
+        Absolute gap:
         
         .. math::
             \|\sigma(\mu) - \hat\sigma(\mu)\| \leq \|\sigma_{\text{UB}}(\mu) - \sigma_{\text{LB}}(\mu)\|.
         
-        Relative error bound:
+        Relative gap:
         
         .. math::
             \frac{\|\sigma(\mu) - \hat\sigma(\mu)\|}{\|\sigma(\mu)\|} \leq \frac{\|\sigma_{\text{UB}}(\mu) - \sigma_{\text{LB}}(\mu)\|}{\|\sigma_{\text{LB}}(\mu)\|}.
@@ -248,12 +210,12 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
             mu:
                 Parameter value :math:`\mu`.
             rel:
-                If ``True``, return a bound on the relative error.
+                If ``True``, return the relative gap.
             abs:
-                If ``True``, return a bound on the absolute error.
+                If ``True``, return the absolute gap.
 
         Returns:
-            Either the relative error bound, the absolute error bound, or a tuple with the first being the relative error bound and the second being the absolute error bound, depending on the flags.
+            Either the relative gap, the absolute gap, or a tuple with the first being the relative and the second being the absolute gap, depending on the flags.
         """
         lb = self.lower_bound(mu)
         ub = self.upper_bound(mu)
@@ -264,72 +226,3 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
         if rel and abs: return rel_err, abs_err
         if rel: return rel_err
         if abs: return abs_err
-    
-
-
-class OutputConstantEstimator(ConstantEstimator[Mu]):
-    r"""
-    Base class for upper-bound estimators of the residual-to-output constant.
-
-    For a `FOM` with system matrix :math:`B(\mu)` and output functional :math:`l(\mu)`, the
-    residual-to-output constant is defined by
-
-    .. math::
-        c_l(\mu) = \sup_{u \in U \setminus \{0\}} \frac{|l(\mu) u|}{\|B(\mu) u\|_{V'}}
-                 = \|B(\mu)^{-T} l(\mu)^T\|_V.
-
-    It does not depend on the trial space norm and yields the output error bound
-
-    .. math::
-        |s(\mu) - s_N(\mu)| \leq c_l(\mu) \|r(\mu)\|_{V'},
-
-    see `ROM.output_error_bound`. For several outputs, i.e. :math:`l(\mu) \in \mathbb{R}^{p \times n}`,
-    the constant is computed for each output separately.
-
-    In contrast to the other estimators, :attr:`B` is the full-order model (and not only its operator),
-    as the output functional is required. Subclasses only need to implement :meth:`upper_bound`; the
-    default :meth:`__call__` returns that upper bound.
-    """
-
-    B: FOM[Mu]
-    """The full-order model whose residual-to-output constant is estimated."""
-
-    def __init__(self, fom: FOM[Mu]):
-        r"""
-        Args:
-            fom:
-                Full-order model with output functional ``fom.l``.
-        """
-        if fom.l is None:
-            raise ValueError("The full-order model has no output functional.")
-        super().__init__(fom)
-
-    @abstractmethod
-    def upper_bound(self, mu: Mu) -> float | np.ndarray:
-        r"""
-        Upper bound for the residual-to-output constant :math:`c_l(\mu)`.
-
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-
-        Returns:
-            Upper bound :math:`c_{l,\text{UB}}(\mu)`, a float for a single output (``fom.l(mu)`` is a vector)
-            and an array of shape ``(p,)`` for ``p`` outputs.
-        """
-        ...
-
-    def __call__(self, mu: Mu) -> float | np.ndarray:
-        rf"""{OutputConstantEstimator.upper_bound.__doc__}"""
-        return self.upper_bound(mu)
-
-    def _bind_stability(self, stability: StabilityEstimator[Mu] | None):
-        r"""
-        Called by the `ROM` on construction with its stability estimator. Does nothing by default.
-        """
-        pass
-
-    @staticmethod
-    def _per_output(value: np.ndarray, l: np.ndarray) -> float | np.ndarray:
-        r"""Return a float for a single output functional (``l.ndim == 1``), otherwise the array."""
-        return float(np.reshape(value, -1)[0]) if l.ndim == 1 else np.reshape(value, -1)

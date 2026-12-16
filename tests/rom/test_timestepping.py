@@ -3,8 +3,12 @@
 import numpy as np
 import pytest
 
-from ulmRBM.rom import StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity
-from ulmRBM.affine import wrap_affinelinear
+from ulmRBM.rom import StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity, ResidualTimeSteppingStateEstimator, StabilityEstimator
+from ulmRBM.rom._models._timestepping import _TimeSteppingResidual
+from ulmRBM.rom._norms import _AffineNormEvaluator, _FullNormEvaluator
+from ulmRBM.fom import ParametricGalerkinOperator, StationaryTimeSteppingGalerkinFOM
+from ulmRBM.products import MatrixInnerProduct
+from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.products import EuclideanInnerProduct
 from tests.fom.test_timestepping import build_fom, SCHEMES
 
@@ -22,9 +26,13 @@ def fom(heat_problem, scheme):
     return build_fom(heat_problem, scheme, l=wrap_affinelinear(heat_problem.l_vec))
 
 
+def make_state(fom):
+    return ResidualTimeSteppingStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE))
+
+
 def make_rom(fom, **kwargs):
-    kwargs.setdefault('residual', 'full')
-    return StationaryTimeSteppingGalerkinROM(fom, ExactStability(fom.LI), ExactContinuity(fom.LE), **kwargs)
+    kwargs.setdefault('state', make_state(fom))
+    return StationaryTimeSteppingGalerkinROM(fom, **kwargs)
 
 
 @pytest.fixture
@@ -52,21 +60,33 @@ def test_add_basis(fom, heat_problem):
         rom.add_basis(np.ones(heat_problem.n + 1))
 
 
+def test_basis_is_read_only(rom):
+    with pytest.raises(AttributeError):
+        rom.W_basis = rom.W_basis
+
+
 def test_flags_from_fom(rom):
     assert rom.LI.coercive and rom.LI.symmetric
     assert not rom.LE.coercive and rom.LE.symmetric
 
 
-def test_estimators_must_belong_to_fom(fom):
-    with pytest.raises(ValueError):
-        StationaryTimeSteppingGalerkinROM(fom, ExactStability(fom.LE), ExactContinuity(fom.LE))
-    with pytest.raises(ValueError):
-        StationaryTimeSteppingGalerkinROM(fom, ExactStability(fom.LI), ExactContinuity(fom.LI))
+def test_estimator_kind(fom):
+    with pytest.raises(ValueError, match="must be a TimeSteppingStateEstimator"):
+        make_rom(fom, state=ExactStability(fom.LI))
 
 
-def test_affine_residual_falls_back_with_warning(fom):
-    with pytest.warns(UserWarning, match="not implemented"):
-        make_rom(fom, residual='affine')
+def test_residual_is_affine(rom):
+    """For a parameter-independent inner product, the residual is evaluated online-efficiently."""
+    assert isinstance(rom._residual, _TimeSteppingResidual)
+    assert isinstance(rom._residual._residual, _AffineNormEvaluator)
+    assert rom._residual in rom._followers
+
+
+def test_no_residual_without_estimator(fom):
+    rom = make_rom(fom, state=None)
+    rom.add_basis(fom.solve(SNAPSHOT_MU).u[:, [2, -1]])
+    rom.assemble()
+    assert rom._residual_evaluator is None and rom._followers == []
 
 
 def test_full_basis_reproduces_fom(full_rom, fom):
@@ -126,35 +146,150 @@ def test_output(full_rom, fom):
     np.testing.assert_allclose(full_rom.output(MUS[0]), fom.output(MUS[0]), rtol=1e-8)
 
 
+def test_several_outputs(heat_problem, scheme):
+    L = np.column_stack([heat_problem.l_vec, np.ones(heat_problem.n)])
+    fom = build_fom(heat_problem, scheme, l=wrap_affinelinear(L))
+    rom = make_rom(fom)
+    rom.add_basis(np.eye(heat_problem.n))
+    out = rom.output(MUS[0])
+    assert out.shape == (2,)
+    np.testing.assert_allclose(out, fom.output(MUS[0]), rtol=1e-8)
+
+
 def test_empty_rom_has_no_operators(fom):
     rom = make_rom(fom)
     assert rom.LI is None and rom.LE is None and rom.l is None
 
 
-def test_estimators_are_optional(fom):
-    rom = StationaryTimeSteppingGalerkinROM(fom, residual='full')
+def test_missing_estimator(fom):
+    rom = make_rom(fom, state=None)
     rom.add_basis(fom.solve(SNAPSHOT_MU).u[:, [2, -1]])
     rom.solve(MUS[0])
-    with pytest.raises(ValueError, match="stability estimator"):
+    with pytest.raises(ValueError, match="No state estimator"):
         rom.error_bound(MUS[0])
-    rom = StationaryTimeSteppingGalerkinROM(fom, ExactStability(fom.LI), residual='full')
-    rom.add_basis(fom.solve(SNAPSHOT_MU).u[:, [2, -1]])
-    with pytest.raises(ValueError, match="continuity estimator"):
-        rom.error_bound(MUS[0])
+    with pytest.raises(ValueError, match="No state estimator"):
+        rom.enrich_estimators(MUS[0], state=True)
 
 
-def test_update_estimators(fom):
-    class Counting(ExactStability):
-        calls = 0
-        def update(self, mu):
-            self.calls += 1
-            super().update(mu)
+def test_enrich_estimators(fom):
+    stability, continuity = ExactStability(fom.LI), ExactContinuity(fom.LE)
+    rom = make_rom(fom, state=ResidualTimeSteppingStateEstimator(stability, continuity))
+    rom.enrich_estimators(MUS[0])
+    assert stability.num_samples == continuity.num_samples == 0
+    rom.enrich_estimators(MUS[0], state=True)
+    assert stability.num_samples == continuity.num_samples == 1
 
-    LI, LE = Counting(fom.LI), ExactContinuity(fom.LE)
-    rom = StationaryTimeSteppingGalerkinROM(fom, LI, LE, residual='full')
-    rom.update_estimators(MUS[0], LI_stability=True)
-    assert LI.calls == 1 and LE.n == 0
-    rom.update_estimators(MUS[1], LE_continuity=True)
-    assert LI.calls == 1 and LE.n == 1
-    with pytest.raises(ValueError):
-        StationaryTimeSteppingGalerkinROM(fom, residual='full').update_estimators(MUS[0], LI_stability=True)
+
+def test_relative_bounds(rom, fom, heat_problem):
+    """The relative bound per time point is :math:`\\Delta_k / (\\|W u_{N,k}\\|_W - \\Delta_k)`; there is no lower bound."""
+    for mu in MUS:
+        b = rom.error_bound(mu, rub=True)
+        u = rom.reconstruct(mu).u
+        w = np.sqrt(np.einsum('ik,ij,jk->k', u, heat_problem.M, u))
+        expected = np.where(b['aub'] < w, b['aub'] / np.where(b['aub'] < w, w - b['aub'], 1), np.inf)
+        np.testing.assert_allclose(b['rub'], expected, rtol=1e-10)
+        error, norm = rom.error(mu), np.sqrt(np.einsum('ik,ij,jk->k', fom.solve(mu).u, heat_problem.M, fom.solve(mu).u))
+        assert np.all(error / norm <= b['rub'] * (1 + 1e-8) + 1e-14)
+    with pytest.raises(ValueError, match="no lower bound"):
+        rom.error_bound(MUS[0], alb=True)
+
+
+@pytest.mark.parametrize("parametric", [False, True], ids=['affine', 'full'])
+class TestTimeSteppingResidual:
+    """Residual norms and initial error of the reduced time-stepping scheme against dense references, for the affine and the full evaluation."""
+
+    @pytest.fixture
+    def setup(self, heat_problem, scheme, parametric):
+        """Residual evaluator and the dense references for a basis ``W`` and coefficients ``u``."""
+        problem = heat_problem
+        W = problem.W
+        if parametric:  # the same inner product, but flagged parameter-dependent, so the full evaluation is used
+            W = MatrixInnerProduct(AffineLinear([lambda mu: 0.5, lambda mu: 0.5], [problem.M, problem.M]))
+        LI, LE, b, t = SCHEMES[scheme](problem.A, problem.M, problem.f, (0, problem.T), problem.K)
+        fom = StationaryTimeSteppingGalerkinFOM(ParametricGalerkinOperator(LI, W, coercive=True), ParametricGalerkinOperator(LE, W), b, problem.u0, t)
+        residual = _TimeSteppingResidual(fom)
+        M = problem.M
+
+        def residual_norms(mu, Wb, u):
+            r = fom.b(mu) + fom.LE.B(mu) @ Wb @ u[:, :-1] - fom.LI.B(mu) @ Wb @ u[:, 1:]
+            return np.sqrt(np.einsum('ik,ik->k', r, np.linalg.solve(M, r)))
+
+        def initial_error(mu, Wb, u):
+            e = fom.u0(mu) - Wb @ u[:, 0]
+            return np.sqrt(e @ M @ e)
+
+        return fom, residual, residual_norms, initial_error
+
+    def test_evaluator_kind(self, setup, parametric):
+        _, residual, _, _ = setup
+        kind = _FullNormEvaluator if parametric else _AffineNormEvaluator
+        assert isinstance(residual._residual, kind) and isinstance(residual._initial, kind)
+
+    def test_empty_basis(self, setup, heat_problem):
+        fom, residual, residual_norms, initial_error = setup
+        u, Wb = np.zeros((0, fom.K + 1)), np.zeros((heat_problem.n, 0))
+        for mu in MUS:
+            np.testing.assert_allclose(residual.residual_norms(mu, u), residual_norms(mu, Wb, u), rtol=1e-8)
+            np.testing.assert_allclose(residual.initial_error(mu, u), initial_error(mu, Wb, u), rtol=1e-8)
+
+    @pytest.mark.parametrize("evaluate_always", [True, False])
+    def test_basis_changes(self, setup, heat_problem, rng, evaluate_always):
+        """Correct after a sequence of basis changes, evaluated after each change or only at the end."""
+        fom, residual, residual_norms, initial_error = setup
+        Wb = np.zeros((heat_problem.n, 0))
+        changes = [('add', 2), ('rotate', 2), ('add', 1), ('rotate', 3), ('reset', 0), ('add', 2), ('rotate', 2)]
+        for i, (change, N) in enumerate(changes):
+            if change == 'add':
+                new = rng.standard_normal((heat_problem.n, N))
+                residual.add_basis(new)
+                Wb = np.hstack([Wb, new])
+            elif change == 'rotate':
+                Q = rng.standard_normal((N, N))
+                residual.rotate_basis(Q)
+                Wb = Wb @ Q
+            else:
+                residual.reset_basis()
+                Wb = np.zeros((heat_problem.n, 0))
+            if evaluate_always or i == len(changes) - 1:
+                u = rng.standard_normal((Wb.shape[1], fom.K + 1))
+                for mu in MUS:
+                    np.testing.assert_allclose(residual.residual_norms(mu, u), residual_norms(mu, Wb, u), rtol=1e-6)
+                    np.testing.assert_allclose(residual.initial_error(mu, u), initial_error(mu, Wb, u), rtol=1e-6)
+
+
+class TestResidualTimeSteppingStateEstimator:
+
+    def test_recursion(self, rom, fom, heat_problem):
+        r"""The bound is :math:`\\Delta_0 = \\|u_0 - W u_{N,0}\\|_W` and :math:`\\Delta_{k+1} = (\\gamma^E \\Delta_k + \\|r_k\\|_{W'}) / \\sigma^I`."""
+        M = heat_problem.M
+        for mu in MUS:
+            u = rom.reconstruct(mu).u
+            r = fom.b(mu) + fom.LE.B(mu) @ u[:, :-1] - fom.LI.B(mu) @ u[:, 1:]
+            r = np.sqrt(np.einsum('ik,ik->k', r, np.linalg.solve(M, r)))
+            e0 = fom.u0(mu) - u[:, 0]
+            delta = [np.sqrt(e0 @ M @ e0)]
+            for r_k in r:
+                delta.append((fom.LE.continuity(mu) * delta[-1] + r_k) / fom.LI.stability(mu))
+            bound = rom._state.upper_bound(mu, rom.solve(mu))
+            assert bound.shape == (rom.K + 1,)
+            np.testing.assert_allclose(bound, delta, rtol=1e-6)
+            np.testing.assert_allclose(rom.error_bound(mu), bound, rtol=1e-12)
+
+    def test_operators_must_match(self, fom, rom):
+        with pytest.raises(ValueError, match="implicit operator"):
+            make_rom(fom, state=ResidualTimeSteppingStateEstimator(ExactStability(fom.LE), ExactContinuity(fom.LE)))
+        with pytest.raises(ValueError, match="explicit operator"):
+            make_rom(fom, state=ResidualTimeSteppingStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LI)))
+
+    def test_enrich(self, fom):
+        stability, continuity = ExactStability(fom.LI), ExactContinuity(fom.LE)
+        ResidualTimeSteppingStateEstimator(stability, continuity).enrich(MUS[0])
+        assert stability.num_samples == continuity.num_samples == 1
+
+    def test_vanishing_stability(self, fom, rom):
+        class VanishingStability(StabilityEstimator):
+            def lower_bound(self, mu):
+                return 0.0
+        vanishing = make_rom(fom, state=ResidualTimeSteppingStateEstimator(VanishingStability(fom.LI), ExactContinuity(fom.LE)))
+        vanishing.add_basis(rom.W_basis)
+        assert np.all(vanishing.error_bound(MUS[0])[1:] == np.inf)
