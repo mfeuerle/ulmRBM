@@ -6,7 +6,7 @@ from ulmRBM.fenicsx import  norms
 from ulmRBM.fenicsx.problems import thermal_block
 from ulmRBM.solver import DirectSolver
 from ulmRBM.fom import FOM, GalerkinFOM
-from ulmRBM import rom
+from ulmRBM.rom import estimators
 
 nblocks = [2, 2]
 mu_range = (0.05, 2.0)
@@ -63,7 +63,7 @@ continuity_exact = continuity_exact[idx]
 # STABILITY ESTIMATE
 #########################
 
-coercivity_theta = rom.ThetaStability(fom)
+coercivity_theta = estimators.ThetaStability(fom)
 
 coercivity_LB = []
 coercivity_UB = []
@@ -71,7 +71,7 @@ def coercivity_callback(estimator, mu):
     coercivity_LB.append([estimator.lower_bound(mu) for mu in mu_train_coercivity])
     coercivity_UB.append([estimator.upper_bound(mu) for mu in mu_train_coercivity])
     
-rom.greedy_constant_estimator(coercivity_theta, mu_train_coercivity, Nmax, callback=coercivity_callback)
+estimators.greedy_constant_estimator(coercivity_theta, mu_train_coercivity, Nmax, callback=coercivity_callback)
 
 coercivity_LB = np.asarray(coercivity_LB)
 coercivity_UB = np.asarray(coercivity_UB)
@@ -80,7 +80,7 @@ coercivity_UB = np.asarray(coercivity_UB)
 # CONTINUITY ESTIMATE
 #########################
 
-continuity_theta = rom.ThetaContinuity(fom)
+continuity_theta = estimators.ThetaContinuity(fom)
 
 continuity_LB = []
 continuity_UB = []
@@ -88,7 +88,7 @@ def continuity_callback(estimator, mu):
     continuity_LB.append([estimator.lower_bound(mu) for mu in mu_train_continuity])
     continuity_UB.append([estimator.upper_bound(mu) for mu in mu_train_continuity])
 
-rom.greedy_constant_estimator(continuity_theta, mu_train_continuity, Nmax, callback=continuity_callback)
+estimators.greedy_constant_estimator(continuity_theta, mu_train_continuity, Nmax, callback=continuity_callback)
 
 continuity_LB = np.asarray(continuity_LB)
 continuity_UB = np.asarray(continuity_UB)

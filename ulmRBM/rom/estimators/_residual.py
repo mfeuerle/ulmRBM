@@ -22,7 +22,8 @@ from .._utils import _quotient
 from ._interface import _ResidualEstimator, EfficientErrorEstimator, StateEstimator, OutputEstimator, PrimalDualOutputEstimator, TimeSteppingStateEstimator
 
 if TYPE_CHECKING:
-    from ulmRBM.rom import ROM, StationaryTimeSteppingGalerkinROM, StabilityEstimator, ContinuityEstimator, DualNormBound
+    from ulmRBM.rom import ROM, StationaryTimeSteppingGalerkinROM
+    from ulmRBM.rom.estimators import StabilityEstimator, ContinuityEstimator, DualNormBound
 
 
 class ResidualStateEstimator(StateEstimator[Mu], EfficientErrorEstimator[Mu], _ResidualEstimator[Mu]):

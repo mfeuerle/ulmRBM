@@ -8,6 +8,7 @@ from ulmRBM.fenicsx.problems import simple_heat_timestepping
 from ulmRBM.solver import DirectSolver
 from ulmRBM.fom import *
 from ulmRBM.rom import *
+from ulmRBM.rom.estimators import *
 from ulmRBM.reductors import pod_greedy_rbm
 
 # Omega = [0, 1]

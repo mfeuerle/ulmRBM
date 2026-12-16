@@ -6,7 +6,7 @@ from ulmRBM.fenicsx import  norms
 from ulmRBM.fenicsx.problems import thermal_block
 from ulmRBM.solver import DirectSolver
 from ulmRBM.fom import FOM, GalerkinFOM
-from ulmRBM import rom
+from ulmRBM.rom import estimators
 
 nblocks = [2, 2]
 mu_range = (0.05, 2.0)
@@ -63,8 +63,8 @@ continuity_exact = continuity_exact[idx]
 # STABILITY ESTIMATE
 #########################
 
-coercivity_theta = rom.ThetaStability(fom)
-coercivity_scm = rom.SCMStability(fom, mu_train, eigenvalues='direct')
+coercivity_theta = estimators.ThetaStability(fom)
+coercivity_scm = estimators.SCMStability(fom, mu_train, eigenvalues='direct')
 
 coercivity_theta_LB = []
 coercivity_theta_UB = []
@@ -78,8 +78,8 @@ def coercivity_callback_scm(estimator, mu):
     coercivity_scm_LB.append([estimator.lower_bound(mu) for mu in mu_train_coercivity])
     coercivity_scm_UB.append([estimator.upper_bound(mu) for mu in mu_train_coercivity])
 
-rom.greedy_constant_estimator(coercivity_scm,   mu_train_coercivity, Nmax, callback=coercivity_callback_scm)    
-rom.greedy_constant_estimator(coercivity_theta, mu_train_coercivity, coercivity_scm.num_samples, callback=coercivity_callback_theta)
+estimators.greedy_constant_estimator(coercivity_scm,   mu_train_coercivity, Nmax, callback=coercivity_callback_scm)    
+estimators.greedy_constant_estimator(coercivity_theta, mu_train_coercivity, coercivity_scm.num_samples, callback=coercivity_callback_theta)
 
 coercivity_theta_LB = np.asarray(coercivity_theta_LB)
 coercivity_theta_UB = np.asarray(coercivity_theta_UB)
@@ -90,8 +90,8 @@ coercivity_scm_UB = np.asarray(coercivity_scm_UB)
 # CONTINUITY ESTIMATE
 #########################
 
-continuity_theta = rom.ThetaContinuity(fom)
-continuity_scm = rom.SCMContinuity(fom, mu_train, eigenvalues='direct')
+continuity_theta = estimators.ThetaContinuity(fom)
+continuity_scm = estimators.SCMContinuity(fom, mu_train, eigenvalues='direct')
 
 continuity_theta_LB = []
 continuity_theta_UB = []
@@ -105,8 +105,8 @@ def continuity_callback_scm(estimator, mu):
     continuity_scm_LB.append([estimator.lower_bound(mu) for mu in mu_train_continuity])
     continuity_scm_UB.append([estimator.upper_bound(mu) for mu in mu_train_continuity])
 
-rom.greedy_constant_estimator(continuity_scm,   mu_train_continuity, Nmax, callback=continuity_callback_scm)
-rom.greedy_constant_estimator(continuity_theta, mu_train_continuity, continuity_scm.num_samples, callback=continuity_callback_theta)
+estimators.greedy_constant_estimator(continuity_scm,   mu_train_continuity, Nmax, callback=continuity_callback_scm)
+estimators.greedy_constant_estimator(continuity_theta, mu_train_continuity, continuity_scm.num_samples, callback=continuity_callback_theta)
 
 continuity_theta_LB = np.asarray(continuity_theta_LB)
 continuity_theta_UB = np.asarray(continuity_theta_UB)

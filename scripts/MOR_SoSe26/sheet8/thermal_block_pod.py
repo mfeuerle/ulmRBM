@@ -9,6 +9,7 @@ from ulmRBM.fenicsx.problems import thermal_block
 from ulmRBM.solver import DirectSolver, IterativeSolver
 from ulmRBM.fom import GalerkinFOM, FOM
 from ulmRBM.rom import *
+from ulmRBM.rom.estimators import *
 from ulmRBM.reductors import pod_rbm, greedy_rbm
 
 nblocks = [2, 2]

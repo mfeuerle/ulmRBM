@@ -7,6 +7,7 @@ from ulmRBM.fenicsx.problems import simple_heat_timestepping
 from ulmRBM.solver import DirectSolver
 from ulmRBM.fom import *
 from ulmRBM.rom import *
+from ulmRBM.rom.estimators import *
 
 
 K = 50

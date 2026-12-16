@@ -6,6 +6,7 @@ from ulmRBM.fenicsx.problems import *
 from ulmRBM.solver import DirectSolver
 from ulmRBM.fom import *
 from ulmRBM.rom import *
+from ulmRBM.rom.estimators import *
 from ulmRBM.reductors import greedy_rbm, pod_greedy_rbm
 
 def poisson(K, nx):

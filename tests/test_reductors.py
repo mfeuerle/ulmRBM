@@ -8,9 +8,8 @@ import numpy as np
 import pytest
 
 from ulmRBM.fom import GalerkinFOM, FOM, PrimalDualFOM, PrimalDualGalerkinFOM
-from ulmRBM.rom import (GalerkinROM, ROM, PrimalDualGalerkinROM, StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity,
-                        ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm,
-                        ResidualTimeSteppingStateEstimator)
+from ulmRBM.rom import GalerkinROM, ROM, PrimalDualGalerkinROM, StationaryTimeSteppingGalerkinROM
+from ulmRBM.rom.estimators import ExactStability, ExactContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ResidualTimeSteppingStateEstimator
 from ulmRBM.reductors import greedy_rbm, pod_rbm, pod_greedy_rbm, primaldual_greedy_rbm
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.solver import DirectSolver

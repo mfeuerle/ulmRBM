@@ -18,14 +18,14 @@ import numpy as np
 from ulmRBM.core import Mu, Vector
 from ulmRBM.products import OperatorInnerProduct
 
-from ._following import _BasisFollower
+from .._following import _BasisFollower
 from ._enrichable import _Enrichable
 from ._norms import _NormEvaluator, _FullNormEvaluator, _AffineNormEvaluator
-from ._utils import _quotient, OnlineEfficiencyWarning
+from .._utils import _quotient, OnlineEfficiencyWarning
 
 if TYPE_CHECKING:
     from ulmRBM.fom import FOM
-    from ulmRBM.rom import StabilityEstimator
+    from ulmRBM.rom.estimators import StabilityEstimator
 
 
 class DualNormBound(_BasisFollower[Mu], _Enrichable[Mu]):

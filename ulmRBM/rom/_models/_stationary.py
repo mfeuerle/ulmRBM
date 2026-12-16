@@ -21,9 +21,9 @@ from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.products import InnerProduct, EuclideanInnerProduct, RestrictedInnerProduct, orthonormalize
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
-from .._norms import _NormEvaluator, _AffineNormEvaluator, _FullNormEvaluator
+from ..estimators._norms import _NormEvaluator, _AffineNormEvaluator, _FullNormEvaluator
 from .._utils import OnlineEfficiencyWarning
-from .._estimators import StateEstimator, OutputEstimator, PrimalDualOutputEstimator
+from ..estimators import StateEstimator, OutputEstimator, PrimalDualOutputEstimator
 from ._common import _ResidualProvider, _bounds, _connect_estimator
 
 

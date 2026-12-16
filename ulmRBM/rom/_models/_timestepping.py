@@ -9,108 +9,19 @@ __all__ = [
 ]
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 import numpy as np
-import scipy.sparse as sp
 
 from ulmRBM.core import NO_MU, Mu, Matrix, Vector
 from ulmRBM.solver import Solver, DirectSolver
-from ulmRBM.affine import AffineLinear, wrap_affinelinear
+from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import ParametricGalerkinOperator, TimeSteppingSolution, StationaryTimeSteppingGalerkinFOM
 from ulmRBM.products import InnerProduct, EuclideanInnerProduct, RestrictedInnerProduct, orthonormalize
 
-from .._following import _BasisFollower
-from .._norms import _NormEvaluator, _FullNormEvaluator, _AffineNormEvaluator
-from .._estimators import TimeSteppingStateEstimator
+from ..estimators import TimeSteppingStateEstimator
+from ..estimators._norms import _TimeSteppingResidual
 from .._utils import OnlineEfficiencyWarning
 from ._common import _ResidualProvider, _bounds, _connect_estimator
-
-
-def _hstack(left: Matrix, right: Matrix) -> Matrix:
-    r"""Horizontal concatenation of two matrices, sparse if one of them is sparse."""
-    if sp.issparse(left) or sp.issparse(right):
-        return sp.hstack([left, right], format='csr')
-    return np.hstack([left, right])
-
-
-class _TimeSteppingResidual(_BasisFollower[Mu]):
-    r"""
-    Evaluator of the dual norms of the residuals of a reduced time-stepping scheme, see `StationaryTimeSteppingGalerkinFOM`,
-    
-    .. math::
-        \|r_k(\mu)\|_{W'} = \|b_k(\mu) + \mathcal{L}^E(\mu) W u_{N,k} - \mathcal{L}^I(\mu) W u_{N,k+1}\|_{W'}, \quad k = 0, \ldots, K-1,
-    
-    and of the error :math:`\|u_0(\mu) - W u_{N,0}\|_W` of the initial value, for a basis :math:`W` and reduced coefficients :math:`u_{N,k}`.
-    
-    The residuals of all time steps are the columns of :math:`g(\mu) - A(\mu) \tilde W x` with :math:`g = (b_0, \ldots, b_{K-1})`, :math:`A = [\mathcal{L}^I, -\mathcal{L}^E]`, the block basis :math:`\tilde W = \operatorname{diag}(W, W)` and the columns :math:`x_k = (u_{N,k+1}, u_{N,k})`. Both quantities are thus evaluated by norm evaluators, online-efficiently if the inner product of :math:`W` is parameter-independent.
-    """
-    
-    def __init__(self, fom: StationaryTimeSteppingGalerkinFOM[Mu]):
-        r"""
-        Args:
-            fom:
-                Full-order time-stepping model.
-        """
-        evaluator = _FullNormEvaluator if fom.W.is_parametric else _AffineNormEvaluator
-        LI, LE = fom.LI.B, fom.LE.B
-        zero_I = sp.csr_matrix(LI.shape) if any(sp.issparse(d) for d in LI.data) else np.zeros(LI.shape)
-        zero_E = sp.csr_matrix(LE.shape) if any(sp.issparse(d) for d in LE.data) else np.zeros(LE.shape)
-        A = AffineLinear([(theta, _hstack(LI_q, zero_E)) for theta, LI_q in LI] + [(theta, _hstack(zero_I, -LE_q)) for theta, LE_q in LE])
-        self._residual: _NormEvaluator[Mu] = evaluator(fom.W.dual, fom.b, A)
-        r"""Evaluator of the dual norms of the residuals for the block basis :math:`\tilde W`."""
-        self._initial: _NormEvaluator[Mu] = evaluator(fom.W, fom.u0, wrap_affinelinear(sp.identity(fom.n, format='csr')))
-        r"""Evaluator of the error of the initial value for the basis :math:`W`."""
-        super().__init__()
-    
-    def _reset_basis(self):
-        self._residual.reset_basis()
-        self._initial.reset_basis()
-        self._upper: list[int] = []
-        r"""Columns of the block basis :math:`\tilde W` of the form :math:`(w, 0)`, in the order of the columns :math:`w` of :math:`W`."""
-        self._lower: list[int] = []
-        r"""Columns of the block basis :math:`\tilde W` of the form :math:`(0, w)`, in the order of the columns :math:`w` of :math:`W`."""
-    
-    def _add_basis(self, basis: Vector):
-        n, k = basis.shape
-        m = len(self._upper) + len(self._lower)
-        self._residual.add_basis(np.vstack([basis, np.zeros((n, k))]))
-        self._residual.add_basis(np.vstack([np.zeros((n, k)), basis]))
-        self._upper += list(range(m, m + k))
-        self._lower += list(range(m + k, m + 2*k))
-        self._initial.add_basis(basis)
-    
-    def _rotate_basis(self, rotation: np.ndarray):
-        block_rotation = np.zeros((2*len(self._upper), 2*len(self._upper)))
-        block_rotation[np.ix_(self._upper, self._upper)] = rotation
-        block_rotation[np.ix_(self._lower, self._lower)] = rotation
-        self._residual.rotate_basis(block_rotation)
-        self._initial.rotate_basis(rotation)
-    
-    def residual_norms(self, mu: Mu, u: np.ndarray) -> np.ndarray:
-        r"""
-        Dual norms :math:`\|r_k(\mu)\|_{W'}`, :math:`k = 0, \ldots, K-1`.
-        
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            u:
-                Reduced coefficients :math:`(u_{N,0}, \ldots, u_{N,K})` of shape ``(N, K+1)``.
-        """
-        self.assemble()
-        if not self._upper:
-            return self._residual(mu)
-        x = np.zeros((2*len(self._upper), u.shape[1] - 1))
-        x[self._upper] = u[:, 1:]
-        x[self._lower] = u[:, :-1]
-        return self._residual(mu, x)
-    
-    def initial_error(self, mu: Mu, u: np.ndarray) -> float:
-        r"""
-        Error :math:`\|u_0(\mu) - W u_{N,0}\|_W` of the initial value, for the reduced coefficients ``u`` of shape ``(N, K+1)``.
-        """
-        self.assemble()
-        return self._initial(mu, u[:, 0] if self._upper else None)
 
 
 class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _ResidualProvider[Mu]):

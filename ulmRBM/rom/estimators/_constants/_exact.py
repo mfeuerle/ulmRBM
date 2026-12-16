@@ -13,7 +13,7 @@ __all__ = [
 from ulmRBM.core import Mu
 from ulmRBM.fom import ParametricOperator
 
-from .._utils import OnlineEfficiencyWarning
+from ..._utils import OnlineEfficiencyWarning
 from ._interface import StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator
 
 

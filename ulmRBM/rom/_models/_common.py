@@ -17,7 +17,7 @@ from ulmRBM.core import Mu
 
 from .._following import _FollowableBasis, _BasisFollower
 from .._utils import _quotient, OnlineEfficiencyWarning
-from .._estimators import ErrorEstimator, EfficientErrorEstimator
+from ..estimators import ErrorEstimator, EfficientErrorEstimator
 
 
 def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., float], args: tuple,

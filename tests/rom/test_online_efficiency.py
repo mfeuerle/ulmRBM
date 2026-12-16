@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from ulmRBM.fom import GalerkinFOM, ParametricGalerkinOperator, StationaryTimeSteppingGalerkinFOM
-from ulmRBM.rom import (OnlineEfficiencyWarning, ExactStability, ExactContinuity, ResidualStateEstimator, ResidualOutputEstimator,
-                        StabilityDualNorm, ExactDualNorm, GalerkinROM, StationaryTimeSteppingGalerkinROM, ResidualTimeSteppingStateEstimator)
+from ulmRBM.rom import OnlineEfficiencyWarning, GalerkinROM, StationaryTimeSteppingGalerkinROM
+from ulmRBM.rom.estimators import ExactStability, ExactContinuity, ResidualStateEstimator, ResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, ResidualTimeSteppingStateEstimator
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.affine import AffineLinear

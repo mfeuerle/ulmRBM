@@ -21,7 +21,7 @@ import numpy as np
 from ulmRBM.core import Mu, Vector
 from ulmRBM.fom import TimeSteppingSolution
 
-from .._enrichable import _Enrichable
+from ._enrichable import _Enrichable
 
 if TYPE_CHECKING:
     from ulmRBM.rom import ROM

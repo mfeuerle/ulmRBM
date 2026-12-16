@@ -8,6 +8,7 @@ from ulmRBM.solver import DirectSolver
 from ulmRBM.products import OperatorInnerProduct
 from ulmRBM.fom import GalerkinFOM, FOM
 from ulmRBM.rom import *
+from ulmRBM.rom.estimators import *
 from ulmRBM.reductors import greedy_rbm
 
 SPACE = SpaceTimeKey.SPACE
