@@ -21,7 +21,7 @@ from ulmRBM.products import OperatorInnerProduct
 from ._following import _BasisFollower
 from ._enrichable import _Enrichable
 from ._norms import _NormEvaluator, _FullNormEvaluator, _AffineNormEvaluator
-from ._utils import _quotient
+from ._utils import _quotient, OnlineEfficiencyWarning
 
 if TYPE_CHECKING:
     from ulmRBM.fom import FOM
@@ -107,6 +107,8 @@ class StabilityDualNorm(DualNormBound[Mu]):
         """
         super().__init__(stability.B)
         fom = stability.B
+        if fom.U.is_parametric:
+            OnlineEfficiencyWarning.issue("StabilityDualNorm", "the trial space inner product is parameter-dependent, so the dual norm is evaluated in the full dimension")
         evaluator = _FullNormEvaluator if fom.U.is_parametric else _AffineNormEvaluator
         self._norm: _NormEvaluator[Mu] = evaluator(fom.U.dual, fom.l, fom.B.T)
         r"""Evaluator of :math:`\|l(\mu) - B(\mu)^* W v\|_{U'}`."""
@@ -141,6 +143,7 @@ class ExactDualNorm(DualNormBound[Mu]):
                 Full-order model, needs an output functional ``fom.l``.
         """
         super().__init__(fom)
+        OnlineEfficiencyWarning.issue("ExactDualNorm", "it solves a full-order system in each evaluation")
         ip = OperatorInnerProduct(fom.B, fom.V.dual, fom.solver).dual 
         self._norm: _NormEvaluator[Mu] = _FullNormEvaluator(ip, fom.l, fom.B.T)
         r"""Evaluator of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`."""

@@ -14,15 +14,15 @@ __all__ = [
 from collections.abc import Callable
 
 import numpy as np
-from warnings import warn
 
 from ulmRBM.core import Mu, Matrix, Vector
 from ulmRBM.solver import Solver, DirectSolver
 from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
-from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
+from ulmRBM.products import InnerProduct, EuclideanInnerProduct, RestrictedInnerProduct, orthonormalize
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
 from .._norms import _NormEvaluator, _AffineNormEvaluator, _FullNormEvaluator
+from .._utils import OnlineEfficiencyWarning
 from .._estimators import StateEstimator, OutputEstimator, PrimalDualOutputEstimator
 from ._common import _ResidualProvider, _bounds, _connect_estimator
 
@@ -172,7 +172,7 @@ class ROM(FOM[Mu], _ResidualProvider[Mu]):
     def _make_residual(self) -> _NormEvaluator[Mu]:
         r"""Evaluator of :math:`\|f(\mu) - B(\mu) U_N u_N\|_{V'}`, online-efficient unless the test space inner product is parameter-dependent."""
         if self.fom.V.is_parametric:
-            warn("An affine decomposition of the residual is not possible for FOMs with parameter-dependent test space inner product. Thus, the error bounds can not be evaluated online efficient.", UserWarning)
+            OnlineEfficiencyWarning.issue("The residual of the reduced-order model", "the test space inner product is parameter-dependent, so it is evaluated in the full dimension")
             return _FullNormEvaluator(self.fom.V.dual, self.fom.f, self.fom.B)
         return _AffineNormEvaluator(self.fom.V.dual, self.fom.f, self.fom.B)
     
@@ -391,6 +391,8 @@ class ROM(FOM[Mu], _ResidualProvider[Mu]):
             The requested bound, or a dictionary with the keys ``'aub'``, ``'rub'``, ``'alb'`` and ``'rlb'`` if several bounds are requested.
         """
         if u is None: u = self.solve(mu)
+        if (rub or rlb) and isinstance(self.U, RestrictedInnerProduct):
+            OnlineEfficiencyWarning.issue("The relative error bound", "the trial space inner product has no reduced matrix, so the norm of the reduced solution is evaluated in the full dimension")
         return _bounds(self._state, 'state', self.U.norm, (mu, u), aub, rub, alb, rlb)
 
         

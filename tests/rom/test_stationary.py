@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
-from ulmRBM.rom import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, StabilityEstimator, ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM, ExactStability, ExactContinuity
+from ulmRBM.rom import OnlineEfficiencyWarning, SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, StabilityEstimator, ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM, ExactStability, ExactContinuity
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import EuclideanInnerProduct
 from ulmRBM.affine import AffineLinear
@@ -305,7 +305,7 @@ class ROMContract:
         """Using the residual without requiring it before sets it up on the fly, with a warning."""
         rom = self.make_rom(fom, state=None, output=None)
         self.add_basis(rom, self.snapshots(problem), self.dual_snapshots(problem))
-        with pytest.warns(UserWarning, match="without being required"):
+        with pytest.warns(OnlineEfficiencyWarning, match="not required before"):
             residual = rom._residual
         assert residual in rom._followers
         r = problem.f_dense(mus[0]) - problem.B_dense(mus[0]) @ rom.reconstruct(mus[0])
@@ -452,7 +452,7 @@ class TestROM(ROMContract):
         with warnings.catch_warnings():
             warnings.simplefilter('error')
             rom = ROM(fom, trial2test=lambda basis: basis)
-        with pytest.warns(UserWarning, match="affine decomposition of the residual"):
+        with pytest.warns(OnlineEfficiencyWarning, match="residual of the reduced-order model is not online-efficient"):
             ResidualStateEstimator(ExactStability(fom)).rom = rom
         assert isinstance(rom._residual, _FullNormEvaluator)
 

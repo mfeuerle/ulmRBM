@@ -27,6 +27,8 @@ markers = [
 ]
 filterwarnings = [
     # efficiency warnings are expected when testing matrix-free / Kronecker formats with direct solvers
-    "ignore:Efficentcy warning:UserWarning",
+    "ignore:Efficiency warning:UserWarning",
     "ignore:No solver specified; using default solver.:UserWarning",
+    # exact constants and dual norms are used as references on purpose; the warnings are tested explicitly
+    "ignore::ulmRBM.rom.OnlineEfficiencyWarning",
 ]

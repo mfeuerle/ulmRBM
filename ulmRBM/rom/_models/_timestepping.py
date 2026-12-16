@@ -10,7 +10,6 @@ __all__ = [
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING
-from warnings import warn
 
 import numpy as np
 import scipy.sparse as sp
@@ -19,11 +18,12 @@ from ulmRBM.core import NO_MU, Mu, Matrix, Vector
 from ulmRBM.solver import Solver, DirectSolver
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.fom import ParametricGalerkinOperator, TimeSteppingSolution, StationaryTimeSteppingGalerkinFOM
-from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
+from ulmRBM.products import InnerProduct, EuclideanInnerProduct, RestrictedInnerProduct, orthonormalize
 
 from .._following import _BasisFollower
 from .._norms import _NormEvaluator, _FullNormEvaluator, _AffineNormEvaluator
 from .._estimators import TimeSteppingStateEstimator
+from .._utils import OnlineEfficiencyWarning
 from ._common import _ResidualProvider, _bounds, _connect_estimator
 
 
@@ -196,7 +196,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
     def _make_residual(self) -> _TimeSteppingResidual[Mu]:
         r"""Evaluator of the residuals of the time steps and of the error of the initial value, online-efficient unless the inner product of :math:`W` is parameter-dependent."""
         if self.fom.W.is_parametric:
-            warn("An affine decomposition of the residual is not possible for FOMs with parameter-dependent inner product. Thus, the error bounds can not be evaluated online efficient.", UserWarning)
+            OnlineEfficiencyWarning.issue("The residual of the reduced-order model", "the inner product of W is parameter-dependent, so it is evaluated in the full dimension")
         return _TimeSteppingResidual(self.fom)
         
     
@@ -374,4 +374,6 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
             The requested bounds :math:`(\Delta_0, \ldots, \Delta_K)`, or a dictionary of them, see `ROM.error_bound`.
         """
         if u is None: u = self.solve(mu)
+        if (rub or rlb) and isinstance(self.W, RestrictedInnerProduct):
+            OnlineEfficiencyWarning.issue("The relative error bound", "the inner product of W has no reduced matrix, so the norms of the reduced solution are evaluated in the full dimension")
         return _bounds(self._state, 'state', lambda mu, u: self.W.norm(mu, u.u), (mu, u), aub, rub, alb, rlb)

@@ -12,12 +12,11 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import numpy as np
-from warnings import warn
 
 from ulmRBM.core import Mu
 
 from .._following import _FollowableBasis, _BasisFollower
-from .._utils import _quotient
+from .._utils import _quotient, OnlineEfficiencyWarning
 from .._estimators import ErrorEstimator, EfficientErrorEstimator
 
 
@@ -80,6 +79,6 @@ class _ResidualProvider(_FollowableBasis[Mu]):
     def _residual(self) -> _BasisFollower[Mu]:
         r"""Evaluator of the dual norm of the residual. If it was not required by `_require_residual` before, it is set up now with a warning, as its offline computations then happen in the online phase."""
         if self._residual_evaluator is None:
-            warn("The residual of the reduced-order model is used without being required before, so it is set up during the online phase. Call '_require_residual' when linking the estimator to keep the offline/online decomposition.", UserWarning)
+            OnlineEfficiencyWarning.issue("The residual of the reduced-order model", "it was not required before, so its offline computations happen in the online phase; call '_require_residual' when linking the estimator")
             self._require_residual()
         return self._residual_evaluator

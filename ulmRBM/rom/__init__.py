@@ -143,12 +143,20 @@ Setting up any `EfficientConstantEstimator`.
     :toctree: generated/
     
     greedy_constant_estimator
+
+Warnings
+--------
+.. autosummary::
+    :toctree: generated/
+    
+    OnlineEfficiencyWarning
 """
 
 from ._constants import *
 from ._models import *
 from ._estimators import *
 from ._dual_norms import *
+from ._utils import *
 
 _submodules = [
 ]
