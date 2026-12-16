@@ -22,8 +22,26 @@ from ulmRBM.fom import ParametricGalerkinOperator, TimeSteppingSolution, Station
 from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
 
 from ._constants import StabilityEstimator, ContinuityEstimator
-from ._models import _update_estimators, _MissingEstimator
 from ._residuals import TimeSteppingResidualNormEvaluator, FullTimeSteppingResidualNormEvaluator, AffineTimeSteppingResidualNormEvaluator
+
+
+class _MissingEstimator:
+    r"""Placeholder for an estimator that was not given to a reduced-order model: any use raises a ``ValueError``, and it is ``False`` in boolean context."""
+    
+    def __init__(self, name: str):
+        self._name = name
+    
+    def __getattr__(self, attr: str):
+        raise ValueError(f"No {self._name} estimator was given to the reduced-order model.")
+    
+    def __call__(self, *args, **kwargs):
+        self.__getattr__('__call__')
+    
+    def __bool__(self) -> bool:
+        return False
+    
+    def __repr__(self):
+        return f"<missing {self._name} estimator>"
 
     
 class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
@@ -162,7 +180,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
         r"""
         Update the selected estimators with the offline sample :math:`\mu`, see `ConstantEstimator.enrich`.
         
-        Estimators shared between the selected ones are updated only once.
+        An estimator selected twice is enriched only once, as samples already used are skipped.
         
         Args:
             mu:
@@ -172,8 +190,9 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu]):
             LE_continuity:
                 If ``True``, update the continuity estimator of ``fom.LE``.
         """
-        _update_estimators(mu, [estimator for estimator, selected in [(self._LI_stability_estimator, LI_stability),
-                                                                        (self._LE_continuity_estimator, LE_continuity)] if selected])
+        for estimator, selected in [(self._LI_stability_estimator, LI_stability), (self._LE_continuity_estimator, LE_continuity)]:
+            if selected:
+                estimator.enrich(mu)
         
     def assemble(self):
         r"""Assemble the reduced-order model based on the reduced basis.

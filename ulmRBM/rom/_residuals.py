@@ -37,14 +37,17 @@ if TYPE_CHECKING:
     from ulmRBM.rom import ROM, StationaryTimeSteppingGalerkinROM, StabilityEstimator, ContinuityEstimator
 
 
-class _BasisDependent(Generic[Mu]):
+class _BasisFollower(Generic[Mu]):
     r"""
-    Base class for objects whose data depends on a basis :math:`W`, e.g. of a reduced-order model.
+    Base class for objects whose data depends on a basis :math:`W` given from outside, usually the trial basis of a reduced-order model they follow, see ``ROM._add_follower``.
     
     The basis is changed via :meth:`add_basis`, :meth:`rotate_basis` and :meth:`reset_basis`. The changes are only recorded and merged into a single extension of the basis followed by a single rotation. The (expensive) computations are done by :meth:`assemble`.
     
     Subclasses implement the computations in ``_reset_basis``, ``_add_basis`` and ``_rotate_basis``.
     """
+    
+    _follows: ROM[Mu] | None = None
+    r"""The reduced-order model whose trial basis is followed, ``None`` if the basis is set by hand."""
     
     def __init__(self):
         self.reset_basis()
@@ -104,7 +107,7 @@ class _BasisDependent(Generic[Mu]):
         ...
 
 
-class _NormEvaluator(_BasisDependent[Mu]):
+class _NormEvaluator(_BasisFollower[Mu]):
     r"""
     Base class for evaluating norms of affine expressions
     
@@ -115,7 +118,7 @@ class _NormEvaluator(_BasisDependent[Mu]):
     
     If :math:`g(\mu)` has :math:`p` columns (e.g. several outputs), the norm is evaluated for each column, with the corresponding column of :math:`x`.
     
-    The basis is handled as described in `_BasisDependent`; the first evaluation after a change of the basis calls :meth:`assemble`.
+    The basis is handled as described in `_BasisFollower`; the first evaluation after a change of the basis calls :meth:`assemble`.
     """
     
     online_efficient: bool
@@ -195,8 +198,10 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
         r"""Number of columns of :math:`g(\mu)`, ``None`` if :math:`g(\mu)` is a vector."""
     
     def _reset_basis(self):
-        self._r = self._ip.riesz(NO_MU, np.column_stack(self._g.data))  # columns of g_1, then of g_2, ...
-        self._R = self._ip.dual.inner(NO_MU, self._r)
+        self._r: np.ndarray = self._ip.riesz(NO_MU, np.column_stack(self._g.data))  # columns of g_1, then of g_2, ...
+        r"""Riesz representatives of the columns of the affine terms of :math:`g` and of :math:`A W`."""
+        self._R: np.ndarray = self._ip.dual.inner(NO_MU, self._r)
+        r"""Gram matrix of :attr:`_r`."""
     
     def _add_basis(self, basis: Vector):
         r_new = np.empty((self._r.shape[0], basis.shape[1], self._QA))
@@ -270,12 +275,20 @@ class ErrorEstimator(_Enrichable[Mu]):
             return
         if self._rom is not None:
             raise ValueError(f"{self.__class__.__name__} already belongs to another reduced-order model. Use a separate estimator for each model.")
-        self._check_rom(rom)
+        self._link_rom(rom)
         self._rom: ROM[Mu] = rom
     
-    def _check_rom(self, rom: ROM[Mu]):
-        r"""Optional method to check if the estimator can be used for this ``rom``."""
+    def _link_rom(self, rom: ROM[Mu]):
+        r"""Optional method, called once when the estimator is linked to ``rom``: checks whether the estimator can be used for ``rom`` and sets up what it needs from it, e.g. lets data follow the basis of ``rom``."""
         pass
+
+
+class _ResidualEstimator(ErrorEstimator[Mu]):
+    r"""Base class for estimators based on the dual norm of the residual of the reduced-order model. Linking the estimator to a model sets up the evaluator of the residual of the model, shared by all its estimators."""
+    
+    def _link_rom(self, rom: ROM[Mu]):
+        super()._link_rom(rom)
+        rom._require_residual()
 
 
 class EfficientErrorEstimator(ErrorEstimator[Mu]):
@@ -329,7 +342,7 @@ class StateEstimator(ErrorEstimator[Mu]):
         ...
 
 
-class ResidualStateEstimator(StateEstimator[Mu], EfficientErrorEstimator[Mu]):
+class ResidualStateEstimator(StateEstimator[Mu], EfficientErrorEstimator[Mu], _ResidualEstimator[Mu]):
     r"""
     Residual-based estimator of the state error.
     
@@ -339,6 +352,8 @@ class ResidualStateEstimator(StateEstimator[Mu], EfficientErrorEstimator[Mu]):
         \frac{\|r(\mu)\|_{V'}}{\gamma_{\text{UB}}(\mu)} \leq \|u(\mu) - U_N u_N(\mu)\|_U \leq \frac{\|r(\mu)\|_{V'}}{\sigma_{\text{LB}}(\mu)}.
     
     The lower bound is only available if an estimator for the continuity constant is given.
+    
+    For the dual model of a primal-dual reduced-order model, the estimators of the constants of the primal full-order model can be used, as the constants of the primal and dual model coincide.
     
     .. note::
         Due to the square-root effect, the bounds are only accurate up to ``sqrt(eps)`` where ``eps`` is the machine precision. Thus, for smaller errors, the lower bounds might be wrong and the upper bounds might be overestimated.
@@ -358,10 +373,13 @@ class ResidualStateEstimator(StateEstimator[Mu], EfficientErrorEstimator[Mu]):
         self._continuity: ContinuityEstimator[Mu] | None = continuity
         r"""Optional estimator for the continuity constant, required for the lower bound."""
     
-    def _check_rom(self, rom: ROM[Mu]):
+    def _link_rom(self, rom: ROM[Mu]):
+        dual = getattr(rom, 'dual', None)
+        foms = [rom.fom] if dual is None else [rom.fom, dual.fom]  # the constants of primal and dual model coincide
         for name, constant in [('stability', self._stability), ('continuity', self._continuity)]:
-            if constant is not None and constant.B is not rom.fom:
+            if constant is not None and not any(constant.B is fom for fom in foms):
                 raise ValueError(f"The fom of the {name} estimator does not match the fom of the reduced order model.")
+        super()._link_rom(rom)
     
     def _enrich(self, mu: Mu):
         self._stability.enrich(mu)
@@ -369,17 +387,17 @@ class ResidualStateEstimator(StateEstimator[Mu], EfficientErrorEstimator[Mu]):
             self._continuity.enrich(mu)
     
     def upper_bound(self, mu: Mu, u: Vector) -> float:
-        return _quotient(self.rom._residual_norm(mu, u),
+        return _quotient(self.rom._residual(mu, u),
                          self._stability.lower_bound(mu),
                          np.inf)
     
     def _lower_bound(self, mu: Mu, u: Vector) -> float:
-        return _quotient(self.rom._residual_norm(mu, u),
+        return _quotient(self.rom._residual(mu, u),
                          self._continuity.upper_bound(mu),
                          0.0)
 
 
-class DualNormBound(_BasisDependent[Mu], _Enrichable[Mu]):
+class DualNormBound(_BasisFollower[Mu], _Enrichable[Mu]):
     r"""
     Base class for upper bounds of
     
@@ -528,7 +546,7 @@ class OutputEstimator(ErrorEstimator[Mu]):
         ...
 
 
-class ResidualOutputEstimator(OutputEstimator[Mu]):
+class ResidualOutputEstimator(OutputEstimator[Mu], _ResidualEstimator[Mu]):
     r"""
     Residual-based estimator of the output error, based on
     
@@ -547,15 +565,16 @@ class ResidualOutputEstimator(OutputEstimator[Mu]):
         self._dual_norm: DualNormBound[Mu] = dual_norm
         r"""Upper bound of :math:`\|B(\mu)^{-*} l(\mu)\|_V`."""
     
-    def _check_rom(self, rom: ROM[Mu]):
+    def _link_rom(self, rom: ROM[Mu]):
         if self._dual_norm.fom is not rom.fom:
             raise ValueError("The fom of the dual norm bound does not match the fom of the reduced order model.")
+        super()._link_rom(rom)
     
     def _enrich(self, mu: Mu):
         self._dual_norm.enrich(mu)
     
     def upper_bound(self, mu: Mu, u: Vector) -> float | np.ndarray:
-        return self.rom._residual_norm(mu, u) * self._dual_norm(mu, 0)
+        return self.rom._residual(mu, u) * self._dual_norm(mu, 0)
 
 
 class PrimalDualOutputEstimator(ErrorEstimator[Mu]):
@@ -563,9 +582,10 @@ class PrimalDualOutputEstimator(ErrorEstimator[Mu]):
     Base class for estimators of the output error :math:`|s(\mu) - s_N(\mu)|` of a primal-dual reduced-order model, see `PrimalDualROM`. Its output depends on the reduced primal solution :math:`u_N(\mu)` and the reduced dual solution :math:`z_N(\mu)`.
     """
     
-    def _check_rom(self, rom: ROM[Mu]):
+    def _link_rom(self, rom: ROM[Mu]):
         if getattr(rom, 'dual', None) is None:
             raise ValueError(f"{self.__class__.__name__} requires a primal-dual reduced-order model.")
+        super()._link_rom(rom)
     
     @abstractmethod
     def upper_bound(self, mu: Mu, u: Vector, z: Vector) -> float | np.ndarray:
@@ -583,35 +603,36 @@ class PrimalDualOutputEstimator(ErrorEstimator[Mu]):
         ...
 
 
-class PrimalDualResidualOutputEstimator(PrimalDualOutputEstimator[Mu]):
+class PrimalDualResidualOutputEstimator(PrimalDualOutputEstimator[Mu], _ResidualEstimator[Mu]):
     r"""
     Residual-based estimator of the output error of a primal-dual reduced-order model. With the dual problem :math:`B(\mu)^* z(\mu) = -l(\mu)`, the dual trial basis :math:`Z_N` and the residual :math:`r(\mu) = f(\mu) - B(\mu) U_N u_N(\mu)`, it is based on
     
     .. math::
         |s(\mu) - s_N(\mu)| = |\langle r(\mu), B(\mu)^{-*} l(\mu) + Z_N z_N(\mu) \rangle| \leq \|r(\mu)\|_{V'}\, \|B(\mu)^{-*} l(\mu) - Z_N (-z_N(\mu))\|_V.
     
-    The second factor is bounded from above by a `DualNormBound` whose basis :math:`W` is the dual trial basis :math:`Z_N`, with :math:`v = -z_N(\mu)`. With `StabilityDualNorm`, this is :math:`\|r(\mu)\|_{V'} \|r_{\text{dual}}(\mu)\|_{U'} / \sigma_{\text{LB}}(\mu)`.
+    The second factor is bounded from above by a `DualNormBound` whose basis :math:`W` is the dual trial basis :math:`Z_N`, with :math:`v = -z_N(\mu)`. When linked to a model, the bound follows the trial basis of its dual model. With `StabilityDualNorm`, this is :math:`\|r(\mu)\|_{V'} \|r_{\text{dual}}(\mu)\|_{U'} / \sigma_{\text{LB}}(\mu)`.
     """
     
     def __init__(self, dual_norm: DualNormBound[Mu]):
         r"""
         Args:
             dual_norm:
-                Upper bound of :math:`\|B(\mu)^{-*} l(\mu) - Z_N v\|_V`, its basis has to be the dual trial basis :math:`Z_N`.
+                Upper bound of :math:`\|B(\mu)^{-*} l(\mu) - Z_N v\|_V`. Its basis follows the dual trial basis :math:`Z_N` once the estimator is linked to a model.
         """
         self._dual_norm: DualNormBound[Mu] = dual_norm
         r"""Upper bound of :math:`\|B(\mu)^{-*} l(\mu) - Z_N v\|_V`."""
     
-    def _check_rom(self, rom: ROM[Mu]):
-        super()._check_rom(rom)
-        if self._dual_norm.fom is not rom.fom:
+    def _link_rom(self, rom: ROM[Mu]):
+        if getattr(rom, 'dual', None) is not None and self._dual_norm.fom is not rom.fom:
             raise ValueError("The fom of the dual norm bound does not match the fom of the reduced order model.")
+        super()._link_rom(rom)
+        rom.dual._add_follower(self._dual_norm)
     
     def _enrich(self, mu: Mu):
         self._dual_norm.enrich(mu)
     
     def upper_bound(self, mu: Mu, u: Vector, z: Vector) -> float | np.ndarray:
-        return self.rom._residual_norm(mu, u) * self._dual_norm(mu, -z)
+        return self.rom._residual(mu, u) * self._dual_norm(mu, -z)
 
 
 class TimeSteppingResidualNormEvaluator(Generic[Mu]):

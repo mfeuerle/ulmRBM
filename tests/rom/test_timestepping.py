@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from ulmRBM.rom import StationaryTimeSteppingGalerkinROM, ExactStability, ExactContinuity
+from ulmRBM.rom._timestepping import _MissingEstimator
 from ulmRBM.affine import wrap_affinelinear
 from ulmRBM.products import EuclideanInnerProduct
 from tests.fom.test_timestepping import build_fom, SCHEMES
@@ -158,3 +159,15 @@ def test_update_estimators(fom):
     assert LI.calls == 1 and LE.num_samples == 1
     with pytest.raises(ValueError):
         StationaryTimeSteppingGalerkinROM(fom, residual='full').update_estimators(MUS[0], LI_stability=True)
+
+
+def test_missing_estimator():
+    """Placeholder for missing estimators: ``False`` in boolean context, any use raises."""
+    missing = _MissingEstimator('stability')
+    assert not missing
+    with pytest.raises(ValueError, match="No stability estimator"):
+        missing.lower_bound(1.0)
+    with pytest.raises(ValueError, match="No stability estimator"):
+        missing(1.0)
+    with pytest.raises(ValueError, match="No stability estimator"):
+        missing.enrich(1.0)
