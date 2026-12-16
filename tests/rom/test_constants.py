@@ -116,11 +116,11 @@ class EstimatorContract:
         for mu in TEST:
             lb, ub, exact = estimator.lower_bound(mu), estimator.upper_bound(mu), self.exact(problem, mu)
             assert lb <= exact * (1 + RTOL) and exact <= ub * (1 + RTOL)
-            rel, abs_ = estimator.error_bound(mu, rel=True, abs=True)
+            rel, abs_ = estimator.gap(mu, rel=True, abs=True)
             np.testing.assert_allclose(abs_, abs(ub - lb), rtol=1e-12, atol=1e-14)
             np.testing.assert_allclose(rel, abs(ub - lb) / lb, rtol=1e-12, atol=1e-14)
-            assert estimator.error_bound(mu) == rel
-            assert estimator.error_bound(mu, rel=False, abs=True) == abs_
+            assert estimator.gap(mu) == rel
+            assert estimator.gap(mu, rel=False, abs=True) == abs_
 
     def test_exact_at_sampled_parameters(self, estimator, problem):
         for mu in TRAIN[::6]:
@@ -129,10 +129,10 @@ class EstimatorContract:
     def test_improves_with_updates(self, operator):
         estimator = self.make(operator)
         estimator.enrich(TRAIN[0])
-        before = max(estimator.error_bound(mu) for mu in TEST)
+        before = max(estimator.gap(mu) for mu in TEST)
         for mu in TRAIN[1::3]:
             estimator.enrich(mu)
-        assert max(estimator.error_bound(mu) for mu in TEST) <= before * (1 + 1e-10)
+        assert max(estimator.gap(mu) for mu in TEST) <= before * (1 + 1e-10)
 
 
 class OfflineEstimatorContract(EstimatorContract):
@@ -158,8 +158,8 @@ class TestExactStability(EstimatorContract):
         return ExactStability(operator)
 
     def test_zero_error(self, estimator):
-        assert estimator.error_bound(TEST[0]) == 0.0
-        assert estimator.error_bound(TEST[0], abs=True) == (0.0, 0.0)
+        assert estimator.gap(TEST[0]) == 0.0
+        assert estimator.gap(TEST[0], abs=True) == (0.0, 0.0)
 
 
 def test_parameters_compared_by_identity(operator):
@@ -357,7 +357,7 @@ class TestGreedyConstantEstimator(RequiresCoerciveGalerkin):
         flag, err, idx = greedy_constant_estimator(estimator, TRAIN, N=len(TRAIN), tol=tol)
         assert flag == 0
         assert err[-1] <= tol
-        assert max(estimator.error_bound(mu) for mu in TRAIN) <= tol
+        assert max(estimator.gap(mu) for mu in TRAIN) <= tol
         assert len(set(idx)) == len(idx) == estimator.num_samples
 
     def test_maximum_number_of_updates(self, operator):

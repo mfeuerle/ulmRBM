@@ -25,7 +25,7 @@ class _ExactEstimator(EfficientConstantEstimator[Mu]):
     def lower_bound(self, mu: Mu) -> float:
         return self.__call__(mu)
     
-    def error_bound(self, mu: Mu, rel: bool = True, abs: bool = False, lb: float = None, ub: float = None) -> float | tuple[float, float]:
+    def gap(self, mu: Mu, rel: bool = True, abs: bool = False) -> float | tuple[float, float]:
         if rel+abs == 0: return []
         if rel+abs == 1: return 0.0
         return 0.0, 0.0

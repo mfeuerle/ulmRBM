@@ -18,7 +18,7 @@ from ulmRBM.core import Mu
 from ._interface import EfficientConstantEstimator, StabilityEstimator
 
 def _get_max_error(estimator: EfficientConstantEstimator[Mu], mu_train: np.ndarray) -> tuple[float, float, int]:
-    err = np.array([estimator.error_bound(mu, rel=True, abs=True) for mu in mu_train])
+    err = np.array([estimator.gap(mu, rel=True, abs=True) for mu in mu_train])
     rel_err = err[:,0]
     abs_err = err[:,1]
     

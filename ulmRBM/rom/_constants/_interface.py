@@ -204,7 +204,7 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
     .. math::
         \sigma_{\text{LB}}(\mu) \leq \sigma(\mu) \leq \sigma_{\text{UB}}(\mu).
         
-    This allows to quantify the approximation quality of the estimator via
+    The gap between both bounds quantifies the approximation quality of the estimator, see :meth:`gap`:
     
     .. math::
         \|\sigma(\mu) - \hat\sigma(\mu)\| \leq \|\sigma_{\text{UB}}(\mu) - \sigma_{\text{LB}}(\mu)\|.
@@ -245,16 +245,16 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
         """
         ...
 
-    def error_bound(self, mu: Mu, rel: bool = True, abs: bool = False) -> float | tuple[float, float]:
+    def gap(self, mu: Mu, rel: bool = True, abs: bool = False) -> float | tuple[float, float]:
         r"""
-        Error bound for the approximation of the constant :math:`\sigma(\mu)`.
+        Gap between the upper and lower bound of the constant :math:`\sigma(\mu)`, which bounds the error of the estimate :math:`\hat\sigma(\mu)`.
 
-        Absolute error bound:
+        Absolute gap:
         
         .. math::
             \|\sigma(\mu) - \hat\sigma(\mu)\| \leq \|\sigma_{\text{UB}}(\mu) - \sigma_{\text{LB}}(\mu)\|.
         
-        Relative error bound:
+        Relative gap:
         
         .. math::
             \frac{\|\sigma(\mu) - \hat\sigma(\mu)\|}{\|\sigma(\mu)\|} \leq \frac{\|\sigma_{\text{UB}}(\mu) - \sigma_{\text{LB}}(\mu)\|}{\|\sigma_{\text{LB}}(\mu)\|}.
@@ -263,12 +263,12 @@ class EfficientConstantEstimator(ConstantEstimator[Mu]):
             mu:
                 Parameter value :math:`\mu`.
             rel:
-                If ``True``, return a bound on the relative error.
+                If ``True``, return the relative gap.
             abs:
-                If ``True``, return a bound on the absolute error.
+                If ``True``, return the absolute gap.
 
         Returns:
-            Either the relative error bound, the absolute error bound, or a tuple with the first being the relative error bound and the second being the absolute error bound, depending on the flags.
+            Either the relative gap, the absolute gap, or a tuple with the first being the relative and the second being the absolute gap, depending on the flags.
         """
         lb = self.lower_bound(mu)
         ub = self.upper_bound(mu)
