@@ -59,11 +59,11 @@ coercivity = ThetaStability(fom)
 continuity = ThetaContinuity(fom)
 
 if galerkin:
-    rom_greedy = GalerkinROM(fom, stability=coercivity, continuity=continuity)
-    rom_pod = GalerkinROM(fom, stability=coercivity, continuity=continuity)
+    rom_greedy = GalerkinROM(fom, state=ResidualStateEstimator(coercivity, continuity))
+    rom_pod = GalerkinROM(fom, state=ResidualStateEstimator(coercivity, continuity))
 else:
-    rom_greedy = ROM(fom, stability=coercivity, continuity=continuity)
-    rom_pod = ROM(fom, stability=coercivity, continuity=continuity)
+    rom_greedy = ROM(fom, state=ResidualStateEstimator(coercivity, continuity))
+    rom_pod = ROM(fom, state=ResidualStateEstimator(coercivity, continuity))
 
 
 #########################
