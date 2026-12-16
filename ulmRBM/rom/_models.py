@@ -11,7 +11,9 @@ __all__ = [
     'PrimalDualGalerkinROM',
 ]
 
+from abc import abstractmethod
 from collections.abc import Callable
+from typing import Generic
 
 import numpy as np
 from warnings import warn
@@ -58,7 +60,108 @@ def _primal_dual_pair(value, message: str) -> list:
     return [value, value]
 
 
-class ROM(FOM[Mu]):
+def _connect_estimator(model, estimator: ErrorEstimator[Mu] | None, name: str, kind: type) -> ErrorEstimator[Mu] | None:
+    r"""Connect ``estimator`` to ``model`` after checking that it is of the given ``kind``, see `ErrorEstimator.rom`. Returns the estimator, ``None`` if it is ``None``."""
+    if estimator is None:
+        return None
+    if not isinstance(estimator, kind):
+        raise ValueError(f"The {name} estimator must be a {kind.__name__}, got {estimator.__class__.__name__}.")
+    estimator.rom = model
+    return estimator
+
+
+class _FollowableBasis(Generic[Mu]):
+    r"""
+    Base class for objects with a basis that other objects follow, e.g. the trial basis of a reduced-order model followed by the evaluator of its residual, see `_BasisFollower`.
+    
+    The basis is only changed by `_append_basis`, `_rotate_basis` and `_reset_basis`, which also inform the followers. Subclasses implement `_followed_basis` and `_store_basis`, and set ``_followers`` to an empty list in their constructor.
+    """
+    
+    _followers: list[_BasisFollower[Mu]]
+    r"""Objects following the basis, see `_add_follower`."""
+    
+    @property
+    @abstractmethod
+    def _followed_basis(self) -> Vector | None:
+        r"""The basis that is followed, ``None`` if empty."""
+        ...
+    
+    @abstractmethod
+    def _store_basis(self, value: Vector | None):
+        r"""Store the basis and mark the dependent components for assembly, without informing the followers."""
+        ...
+    
+    def _append_basis(self, basis: Vector):
+        r"""Append columns to the basis."""
+        self._store_basis(basis if self._followed_basis is None else np.hstack([self._followed_basis, basis]))
+        for follower in self._followers:
+            follower.add_basis(basis)
+    
+    def _rotate_basis(self, rotation: np.ndarray):
+        r"""Replace the basis :math:`W` by :math:`W \cdot \text{rotation}`."""
+        self._store_basis(self._followed_basis @ rotation)
+        for follower in self._followers:
+            follower.rotate_basis(rotation)
+    
+    def _reset_basis(self):
+        r"""Remove all columns of the basis."""
+        self._store_basis(None)
+        for follower in self._followers:
+            follower.reset_basis()
+    
+    def _add_follower(self, follower: _BasisFollower[Mu]):
+        r"""
+        Let ``follower`` follow the basis: it gets the current basis at once and all later changes, and it is assembled by `_assemble_followers`.
+        
+        Doing so again does nothing; a follower of another object raises a ``ValueError``.
+        """
+        if follower._follows is self:
+            return
+        if follower._follows is not None:
+            raise ValueError(f"{follower.__class__.__name__} already follows the basis of another reduced-order model.")
+        follower.reset_basis()
+        if self._followed_basis is not None:
+            follower.add_basis(self._followed_basis)
+        follower._follows = self
+        self._followers.append(follower)
+    
+    def _assemble_followers(self):
+        r"""Assemble all followers."""
+        for follower in self._followers:
+            follower.assemble()
+
+
+class _ResidualProvider(_FollowableBasis[Mu]):
+    r"""
+    Base class for reduced-order models that provide the dual norm of their residual to residual-based error estimators.
+    
+    The evaluator of the residual follows the basis. It is only built if an estimator requires it, see `_require_residual`. Subclasses implement `_make_residual`.
+    """
+    
+    _residual_evaluator: _BasisFollower[Mu] | None = None
+    r"""Evaluator of the dual norm of the residual, set up by `_require_residual`."""
+    
+    @abstractmethod
+    def _make_residual(self) -> _BasisFollower[Mu]:
+        r"""Build the evaluator of the dual norm of the residual."""
+        ...
+    
+    def _require_residual(self):
+        r"""Set up the evaluator of the dual norm of the residual, to ensure it is precomputed during the offline phase. Called by residual-based estimators when linked to the model. Calling it again does nothing."""
+        if self._residual_evaluator is None:
+            self._residual_evaluator = self._make_residual()
+            self._add_follower(self._residual_evaluator)
+    
+    @property
+    def _residual(self) -> _BasisFollower[Mu]:
+        r"""Evaluator of the dual norm of the residual. If it was not required by `_require_residual` before, it is set up now with a warning, as its offline computations then happen in the online phase."""
+        if self._residual_evaluator is None:
+            warn("The residual of the reduced-order model is used without being required before, so it is set up during the online phase. Call '_require_residual' when linking the estimator to keep the offline/online decomposition.", UserWarning)
+            self._require_residual()
+        return self._residual_evaluator
+
+
+class ROM(FOM[Mu], _ResidualProvider[Mu]):
     r"""
     Reduced-order model given by a Petrov-Galerkin projection of a full-order model.
     
@@ -104,11 +207,6 @@ class ROM(FOM[Mu]):
     r"""Estimator of the state error, required for `error_bound`."""
     _output: OutputEstimator[Mu] | PrimalDualOutputEstimator[Mu] | None
     r"""Estimator of the output error, required for `output_error_bound`."""
-    _residual_evaluator: _NormEvaluator[Mu] | None = None
-    r"""Evaluator of the dual norm of the residual, set up by `_require_residual`."""
-    _followers: list[_BasisFollower[Mu]]
-    r"""Objects following the trial basis, see `_add_follower`."""
-    
     _trial2test: Callable[[Vector], AffineLinear[Mu, Vector]] | None = None
     r"""Internal storage if a custom trial2test function is provided."""
     
@@ -138,30 +236,14 @@ class ROM(FOM[Mu]):
     def U_basis(self) -> Vector:
         return self._U_basis
     
-    # the trial basis is only changed by _append_basis, _rotate_basis and _reset_basis, which also inform the followers
+    @property
+    def _followed_basis(self) -> Vector | None:
+        return self._U_basis
+    
     def _store_basis(self, value: Vector | None):
-        r"""Store the trial basis and mark the dependent components for assembly, without informing the followers."""
         self._mark_for_assembly(U=True)
         self._U_basis = value
         self.U = None if value is None else self.fom.U.restrict(value)
-    
-    def _append_basis(self, basis: Vector):
-        r"""Append columns to the trial basis."""
-        self._store_basis(basis if self.U_basis is None else np.hstack([self.U_basis, basis]))
-        for follower in self._followers:
-            follower.add_basis(basis)
-    
-    def _rotate_basis(self, rotation: np.ndarray):
-        r"""Replace the trial basis :math:`U_N` by :math:`U_N \cdot \text{rotation}`."""
-        self._store_basis(self.U_basis @ rotation)
-        for follower in self._followers:
-            follower.rotate_basis(rotation)
-    
-    def _reset_basis(self):
-        r"""Remove all columns of the trial basis."""
-        self._store_basis(None)
-        for follower in self._followers:
-            follower.reset_basis()
         
     @property
     def V_basis(self) -> AffineLinear[Mu, Vector]:
@@ -209,56 +291,16 @@ class ROM(FOM[Mu]):
         self._trial2test = trial2test
         self._followers = []
         
-        self._state = self._link(state, 'state', StateEstimator)
-        self._output = self._link(output, 'output', OutputEstimator)
+        self._state = _connect_estimator(self, state, 'state', StateEstimator)
+        self._output = _connect_estimator(self, output, 'output', OutputEstimator)
     
-    def _link(self, estimator: ErrorEstimator[Mu] | None, name: str, kind: type) -> ErrorEstimator[Mu] | None:
-        r"""Link ``estimator`` to this model after checking that it is of the given ``kind``. Returns the estimator, ``None`` if it is ``None``."""
-        if estimator is None:
-            return None
-        if not isinstance(estimator, kind):
-            raise ValueError(f"The {name} estimator must be a {kind.__name__}, got {estimator.__class__.__name__}.")
-        estimator.rom = self
-        return estimator
-    
-    def _require_residual(self):
-        r"""
-        Set up the evaluator of the dual norm :math:`\|f(\mu) - B(\mu) U_N u_N\|_{V'}`, to ensure it is precomputed during the offline phase.
-        """
-        if self._residual_evaluator is not None:
-            return
+    def _make_residual(self) -> _NormEvaluator[Mu]:
+        r"""Evaluator of :math:`\|f(\mu) - B(\mu) U_N u_N\|_{V'}`, online-efficient unless the test space inner product is parameter-dependent."""
         if self.fom.V.is_parametric:
             warn("An affine decomposition of the residual is not possible for FOMs with parameter-dependent test space inner product. Thus, the error bounds can not be evaluated online efficient.", UserWarning)
-            evaluator = _FullNormEvaluator
-        else:
-            evaluator = _AffineNormEvaluator
-        self._residual_evaluator = evaluator(self.fom.V.dual, self.fom.f, self.fom.B)
-        self._add_follower(self._residual_evaluator)
+            return _FullNormEvaluator(self.fom.V.dual, self.fom.f, self.fom.B)
+        return _AffineNormEvaluator(self.fom.V.dual, self.fom.f, self.fom.B)
     
-    @property
-    def _residual(self) -> _NormEvaluator[Mu]:
-        r"""Evaluator of the dual norm of the residual."""
-        if self._residual_evaluator is None:
-            warn("The residual of the reduced-order model is used without being required before, so it is set up during the online phase. Call '_require_residual' when linking the estimator to keep the offline/online decomposition.", UserWarning)
-            self._require_residual()
-        return self._residual_evaluator
-    
-    def _add_follower(self, follower: _BasisFollower[Mu]):
-        r"""
-        Let ``follower`` follow the trial basis :math:`U_N` of this model: it gets the current basis at once and all later changes, and it is assembled with the model.
-        
-        Doing so again does nothing; a follower of another model raises a ``ValueError``.
-        """
-        if follower._follows is self:
-            return
-        if follower._follows is not None:
-            raise ValueError(f"{follower.__class__.__name__} already follows the basis of another reduced-order model.")
-        follower.reset_basis()
-        if self.U_basis is not None:
-            follower.add_basis(self.U_basis)
-        follower._follows = self
-        self._followers.append(follower)
-        
     def enrich_estimators(self, mu: Mu, state: bool = False, output: bool = False):
         r"""
         Enrich the selected estimators with the offline sample :math:`\mu`, see `ErrorEstimator.enrich`.
@@ -331,8 +373,7 @@ class ROM(FOM[Mu]):
         self._assemble_B()
         self._assemble_f()
         self._assemble_l()
-        for follower in self._followers:
-            follower.assemble()
+        self._assemble_followers()
         
         
     def add_basis(self, basis: Vector):
@@ -630,8 +671,8 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         super().__init__(fom, trial2test=primal_trial2test, solver=solver[0])
         self.dual = PrimalDualROM(fom.dual, dual_state, None, None, dual_trial2test, None, solver[1], _dual=self) if _dual is None else _dual
         # linked after the dual model exists, as the estimators may use it
-        self._state = self._link(state, 'state', StateEstimator)
-        self._output = self._link(output, 'output', PrimalDualOutputEstimator)
+        self._state = _connect_estimator(self, state, 'state', StateEstimator)
+        self._output = _connect_estimator(self, output, 'output', PrimalDualOutputEstimator)
         
         
     def _assemble_B_mixed(self):
@@ -728,5 +769,5 @@ class PrimalDualGalerkinROM(GalerkinROM[Mu], PrimalDualROM[Mu]):
         super().__init__(fom, solver=solver[0])
         self.dual = PrimalDualGalerkinROM(fom.dual, dual_state, None, None, solver[1], _dual=self) if _dual is None else _dual
         # linked after the dual model exists, as the estimators may use it
-        self._state = self._link(state, 'state', StateEstimator)
-        self._output = self._link(output, 'output', PrimalDualOutputEstimator)
+        self._state = _connect_estimator(self, state, 'state', StateEstimator)
+        self._output = _connect_estimator(self, output, 'output', PrimalDualOutputEstimator)
