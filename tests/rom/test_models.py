@@ -9,10 +9,11 @@ import numpy as np
 import pytest
 
 from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
-from ulmRBM.rom import ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM, ExactStability, ExactContinuity, ExactOutput, StabilityOutput
+from ulmRBM.rom import SCMStability, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, StabilityEstimator, ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM, ExactStability, ExactContinuity, ExactOutput, StabilityOutput
 from ulmRBM.solver import DirectSolver
 from ulmRBM.rom._models import _MissingEstimator
 from ulmRBM.products import EuclideanInnerProduct
+from ulmRBM.affine import AffineLinear
 from tests.problems import StationaryProblem, as_dense
 from ulmRBM.rom._residuals import _AffineNormEvaluator, _FullNormEvaluator
 
@@ -85,6 +86,253 @@ class TestNormEvaluator:
         norm.add_basis(rng.standard_normal((n, 1)))
         norm.assemble()
         assert calls[3:] == ['_add_basis']
+
+
+class TestResidualStateEstimator:
+
+    @pytest.fixture(params=[True, False], ids=['galerkin', 'petrov-galerkin'])
+    def problem(self, request):
+        return StationaryProblem(galerkin=request.param)
+
+    def make_rom(self, problem):
+        kwargs = dict(stability='direct', continuity='direct', solver=DirectSolver())
+        if problem.galerkin:
+            rom = GalerkinROM(GalerkinFOM(problem.B, problem.f, problem.U, coercive=True, **kwargs))
+        else:
+            rom = ROM(FOM(problem.B, problem.f, problem.U, problem.V, **kwargs))
+        rom.add_basis(np.column_stack([problem.solution(mu) for mu in SNAPSHOT_MUS]))
+        return rom
+
+    @pytest.fixture
+    def rom(self, problem):
+        return self.make_rom(problem)
+
+    def make(self, rom, continuity=True):
+        estimator = ResidualStateEstimator(ExactStability(rom.fom), ExactContinuity(rom.fom) if continuity else None)
+        estimator.rom = rom
+        return estimator
+
+    def test_bounds(self, problem, rom):
+        estimator = self.make(rom)
+        assert estimator.rom is rom and estimator.lower_bound_available
+        for mu in TEST_MUS:
+            u = rom.solve(mu)
+            error = rom.fom.U.norm(mu, problem.solution(mu) - rom.reconstruct(mu, u))
+            ub, lb = estimator.upper_bound(mu, u), estimator.lower_bound(mu, u)
+            assert 0 < lb <= error * (1 + 1e-8) and error <= ub * (1 + 1e-8)
+            r = problem.f_dense(mu) - problem.B_dense(mu) @ rom.reconstruct(mu, u)
+            r = np.sqrt(r @ np.linalg.solve(problem.MV, r))
+            np.testing.assert_allclose([lb, ub], [r / problem.continuity(mu), r / problem.stability(mu)], rtol=1e-6)
+
+    def test_several_estimators(self, rom):
+        """Several estimators can belong to the same model."""
+        first, second = self.make(rom), self.make(rom, continuity=False)
+        u = rom.solve(TEST_MUS[0])
+        assert first.rom is second.rom is rom
+        assert first.upper_bound(TEST_MUS[0], u) == second.upper_bound(TEST_MUS[0], u)
+
+    def test_vanishing_stability(self, rom):
+        class VanishingStability(StabilityEstimator):
+            def lower_bound(self, mu):
+                return 0.0
+        estimator = ResidualStateEstimator(VanishingStability(rom.fom), ExactContinuity(rom.fom))
+        estimator.rom = rom
+        u = rom.solve(TEST_MUS[0])
+        assert estimator.upper_bound(TEST_MUS[0], u) == np.inf
+
+    def test_lower_bound_requires_continuity(self, rom):
+        estimator = self.make(rom, continuity=False)
+        assert not estimator.lower_bound_available
+        with pytest.raises(ValueError, match="lower bound"):
+            estimator.lower_bound(TEST_MUS[0], rom.solve(TEST_MUS[0]))
+
+    def test_invalid_use(self, problem, rom):
+        estimator = self.make(rom)
+        estimator.rom = rom   # the same model again is fine
+        other = self.make_rom(problem)
+        with pytest.raises(ValueError, match="another reduced-order model"):
+            estimator.rom = other
+        with pytest.raises(ValueError, match="does not match"):
+            ResidualStateEstimator(ExactStability(other.fom)).rom = rom
+        with pytest.raises(ValueError, match="belongs to no"):
+            ResidualStateEstimator(ExactStability(rom.fom)).upper_bound(TEST_MUS[0], np.ones(3))
+
+
+class TestSeveralColumns:
+    """The norm evaluators evaluate the norm for each column of ``g``, with the corresponding column of ``x``."""
+
+    @pytest.mark.parametrize("evaluator", [_AffineNormEvaluator, _FullNormEvaluator])
+    def test_columns(self, evaluator, rng):
+        problem = StationaryProblem(galerkin=False)
+        g = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        single = [evaluator(problem.U.dual, AffineLinear(problem.l.theta, [G[:, i] for G in g.data]), problem.B.T) for i in range(2)]
+        both = evaluator(problem.U.dual, g, problem.B.T)
+        W, Q = rng.standard_normal((problem.n, 3)), rng.standard_normal((3, 3))
+        for norm in single + [both]:
+            norm.add_basis(W)
+            norm.rotate_basis(Q)
+        x = rng.standard_normal((3, 2))
+        for mu in TEST_MUS:
+            values = both(mu, x)
+            assert values.shape == (2,)
+            np.testing.assert_allclose(values, [single[i](mu, x[:, i]) for i in range(2)], rtol=1e-10)
+            np.testing.assert_allclose(both(mu), [single[i](mu) for i in range(2)], rtol=1e-10)
+
+
+class TestResidualOutputEstimator:
+
+    @pytest.fixture(params=[True, False], ids=['galerkin', 'petrov-galerkin'])
+    def problem(self, request):
+        return StationaryProblem(galerkin=request.param)
+
+    def make_fom(self, problem, l=None):
+        kwargs = dict(l=problem.l if l is None else l, stability='direct', continuity='direct', solver=DirectSolver())
+        if problem.galerkin:
+            return GalerkinFOM(problem.B, problem.f, problem.U, coercive=True, **kwargs)
+        return FOM(problem.B, problem.f, problem.U, problem.V, **kwargs)
+
+    @pytest.fixture
+    def rom(self, problem):
+        fom = self.make_fom(problem)
+        rom = (GalerkinROM if problem.galerkin else ROM)(fom)
+        rom.add_basis(np.column_stack([problem.solution(mu) for mu in SNAPSHOT_MUS]))
+        return rom
+
+    @pytest.mark.parametrize("kind", ['stability', 'exact'])
+    def test_same_as_old_estimators(self, rom, kind):
+        """The bounds equal those of `StabilityOutput` and `ExactOutput`."""
+        fom = rom.fom
+        if kind == 'stability':
+            new, old = StabilityDualNorm(ExactStability(fom)), StabilityOutput(fom, ExactStability(fom))
+        else:
+            new, old = ExactDualNorm(fom), ExactOutput(fom)
+        estimator = ResidualOutputEstimator(new)
+        estimator.rom = rom
+        for mu in TEST_MUS:
+            u = rom.solve(mu)
+            np.testing.assert_allclose(new(mu, 0), old.upper_bound(mu), rtol=1e-8)
+            np.testing.assert_allclose(estimator.upper_bound(mu, u), old.upper_bound(mu) * rom._residual_norm(mu, u), rtol=1e-8)
+
+    @pytest.mark.parametrize("kind", ['stability', 'exact'])
+    def test_several_outputs(self, problem, kind):
+        l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        l1 = AffineLinear(problem.l.theta, [2 * l_q + 1 for l_q in problem.l_terms])
+        foms = [self.make_fom(problem, l) for l in (None, l1, l2)]
+        bounds = [StabilityDualNorm(ExactStability(f)) if kind == 'stability' else ExactDualNorm(f) for f in foms]
+        for mu in TEST_MUS:
+            value = bounds[2](mu, 0)
+            assert value.shape == (2,)
+            np.testing.assert_allclose(value, [bounds[0](mu, 0), bounds[1](mu, 0)], rtol=1e-10)
+
+    @pytest.mark.parametrize("kind", ['stability', 'exact'])
+    def test_bounds(self, problem, rom, kind):
+        dual_norm = StabilityDualNorm(ExactStability(rom.fom)) if kind == 'stability' else ExactDualNorm(rom.fom)
+        estimator = ResidualOutputEstimator(dual_norm)
+        estimator.rom = rom
+        for mu in TEST_MUS:
+            u = rom.solve(mu)
+            error = abs(problem.output(mu) - rom.output(mu, u))
+            assert error <= estimator.upper_bound(mu, u) * (1 + 1e-8)
+
+    @pytest.mark.parametrize("kind", ['stability', 'exact'])
+    def test_basis(self, problem, rom, kind, rng):
+        """With a basis W, the bound is the norm of l - B^* W v, also after basis changes."""
+        fom = rom.fom
+        dual_norm = StabilityDualNorm(ExactStability(fom)) if kind == 'stability' else ExactDualNorm(fom)
+        W1, W2, Q = rng.standard_normal((problem.n, 2)), rng.standard_normal((problem.n, 1)), rng.standard_normal((3, 3))
+        dual_norm.add_basis(W1)
+        dual_norm.add_basis(W2)
+        dual_norm.rotate_basis(Q)
+        W = np.hstack([W1, W2]) @ Q
+        for mu in TEST_MUS:
+            v = rng.standard_normal(3)
+            g = problem.l_dense(mu) - problem.B_dense(mu).T @ W @ v
+            if kind == 'stability':
+                expected = np.sqrt(g @ np.linalg.solve(problem.MU, g)) / problem.stability(mu)
+            else:
+                z = np.linalg.solve(problem.B_dense(mu).T, g)
+                expected = np.sqrt(z @ problem.MV @ z)
+            np.testing.assert_allclose(dual_norm(mu, v), expected, rtol=1e-6)
+        dual_norm.reset_basis()
+        np.testing.assert_allclose(dual_norm(TEST_MUS[0], 0), ExactDualNorm(fom)(TEST_MUS[0], 0) if kind == 'exact' else StabilityDualNorm(ExactStability(fom))(TEST_MUS[0], 0), rtol=1e-10)
+        with pytest.raises(ValueError, match="coefficients"):
+            dual_norm(TEST_MUS[0], np.ones(3))
+
+    def test_invalid_use(self, problem, rom):
+        dual_norm = ExactDualNorm(rom.fom)
+        with pytest.raises(ValueError, match="coefficients"):
+            dual_norm(TEST_MUS[0], np.ones(3))   # W is empty
+        with pytest.raises(ValueError, match="Invalid value"):
+            dual_norm(TEST_MUS[0], 'min')
+        with pytest.raises(TypeError):
+            dual_norm(TEST_MUS[0])   # v is mandatory
+        other = self.make_fom(problem)
+        with pytest.raises(ValueError, match="does not match"):
+            ResidualOutputEstimator(ExactDualNorm(other)).rom = rom
+        other.l = None
+        with pytest.raises(ValueError, match="output functional"):
+            ExactDualNorm(other)
+
+    def test_update(self, rom):
+        """The update is passed on to the stability estimator."""
+        stability = SCMStability(rom.fom, TEST_MUS, eigenvalues='direct')
+        dual_norm = StabilityDualNorm(stability)
+        dual_norm.update(TEST_MUS[0])
+        assert stability.n == 1
+
+
+class TestPrimalDualResidualOutputEstimator:
+    """The basis of the dual norm bound is set to the dual trial basis by hand, the automatic link with the ROM follows later."""
+
+    @pytest.fixture(params=[True, False], ids=['galerkin', 'petrov-galerkin'])
+    def problem(self, request):
+        return StationaryProblem(galerkin=request.param)
+
+    @pytest.fixture
+    def rom(self, problem):
+        kwargs = dict(l=problem.l, stability='direct', continuity='direct', solver=DirectSolver())
+        if problem.galerkin:
+            fom = PrimalDualGalerkinFOM(problem.B, problem.f, problem.U, coercive=True, **kwargs)
+            rom = PrimalDualGalerkinROM(fom, ExactStability(fom))
+        else:
+            fom = PrimalDualFOM(problem.B, problem.f, problem.U, problem.V, **kwargs)
+            rom = PrimalDualROM(fom, ExactStability(fom))
+        rom.add_basis(np.column_stack([problem.solution(mu) for mu in SNAPSHOT_MUS[:2]]))
+        rom.dual.add_basis(np.column_stack([problem.dual_solution(mu) for mu in SNAPSHOT_MUS]))
+        return rom
+
+    def make_estimator(self, rom, kind):
+        dual_norm = StabilityDualNorm(ExactStability(rom.fom)) if kind == 'stability' else ExactDualNorm(rom.fom)
+        dual_norm.add_basis(rom.dual.U_basis)
+        estimator = PrimalDualResidualOutputEstimator(dual_norm)
+        estimator.rom = rom
+        return estimator, dual_norm
+
+    def test_same_as_old_bound(self, rom):
+        """With `StabilityDualNorm`, the bound is the former primal-dual bound, the product of the residual norms."""
+        estimator, _ = self.make_estimator(rom, 'stability')
+        for mu in TEST_MUS:
+            u, z = rom.solve(mu), rom.dual.solve(mu)
+            np.testing.assert_allclose(estimator.upper_bound(mu, u, z), rom.output_error_bound(mu, u, z), rtol=1e-8)
+
+    @pytest.mark.parametrize("kind", ['stability', 'exact'])
+    def test_bounds(self, problem, rom, kind):
+        estimator, dual_norm = self.make_estimator(rom, kind)
+        for mu in TEST_MUS:
+            u, z = rom.solve(mu), rom.dual.solve(mu)
+            error = abs(problem.output(mu) - rom.output(mu, u, z))
+            assert error <= estimator.upper_bound(mu, u, z) * (1 + 1e-8)
+            if kind == 'exact':
+                e = problem.dual_solution(mu) - rom.dual.U_basis @ z
+                np.testing.assert_allclose(dual_norm(mu, -z), np.sqrt(e @ problem.MV @ e), rtol=1e-6)
+
+    def test_invalid_rom(self, problem, rom):
+        primal = ROM(rom.fom, ExactStability(rom.fom)) if not problem.galerkin else GalerkinROM(rom.fom, ExactStability(rom.fom))
+        with pytest.raises(ValueError, match="primal-dual"):
+            PrimalDualResidualOutputEstimator(ExactDualNorm(rom.fom)).rom = primal
+        other = PrimalDualFOM(problem.B, problem.f, problem.U, problem.V, problem.l)
+        with pytest.raises(ValueError, match="does not match"):
+            PrimalDualResidualOutputEstimator(ExactDualNorm(other)).rom = rom
 
 
 class ROMContract:
