@@ -1,4 +1,4 @@
-"""
+r"""
 Reduced-Order Model (ROM) classes.
 
 Reduced-Order Models
@@ -18,15 +18,62 @@ Time-Stepping Reduced-Order Models
     
     StationaryTimeSteppingGalerkinROM
 
-Constant Estimators
--------------------
+Error Estimators
+----------------
+A-posteriori bounds of the error between a reduced-order model and its full-order model. An estimator is passed to the constructor of the model and linked to it, see `ROM`; the model provides the bounds by `ROM.error_bound` and `ROM.output_error_bound`.
 
-Rules of thumb for choosing an estimator:
+Interface
+~~~~~~~~~
+.. autosummary::
+    :toctree: generated/
+    
+    ErrorEstimator
+    EfficientErrorEstimator
+    StateEstimator
+    OutputEstimator
+    PrimalDualOutputEstimator
 
-- `ExactStability`, `ExactContinuity`, `ExactOutput`: the exact constants. Not online-efficient (unless the constants are known analytically), mainly a reference.
-- `ThetaStability`, `ThetaContinuity`: the cheapest bounds, but only for coercive Galerkin operators with positive coefficients :math:`\theta_q(\mu)` and positive semi-definite affine terms.
-- `SCMStability`, `SCMContinuity`: coercive Galerkin operators in general. For inf-sup constants, the classical SCM works with :math:`Q(Q+1)/2` affine terms and is mostly only practical for few terms.
-- If only the output error is of interest: `StabilityOutput` with any of the stability estimators above, or a primal-dual model (`PrimalDualROM`, `PrimalDualGalerkinROM`) with an additional dual reduced basis.
+State Estimators
+~~~~~~~~~~~~~~~~
+Bounds of the state error :math:`\|u(\mu) - U_N u_N(\mu)\|_U`.
+
+.. autosummary::
+    :toctree: generated/
+    
+    ResidualStateEstimator
+
+Output Estimators
+~~~~~~~~~~~~~~~~~
+Bounds of the output error :math:`|s(\mu) - s_N(\mu)|`.
+
+.. autosummary::
+    :toctree: generated/
+    
+    ResidualOutputEstimator
+
+Primal-Dual Output Estimators
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Bounds of the error of the primal-dual output of `PrimalDualROM` and `PrimalDualGalerkinROM`.
+
+.. autosummary::
+    :toctree: generated/
+    
+    PrimalDualResidualOutputEstimator
+
+Rules of Thumb
+~~~~~~~~~~~~~~
+- State error: `ResidualStateEstimator`. Its lower bound (and the relative lower bound) requires an additional continuity estimator.
+- Output error: `ResidualOutputEstimator` is cheap, but the bound only decays like the residual. For accurate output bounds, use a primal-dual model with `PrimalDualResidualOutputEstimator`, whose bound decays like the product of primal and dual residual, at the cost of an additional dual reduced basis.
+
+Building Blocks of Error Estimators
+-----------------------------------
+The error estimators are based on
+
+- **stability estimators**: lower bounds of the stability constant, for `ResidualStateEstimator` and `StabilityDualNorm`,
+- **continuity estimators**: upper bounds of the continuity constant, for the lower bound of `ResidualStateEstimator`,
+- **dual norm bounds**: upper bounds of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, for `ResidualOutputEstimator` and `PrimalDualResidualOutputEstimator`.
+
+Estimators of constants can be shared by several error estimators, e.g. by the state and the output estimator, and are then enriched only once.
 
 Interface
 ~~~~~~~~~
@@ -34,60 +81,58 @@ Interface
     :toctree: generated/
      
     ConstantEstimator
+    EfficientConstantEstimator
     StabilityEstimator
     ContinuityEstimator
-    EfficientConstantEstimator
-    OutputConstantEstimator
+    DualNormBound
+
+Stability Estimators
+~~~~~~~~~~~~~~~~~~~~
+.. autosummary::
+    :toctree: generated/
     
+    ExactStability
+    ThetaStability
+    SCMStability
+
+Rules of thumb:
+
+- `ExactStability`: not online-efficient (unless the constant is known analytically), mainly a reference.
+- `ThetaStability`: the cheapest bound, but only for coercive Galerkin operators with positive coefficients :math:`\theta_q(\mu)` and positive semi-definite affine terms.
+- `SCMStability`: coercive Galerkin operators in general. For inf-sup constants, the classical SCM works with :math:`Q(Q+1)/2` affine terms and is mostly only practical for few terms.
+
+Continuity Estimators
+~~~~~~~~~~~~~~~~~~~~~
+.. autosummary::
+    :toctree: generated/
+    
+    ExactContinuity
+    ThetaContinuity
+    SCMContinuity
+
+Rules of thumb: as for the stability estimators.
+
+Dual Norm Bounds
+~~~~~~~~~~~~~~~~
+.. autosummary::
+    :toctree: generated/
+    
+    StabilityDualNorm
+    ExactDualNorm
+
+Rules of thumb:
+
+- `StabilityDualNorm`: online-efficient for a parameter-independent trial space inner product, as sharp as the stability estimator it is based on.
+- `ExactDualNorm`: the exact value with a full-order solve in each evaluation, mainly a reference.
+
 Algorithms
 ~~~~~~~~~~
-Setting up any `EfficientConstantEstimator`
+Setting up any `EfficientConstantEstimator`.
 
 .. autosummary::
     :toctree: generated/
     
     greedy_constant_estimator
-
-     
-Exact Estimators
-~~~~~~~~~~~~~~~~
-In general not online-efficient but useful as reference, or if the exact constants of the `ParametricOperator` can be evaluated fast via custom functions (e.g. if the constants are known analytically).
-
-.. autosummary::
-    :toctree: generated/
-    
-    ExactStability
-    ExactContinuity
-    
-Min/Max-Theta Estimators
-~~~~~~~~~~~~~~~~~~~~~~~~
-Online-efficient estimators, under additional assumptions on the system matrices.
-
-.. autosummary::
-    :toctree: generated/
-    
-    ThetaStability
-    ThetaContinuity
-    
-Successive Constraint Method (SCM)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Online-efficient estimators.
-
-.. autosummary::
-    :toctree: generated/
-    
-    SCMStability
-    SCMContinuity
-
-Output Estimators
-~~~~~~~~~~~~~~~~~
-Estimators for the residual-to-output constant used by `ROM.output_error_bound`.
-
-.. autosummary::
-    :toctree: generated/
-    
-    ExactOutput
-    StabilityOutput
 """
 
 from ._constants import *

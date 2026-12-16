@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
-from ulmRBM.rom import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, StabilityEstimator, ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM, ExactStability, ExactContinuity, ExactOutput, StabilityOutput
+from ulmRBM.rom import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, StabilityEstimator, ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM, ExactStability, ExactContinuity
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import EuclideanInnerProduct
 from ulmRBM.affine import AffineLinear
@@ -225,21 +225,6 @@ class TestResidualOutputEstimator:
         rom = (GalerkinROM if problem.galerkin else ROM)(fom)
         rom.add_basis(np.column_stack([problem.solution(mu) for mu in SNAPSHOT_MUS]))
         return rom
-
-    @pytest.mark.parametrize("kind", ['stability', 'exact'])
-    def test_same_as_old_estimators(self, rom, kind):
-        """The bounds equal those of `StabilityOutput` and `ExactOutput`."""
-        fom = rom.fom
-        if kind == 'stability':
-            new, old = StabilityDualNorm(ExactStability(fom)), StabilityOutput(fom, ExactStability(fom))
-        else:
-            new, old = ExactDualNorm(fom), ExactOutput(fom)
-        estimator = ResidualOutputEstimator(new)
-        estimator.rom = rom
-        for mu in TEST_MUS:
-            u = rom.solve(mu)
-            np.testing.assert_allclose(new(mu, 0), old.upper_bound(mu), rtol=1e-8)
-            np.testing.assert_allclose(estimator.upper_bound(mu, u), old.upper_bound(mu) * rom._residual(mu, u), rtol=1e-8)
 
     @pytest.mark.parametrize("kind", ['stability', 'exact'])
     def test_several_outputs(self, problem, kind):

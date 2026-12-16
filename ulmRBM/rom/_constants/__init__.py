@@ -1,12 +1,11 @@
 """
-Classes to estimate inf-sup, coercivity, continuity and residual-to-output constants.
+Classes to estimate inf-sup, coercivity and continuity constants.
 """
 
 from ._interface import *
 from ._exact import *
 from ._scm import *
 from ._theta import *
-from ._output import *
 from ._algorithms import *
 
 _submodules = [

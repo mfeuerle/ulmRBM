@@ -12,6 +12,8 @@ __all__ = [
     'ResidualStateEstimator',
     'OutputEstimator',
     'ResidualOutputEstimator',
+    'PrimalDualOutputEstimator',
+    'PrimalDualResidualOutputEstimator',
     'DualNormBound',
     'StabilityDualNorm',
     'ExactDualNorm',
