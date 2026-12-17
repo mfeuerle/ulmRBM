@@ -38,7 +38,7 @@ class DualErrorEstimator(_BasisFollower[Mu], _Enrichable[Mu]):
     
     with the operator :math:`B(\mu)` and output functional :math:`l(\mu)` of a full-order model, a basis :math:`W` and coefficients :math:`v`.
     
-    **Usage.** The basis :math:`W` starts empty and is controlled by :meth:`add_basis`, :meth:`rotate_basis` and :meth:`reset_basis`, usually following a basis of a reduced-order model. For a bound ``dual_error``, ``dual_error(mu, v)`` evaluates the bound for the coefficients :math:`v`, ``dual_error(mu, 0)`` the bound of :math:`\|B(\mu)^{-*} l(\mu)\|_V` and ``dual_error(mu, 'min')`` a bound of :math:`\min_v \|B(\mu)^{-*} l(\mu) - W v\|_V`, usually the minimum of the bound over :math:`v`. For several outputs, i.e. :math:`l(\mu) \in \mathbb{R}^{n \times p}`, it is evaluated for each output.
+    **Usage.** The basis :math:`W` starts empty and is controlled by :meth:`add_basis`, :meth:`rotate_basis` and :meth:`reset_basis`, usually following a basis of a reduced-order model. For a bound ``dual_error``, ``dual_error(mu, v)`` evaluates the bound for the coefficients :math:`v`, ``dual_error(mu, 0)`` the bound of :math:`\|B(\mu)^{-*} l(\mu)\|_V` and ``dual_error(mu, 'min')`` the bound of :math:`\min_v \|B(\mu)^{-*} l(\mu) - W v\|_V`. For several outputs, i.e. :math:`l(\mu) \in \mathbb{R}^{n \times p}`, it is evaluated for each output.
     
     **Online efficiency.** It holds :math:`B(\mu)^{-*} l(\mu) - W v = B(\mu)^{-*} (l(\mu) - B(\mu)^* W v)`. Subclasses bound this with norms of :math:`l(\mu) - B(\mu)^* W v`, e.g. :math:`\|l(\mu) - B(\mu)^* W v\|_{U'} / \sigma_{\text{LB}}(\mu)`. As this expression is affine in :math:`\mu`, its norms can be evaluated online-efficiently for parameter-independent inner products, from the inner products of the affine terms, precomputed for the current basis.
     
@@ -63,16 +63,16 @@ class DualErrorEstimator(_BasisFollower[Mu], _Enrichable[Mu]):
     
     def __call__(self, mu: Mu, v: Vector | int | str) -> float | np.ndarray:
         r"""
-        Upper bound of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`.
+        Upper bounds of :math:`\|B(\mu)^{-*} l_i(\mu) - W v_i\|_V`, :math:`i = 1, \ldots, p`, with :math:`l(\mu)` of shape ``(n,)`` or ``(n, p)`` and the basis :math:`W` of shape ``(m, N)``.
         
         Args:
             mu:
-                Parameter value at which to evaluate the bound.
+                Parameter value at which to evaluate the bounds.
             v:
-                Coefficients :math:`v` of shape ``(N,)``, or ``(N, p)`` for ``p`` outputs. ``0`` for :math:`v = 0` and ``'min'`` for the minimum over :math:`v`.
+                Coefficients of shape ``(N,)`` if :math:`l(\mu)` is of shape ``(n,)``, or ``(N, p)`` if it is of shape ``(n, p)``. ``0`` for :math:`v = 0` and ``'min'`` for the minimum over :math:`v_i`.
         
         Returns:
-            The upper bound, or an array of shape ``(p,)`` for ``p`` outputs.
+            The bound, scalar if :math:`l(\mu)` is of shape ``(n,)``, otherwise an array of shape ``(p,)``.
         """
         if isinstance(v, str):
             if v != 'min':
@@ -90,16 +90,16 @@ class DualErrorEstimator(_BasisFollower[Mu], _Enrichable[Mu]):
     @abstractmethod
     def _bound(self, mu: Mu, x: Vector | str | None) -> float | np.ndarray:
         r"""
-        Upper bound as in `__call__`, with the current data.
+        Upper bounds of `__call__`.
         
         Args:
             mu:
-                Parameter value at which to evaluate the bound.
+                Parameter value at which to evaluate the bounds.
             x:
-                Coefficients :math:`v`, ``None`` for :math:`v = 0`, or ``'min'``.
+                ``v`` of `__call__`, with ``None`` for :math:`v = 0`.
         
         Returns:
-            The upper bound, or an array of shape ``(p,)`` for ``p`` outputs.
+            The bounds as in `__call__`.
         """
         ...
 

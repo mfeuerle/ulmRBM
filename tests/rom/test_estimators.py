@@ -7,7 +7,7 @@ import pytest
 
 from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.rom import ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM
-from ulmRBM.rom.estimators import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualError, ExactDualError, StabilityEstimator, ExactStability, ExactContinuity
+from ulmRBM.rom.estimators import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, OrthogonalResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualError, ExactDualError, StabilityEstimator, ExactStability, ExactContinuity
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import EuclideanInnerProduct
 from ulmRBM.affine import AffineLinear
@@ -214,6 +214,80 @@ class TestResidualOutputEstimator:
         dual_error.enrich(TEST_MUS[0])
         dual_error.enrich(TEST_MUS[0].copy())
         assert stability.calls == 1
+
+
+class TestOrthogonalResidualOutputEstimator:
+    """Due to the orthogonality of the residual to the test basis, the dual error estimator is minimized over the test basis, which it follows."""
+
+    @pytest.fixture(params=[True, False], ids=['galerkin', 'petrov-galerkin'])
+    def problem(self, request):
+        return StationaryProblem(galerkin=request.param)
+
+    make_fom = TestResidualOutputEstimator.make_fom
+
+    def make_rom(self, problem, fom=None, output=None):
+        rom = (GalerkinROM if problem.galerkin else ROM)(self.make_fom(problem) if fom is None else fom, output=output)
+        rom.add_basis(np.column_stack([problem.solution(mu) for mu in SNAPSHOT_MUS[:2]]))
+        return rom
+
+    @pytest.fixture
+    def rom(self, problem):
+        return self.make_rom(problem)
+
+    def make_dual_error(self, fom, kind):
+        return StabilityDualError(ExactStability(fom)) if kind == 'stability' else ExactDualError(fom)
+
+    def exact_bound(self, problem, rom, mu, u):
+        """``||r||_{V'} min_v ||B^{-*} l - V_N(mu) v||_V`` with dense matrices."""
+        r = problem.f_dense(mu) - problem.B_dense(mu) @ rom.reconstruct(mu, u)
+        z = np.linalg.solve(problem.B_dense(mu).T, problem.l_dense(mu))
+        V = rom.V_basis(mu)
+        e = z - V @ np.linalg.solve(V.T @ problem.MV @ V, V.T @ problem.MV @ z)
+        return np.sqrt(r @ np.linalg.solve(problem.MV, r)) * np.sqrt(e @ problem.MV @ e)
+
+    @pytest.mark.parametrize("kind", ['stability', 'exact'])
+    def test_bounds(self, problem, rom, kind):
+        """The bound is valid and at most the bound of `ResidualOutputEstimator`; with `ExactDualError`, it is the residual norm times the best approximation error of the dual solution in the test space."""
+        estimator = OrthogonalResidualOutputEstimator(self.make_dual_error(rom.fom, kind))
+        residual = ResidualOutputEstimator(self.make_dual_error(rom.fom, kind))
+        estimator.rom = residual.rom = rom
+        for mu in TEST_MUS:
+            u = rom.solve(mu)
+            error = abs(problem.output(mu) - rom.output(mu, u))
+            ub = estimator.upper_bound(mu, u)
+            assert error <= ub * (1 + 1e-8)
+            assert ub <= residual.upper_bound(mu, u) * (1 + 1e-8)
+            if kind == 'exact':
+                np.testing.assert_allclose(ub, self.exact_bound(problem, rom, mu, u), rtol=1e-6)
+
+    def test_follows_test_basis(self, problem, rom):
+        """After linking, the dual error estimator follows later changes of the test basis."""
+        estimator = OrthogonalResidualOutputEstimator(ExactDualError(rom.fom))
+        estimator.rom = rom
+        rom.add_basis(problem.solution(np.array([1.5, 1.5])))
+        rom.orthonormalize()
+        for mu in TEST_MUS:
+            u = rom.solve(mu)
+            np.testing.assert_allclose(estimator.upper_bound(mu, u), self.exact_bound(problem, rom, mu, u), rtol=1e-6)
+
+    @pytest.mark.parametrize("kind", ['stability', 'exact'])
+    def test_several_outputs(self, problem, kind):
+        l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
+        l1 = AffineLinear(problem.l.theta, [2 * l_q + 1 for l_q in problem.l_terms])
+        estimators = []
+        for l in (None, l1, l2):
+            fom = self.make_fom(problem, l)
+            estimators.append(OrthogonalResidualOutputEstimator(self.make_dual_error(fom, kind)))
+            self.make_rom(problem, fom, output=estimators[-1])
+        for mu in TEST_MUS:
+            u = estimators[0].rom.solve(mu)
+            value = estimators[2].upper_bound(mu, u)
+            assert value.shape == (2,)
+            np.testing.assert_allclose(value, [estimators[0].upper_bound(mu, u), estimators[1].upper_bound(mu, u)], rtol=1e-8)
+
+    def test_other_fom(self, problem, rom):
+        with pytest.raises(ValueError, match="does not match"):
+            OrthogonalResidualOutputEstimator(ExactDualError(self.make_fom(problem))).rom = rom
 
 
 class TestPrimalDualResidualOutputEstimator:

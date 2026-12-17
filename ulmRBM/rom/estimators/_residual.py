@@ -7,6 +7,7 @@ from __future__ import annotations
 __all__ = [
     'ResidualStateEstimator',
     'ResidualOutputEstimator',
+    'OrthogonalResidualOutputEstimator',
     'PrimalDualResidualOutputEstimator',
     'TimeSteppingResidualStateEstimator',
 ]
@@ -111,6 +112,32 @@ class ResidualOutputEstimator(OutputEstimator[Mu], _ResidualEstimator[Mu]):
     
     def upper_bound(self, mu: Mu, u: Vector) -> float | np.ndarray:
         return self.rom._residual(mu, u) * self._dual_error(mu, 0)
+
+
+class OrthogonalResidualOutputEstimator(ResidualOutputEstimator[Mu]):
+    r"""
+    Residual-based estimator of the output error that uses the orthogonality :math:`\langle r(\mu), V_N(\mu) v \rangle = 0` of the residual to the test basis,
+    
+    .. math::
+        |s(\mu) - s_N(\mu)| = |\langle r(\mu), B(\mu)^{-*} l(\mu) - V_N(\mu) v \rangle| \leq \|r(\mu)\|_{V'} \min_v \|B(\mu)^{-*} l(\mu) - V_N(\mu) v\|_V.
+    
+    The second factor is bounded by a `DualErrorEstimator`. The bound is at most the one of `ResidualOutputEstimator` with the same dual error estimator.
+    """
+    
+    def __init__(self, dual_error: DualErrorEstimator[Mu]):
+        r"""
+        Args:
+            dual_error:
+                Method for bounding :math:`\|B(\mu)^{-*} l(\mu) - V_N(\mu) v\|_V` from above.
+        """
+        super().__init__(dual_error)
+    
+    def _link_rom(self, rom: ROM[Mu]):
+        super()._link_rom(rom)
+        rom._add_follower(self._dual_error, BasisKey.TEST)
+    
+    def upper_bound(self, mu: Mu, u: Vector) -> float | np.ndarray:
+        return self.rom._residual(mu, u) * self._dual_error(mu, 'min')
 
 
 class PrimalDualResidualOutputEstimator(PrimalDualOutputEstimator[Mu], _ResidualEstimator[Mu]):

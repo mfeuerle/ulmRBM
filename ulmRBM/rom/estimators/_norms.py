@@ -46,9 +46,9 @@ class _NormEvaluator(_BasisFollower[Mu]):
             ip:
                 Inner product defining the norm.
             g:
-                Affine decomposition of the vector :math:`g(\mu)`.
+                Affine decomposition of :math:`g(\mu)` of shape ``(n,)`` or ``(n, p)``.
             A:
-                Affine decomposition of the matrix :math:`A(\mu)`.
+                Affine decomposition of :math:`A(\mu)` of shape ``(n, m)``.
         """
         self._ip: InnerProduct[Mu] = ip
         r"""Inner product defining the norm."""
@@ -60,16 +60,16 @@ class _NormEvaluator(_BasisFollower[Mu]):
     
     def __call__(self, mu: Mu, x: Vector | str | None = None) -> float | np.ndarray:
         r"""
-        Evaluate the norm :math:`\|g(\mu) - A(\mu) W(\mu) x\|`.
+        Evaluate the norms :math:`\|g_i(\mu) - A(\mu) W(\mu) x_i\|`, :math:`i = 1, \ldots, p`, with the basis :math:`W(\mu)` of shape ``(m, N)``.
         
         Args:
             mu:
-                Parameter value at which to evaluate the norm.
+                Parameter value at which to evaluate the norms.
             x:
-                Coefficients :math:`x` of shape ``(N,)``, or ``(N, p)`` for the :math:`p` columns of :math:`g(\mu)`. ``None`` for :math:`x = 0` and ``'min'`` for the :math:`x` that minimizes the norm.
+                Coefficients of shape ``(N,)`` if :math:`g(\mu)` is of shape ``(n,)``, or ``(N, p)`` if it is of shape ``(n, p)``. ``None`` for :math:`x = 0` and ``'min'`` for the :math:`x_i` that minimizes the norm.
         
         Returns:
-            The norm, or an array of shape ``(p,)`` of the norms of the columns.
+            The norm, scalar if :math:`g(\mu)` is of shape ``(n,)``, otherwise an array of shape ``(p,)``.
         """
         self.assemble()
         if isinstance(x, str):
@@ -86,14 +86,14 @@ class _NormEvaluator(_BasisFollower[Mu]):
     @abstractmethod
     def _minimizer(self, mu: Mu) -> Vector:
         r"""
-        Minimizer :math:`\operatorname{arg\,min}_x \|g(\mu) - A(\mu) W(\mu) x\|` for a non-empty basis, with the current data.
+        Minimizer of the norms of `__call__` over :math:`x`, for a non-empty basis.
         
         Args:
             mu:
                 Parameter value at which to minimize.
         
         Returns:
-            Minimizer :math:`x` of shape ``(N,)``, or ``(N, p)`` for the :math:`p` columns of :math:`g(\mu)`.
+            Minimizer :math:`x`, of the shape of ``x`` in `__call__`.
         """
         ...
 

@@ -34,6 +34,7 @@ Bounds of the output error :math:`|s(\mu) - s_N(\mu)|`.
     :toctree: generated/
     
     ResidualOutputEstimator
+    OrthogonalResidualOutputEstimator
 
 Primal-Dual Output Estimators
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -56,7 +57,7 @@ Bounds of the state errors at all time points of `StationaryTimeSteppingGalerkin
 Rules of Thumb
 ~~~~~~~~~~~~~~
 - State error: `ResidualStateEstimator`. Its lower bound (and the relative lower bound) requires an additional continuity estimator.
-- Output error: `ResidualOutputEstimator` is cheap, but the bound only decays like the residual. For accurate output bounds, use a primal-dual model with `PrimalDualResidualOutputEstimator`, whose bound decays like the product of primal and dual residual, at the cost of an additional dual reduced basis.
+- Output error: `ResidualOutputEstimator` is cheap, but the bound only decays like the residual. `OrthogonalResidualOutputEstimator` is never worse and decays faster if the test basis also approximates the dual solution :math:`B(\mu)^{-*} l(\mu)`, but is more expensive for a parameter-dependent test basis. For accurate output bounds, use a primal-dual model with `PrimalDualResidualOutputEstimator`, whose bound decays like the product of primal and dual residual, at the cost of an additional dual reduced basis.
 
 Building Blocks of Error Estimators
 -----------------------------------
@@ -64,7 +65,7 @@ The error estimators are based on
 
 - **stability estimators**: lower bounds of the stability constant, for `ResidualStateEstimator`, `StabilityDualError` and (of the implicit operator) `TimeSteppingResidualStateEstimator`,
 - **continuity estimators**: upper bounds of the continuity constant, for the lower bound of `ResidualStateEstimator` and (of the explicit operator) `TimeSteppingResidualStateEstimator`,
-- **dual error estimators**: upper bounds of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, for `ResidualOutputEstimator` and `PrimalDualResidualOutputEstimator`.
+- **dual error estimators**: upper bounds of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, for `ResidualOutputEstimator`, `OrthogonalResidualOutputEstimator` and `PrimalDualResidualOutputEstimator`.
 
 Estimators of constants can be shared by several error estimators, e.g. by the state and the output estimator, and are then enriched only once.
 
@@ -105,8 +106,8 @@ Continuity Estimators
 
 Rules of thumb: as for the stability estimators.
 
-Dual Norm Bounds
-~~~~~~~~~~~~~~~~
+Dual Error Estimators
+~~~~~~~~~~~~~~~~~~~~~
 .. autosummary::
     :toctree: generated/
     
