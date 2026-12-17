@@ -27,22 +27,44 @@ class OnlineEfficiencyWarning(UserWarning):
     
     def __init__(self, what: str, reason: str):
         r"""
-        Args:
-            what:
-                The part that is not online-efficient, e.g. ``"ExactDualError"``.
-            reason:
-                Why, e.g. ``"it solves a full-order system in each evaluation"``.
+
+        Parameters
+        ----------
+        what
+            The part that is not online-efficient, e.g. ``"ExactDualError"``.
+        reason
+            Why, e.g. ``"it solves a full-order system in each evaluation"``.
         """
         super().__init__(f"{what} is not online-efficient, as {reason}.")
     
     @classmethod
     def issue(cls, what: str, reason: str):
-        r"""Issue the warning, pointing to the first line of code outside the package, see `__init__` for the arguments."""
+        r"""
+        Issue the warning, pointing to the first line of code outside the package.
+        
+        Parameters
+        ----------
+        what, reason
+            See `__init__`.
+        """
         warn(cls(what, reason), skip_file_prefixes=_LIBRARY)
 
 
 def _quotient(a: float | np.ndarray, b: float | np.ndarray, default: float) -> float | np.ndarray:
-    r"""Elementwise :math:`a/b`, with ``default`` where :math:`b` is not positive."""
+    r"""
+    Elementwise quotient :math:`a/b`.
+    
+    Parameters
+    ----------
+    a, b
+        Numerator and denominator, broadcastable.
+    default
+        Value where :math:`b` is not positive.
+    
+    Returns
+    -------
+    The quotient, a float for scalar ``a`` and ``b``.
+    """
     a, b = np.broadcast_arrays(a, b)
     q = np.full(a.shape, default, dtype=float)
     np.divide(a, b, out=q, where=b > 0)

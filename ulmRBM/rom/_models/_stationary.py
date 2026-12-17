@@ -30,7 +30,20 @@ from ._common import _TrialTestBases, _GalerkinBases, _ResidualProvider, _bounds
 
 
 def _primal_dual_pair(value: object | list | tuple, message: str) -> list:
-    r"""Return ``[primal, dual]`` for a list of two values, otherwise use the single ``value`` for both."""
+    r"""
+    Split a value into the values for the primal and the dual model.
+    
+    Parameters
+    ----------
+    value
+        A list of two values, or a single value for both.
+    message
+        Error message for a list of another length.
+    
+    Returns
+    -------
+    The list ``[primal, dual]``.
+    """
     if isinstance(value, (list, tuple)):
         if len(value) != 2:
             raise ValueError(message)
@@ -134,19 +147,20 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
                  trial2test: Callable[[Vector], AffineLinear[Mu, Vector]] = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None):
         r"""
-        Args:
-            fom:
-                Full-order model to reduce.
-            state:
-                Estimator of the state error, e.g. `ResidualStateEstimator`. Required for `error_bound`.
-            output:
-                Estimator of the output error, e.g. `ResidualOutputEstimator`. Required for `output_error_bound`.
-            trial2test:
-                Trial-to-Test operator :math:`T(\mu)` to define the test space basis via :math:`V_N(\mu) = T(\mu) U_N`. If ``None`` and the test space inner product of ``fom`` is parameter independent, defaults to the supremizing operator of the full-order model (which always yields a well-posed reduced model), otherwise the user has to provide a custom operator. It has to act linearly on each column, since `orthonormalize` transforms the test basis like the trial basis, and affine test basis vectors need the same coefficient functions for all columns.
-            solver:
-                Solver for the reduced linear system. Defaults to `DirectSolver`.
-        
         The estimators are linked to the model, see `ErrorEstimator.rom`. Both are optional; requesting a bound whose estimator is missing raises a ``ValueError``.
+        
+        Parameters
+        ----------
+        fom
+            Full-order model to reduce.
+        state
+            Optional, estimator of the state error, e.g. `ResidualStateEstimator`. Required for `error_bound`.
+        output
+            Optional, estimator of the output error, e.g. `ResidualOutputEstimator`. Required for `output_error_bound`.
+        trial2test
+            Optional, trial-to-test operator :math:`T(\mu)` to define the test space basis via :math:`V_N(\mu) = T(\mu) U_N`. If ``None`` and the test space inner product of ``fom`` is parameter independent, defaults to the supremizing operator of the full-order model (which always yields a well-posed reduced model), otherwise the user has to provide a custom operator. It has to act linearly on each column, since `orthonormalize` transforms the test basis like the trial basis, and affine test basis vectors need the same coefficient functions for all columns.
+        solver
+            Optional, solver for the reduced linear system. Defaults to `DirectSolver`.
         """
         
         if solver is None: solver = DirectSolver()
@@ -235,13 +249,14 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         
         Everything an estimator is based on is enriched as well. Samples already used are skipped, so estimators of constants shared by several estimators are enriched only once.
         
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            state:
-                If ``True``, enrich the state estimator.
-            output:
-                If ``True``, enrich the output estimator.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        state
+            If ``True``, enrich the state estimator.
+        output
+            If ``True``, enrich the output estimator.
         """
         for name, selected, estimator in [('state', state, self._state), ('output', output, self._output)]:
             if selected:
@@ -255,14 +270,16 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         
         Computes :math:`U_N u_N(\mu)` to obtain the full-order representation of the reduced solution :math:`u_N(\mu)`.
         
-        Args:
-            mu:
-                Parameter value at which to reconstruct the solution.
-            u:
-                Optional reduced-order solution(s) :math:`(N,)` or :math:`(N,k)`. If ``None``, the reduced solution at :math:`\mu` is computed via :meth:`solve` and then reconstructed.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to reconstruct the solution.
+        u
+            Optional, reduced-order solution(s) :math:`(N,)` or :math:`(N,k)`. If ``None``, the reduced solution at :math:`\mu` is computed via :meth:`solve` and then reconstructed.
         
-        Returns:
-            :math:`(n,)` or :math:`(n,k)` reduced-order approximation of the full-order solution .
+        Returns
+        -------
+        :math:`(n,)` or :math:`(n,k)` reduced-order approximation of the full-order solution .
         """
         if u is None: u = self.solve(mu)
         return self.U_basis @ u
@@ -275,20 +292,22 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         Computes :math:`\|u(\mu) - U_N u_N(\mu)\|_U` where :math:`u(\mu)` is the
         full-order solution and :math:`U_N u_N(\mu)` is the reconstructed reduced solution.
         
-        Args:
-            mu:
-                Parameter value at which to compute the error.
-            u:
-                Reduced-order solution vector :math:`(N,)`. If ``None``, computed via :meth:`solve`.
-            u_fom:
-                Full-order solution vector :math:`(n,)`. If ``None``, computed via :meth:`fom.solve`.
-            abs:
-                If ``True``, return the absolute error.
-            rel:
-                If ``True``, return the relative error :math:`\|u(\mu) - U_N u_N(\mu)\|_U / \|u(\mu)\|_U`.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to compute the error.
+        u
+            Optional, reduced-order solution vector :math:`(N,)`. If ``None``, computed via :meth:`solve`.
+        u_fom
+            Optional, full-order solution vector :math:`(n,)`. If ``None``, computed via :meth:`fom.solve`.
+        abs
+            If ``True``, return the absolute error.
+        rel
+            If ``True``, return the relative error :math:`\|u(\mu) - U_N u_N(\mu)\|_U / \|u(\mu)\|_U`.
         
-        Returns:
-            True error :math:`\|u(\mu) - U_N u_N(\mu)\|_U`, the relative error, or a tuple ``(abs, rel)`` of both, depending on the flags.
+        Returns
+        -------
+        True error :math:`\|u(\mu) - U_N u_N(\mu)\|_U`, the relative error, or a tuple ``(abs, rel)`` of both, depending on the flags.
         """
         if not (abs or rel):
             raise ValueError("At least one of 'abs' or 'rel' must be True.")
@@ -312,16 +331,18 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         
         where the upper bound is infinite if :math:`\Delta(\mu) \geq \|U_N u_N(\mu)\|_U`. The relative bounds are only online-efficient if the trial space inner product is a fixed or affine matrix.
         
-        Args:
-            mu:
-                Parameter value at which to estimate the error.
-            u:
-                Reduced solution :math:`(N,)`. If ``None``, computed via :meth:`solve`.
-            aub, rub, alb, rlb:
-                Request the absolute upper, relative upper, absolute lower and relative lower bound. The lower bounds require an estimator with lower bound, e.g. `ResidualStateEstimator` with a continuity estimator.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to estimate the error.
+        u
+            Optional, reduced solution :math:`(N,)`. If ``None``, computed via :meth:`solve`.
+        aub, rub, alb, rlb
+            Request the absolute upper, relative upper, absolute lower and relative lower bound. The lower bounds require an estimator with lower bound, e.g. `ResidualStateEstimator` with a continuity estimator.
         
-        Returns:
-            The requested bound, or a dictionary with the keys ``'aub'``, ``'rub'``, ``'alb'`` and ``'rlb'`` if several bounds are requested.
+        Returns
+        -------
+        The requested bound, or a dictionary with the keys ``'aub'``, ``'rub'``, ``'alb'`` and ``'rlb'`` if several bounds are requested.
         """
         if u is None: u = self.solve(mu)
         if (rub or rlb) and isinstance(self.U, RestrictedInnerProduct):
@@ -335,16 +356,18 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         Computes :math:`|l(\mu)^T u(\mu) - l_N(\mu)^T u_N(\mu)|` (per output) where :math:`u(\mu)` is the
         full-order solution and :math:`u_N(\mu)` is the reduced solution.
         
-        Args:
-            mu:
-                Parameter value at which to compute the error.
-            u:
-                Reduced-order solution vector :math:`(N,)`. If ``None``, computed via :meth:`solve`.
-            u_fom:
-                Full-order solution vector :math:`(n,)`. If ``None``, computed via :meth:`fom.solve`.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to compute the error.
+        u
+            Optional, reduced-order solution vector :math:`(N,)`. If ``None``, computed via :meth:`solve`.
+        u_fom
+            Optional, full-order solution vector :math:`(n,)`. If ``None``, computed via :meth:`fom.solve`.
         
-        Returns:
-            True error in the output of interest, an array of shape ``(p,)`` for ``p`` outputs.
+        Returns
+        -------
+        True error in the output of interest, an array of shape ``(p,)`` for ``p`` outputs.
         """
         return abs(self.fom.output(mu, u_fom) - self.output(mu, u))
     
@@ -357,16 +380,18 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         .. note::
             For a better error bound, consider `PrimalDualROM` / `PrimalDualGalerkinROM`.
         
-        Args:
-            mu:
-                Parameter value at which to estimate the error.
-            u:
-                Reduced solution :math:`(N,)`. If ``None``, computed via :meth:`solve`.
-            aub, rub, alb, rlb:
-                Requested bounds, see `error_bound`.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to estimate the error.
+        u
+            Optional, reduced solution :math:`(N,)`. If ``None``, computed via :meth:`solve`.
+        aub, rub, alb, rlb
+            Requested bounds, see `error_bound`.
         
-        Returns:
-            The requested bound, or a dictionary of the requested bounds, see `error_bound`.
+        Returns
+        -------
+        The requested bound, or a dictionary of the requested bounds, see `error_bound`.
         """
         if u is None: u = self.solve(mu)
         return _bounds(self._output, 'output', lambda mu, u: np.abs(self.output(mu, u)), (mu, u), aub, rub, alb, rlb)
@@ -397,15 +422,17 @@ class GalerkinROM(GalerkinFOM[Mu], _GalerkinBases[Mu], ROM[Mu]):
                  output: OutputEstimator[Mu] | None = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None):
         r"""
-        Args:
-            fom:
-                Full-order model to reduce.
-            state:
-                Estimator of the state error. Required for `error_bound`, see `ROM`.
-            output:
-                Estimator of the output error. Required for `output_error_bound`, see `ROM`.
-            solver:
-                Solver for the reduced linear system. Defaults to :class:`DirectSolver`.
+
+        Parameters
+        ----------
+        fom
+            Full-order model to reduce.
+        state
+            Optional, estimator of the state error. Required for `error_bound`, see `ROM`.
+        output
+            Optional, estimator of the output error. Required for `output_error_bound`, see `ROM`.
+        solver
+            Optional, solver for the reduced linear system. Defaults to :class:`DirectSolver`.
         """
         if not isinstance(fom, GalerkinFOM):
             raise ValueError("The FOM must be a GalerkinFOM for a GalerkinROM.")
@@ -447,21 +474,23 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
                  solver: list[Solver | Callable[[Matrix, Vector, Vector|None], Vector]] | Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
                  _dual: PrimalDualROM[Mu] = None):
         r"""
-        Args:
-            fom:
-                Full-order model to reduce.
-            state:
-                Estimator of the primal state error. Required for `error_bound`, see `ROM`.
-            output:
-                Estimator of the error of the primal-dual output, e.g. `PrimalDualResidualOutputEstimator`. Required for `output_error_bound`.
-            dual_state:
-                Estimator of the dual state error, used by the dual model ``dual``. As the constants of primal and dual model coincide, it can be based on the same estimators of constants as ``state``.
-            primal_trial2test:
-                Trial-to-Test operator for the primal model. See `ROM` and `PrimalDualFOM` for details.
-            dual_trial2test:
-                Trial-to-Test operator for the dual model. See `ROM` and `PrimalDualFOM` for details.
-            solver:
-                List of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `ROM` and `PrimalDualFOM`.
+
+        Parameters
+        ----------
+        fom
+            Full-order model to reduce.
+        state
+            Optional, estimator of the primal state error. Required for `error_bound`, see `ROM`.
+        output
+            Optional, estimator of the error of the primal-dual output, e.g. `PrimalDualResidualOutputEstimator`. Required for `output_error_bound`.
+        dual_state
+            Optional, estimator of the dual state error, used by the dual model ``dual``. As the constants of primal and dual model coincide, it can be based on the same estimators of constants as ``state``.
+        primal_trial2test
+            Optional, trial-to-test operator for the primal model. See `ROM` and `PrimalDualFOM` for details.
+        dual_trial2test
+            Optional, trial-to-test operator for the dual model. See `ROM` and `PrimalDualFOM` for details.
+        solver
+            Optional, list of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `ROM` and `PrimalDualFOM`.
         """
         
         solver   = _primal_dual_pair(solver,   "Solver must be a list of two solvers for primal and dual.")
@@ -501,16 +530,18 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         r"""
         Primal-dual output :math:`s_N(\mu) = l(\mu)^T U_N u_N(\mu) - r(\mu)^T Z_N z_N(\mu)`, see `PrimalDualROM`.
         
-        Args:
-            mu:
-                Parameter value at which to compute the output.
-            u:
-                Reduced primal solution. If ``None``, computed via :meth:`solve`.
-            z:
-                Reduced dual solution. If ``None``, computed via ``dual.solve``.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to compute the output.
+        u
+            Optional, reduced primal solution. If ``None``, computed via :meth:`solve`.
+        z
+            Optional, reduced dual solution. If ``None``, computed via ``dual.solve``.
         
-        Returns:
-            The output, a scalar for a single output and an array of shape ``(p,)`` for ``p`` outputs.
+        Returns
+        -------
+        The output, a scalar for a single output and an array of shape ``(p,)`` for ``p`` outputs.
         """
         if self.l is None:
             raise ValueError("No output functional defined for this model.")
@@ -525,15 +556,20 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         r"""
         Guaranteed a-posteriori bounds of the error :math:`|s(\mu) - s_N(\mu)|` of the primal-dual output, given by the output estimator.
         
-        Args:
-            mu:
-                Parameter value at which to estimate the error.
-            u:
-                Reduced primal solution. If ``None``, computed via :meth:`solve`.
-            z:
-                Reduced dual solution. If ``None``, computed via ``dual.solve``.
-            aub, rub, alb, rlb:
-                Requested bounds, see `ROM.output_error_bound`.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to estimate the error.
+        u
+            Optional, reduced primal solution. If ``None``, computed via :meth:`solve`.
+        z
+            Optional, reduced dual solution. If ``None``, computed via ``dual.solve``.
+        aub, rub, alb, rlb
+            Requested bounds, see `ROM.output_error_bound`.
+        
+        Returns
+        -------
+        The requested bound, or a dictionary of the requested bounds, see `ROM.error_bound`.
         """
         if u is None: u = self.solve(mu)
         if z is None: z = self.dual.solve(mu)
@@ -555,13 +591,15 @@ class PrimalDualGalerkinROM(GalerkinROM[Mu], PrimalDualROM[Mu]):
                  solver: list[Solver | Callable[[Matrix, Vector, Vector|None], Vector]] | Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
                  _dual: PrimalDualGalerkinROM[Mu] = None):
         r"""
-        Args:
-            fom:
-                Full-order model to reduce.
-            state, output, dual_state:
-                Estimators of the primal state error, of the error of the primal-dual output and of the dual state error, see `PrimalDualROM`.
-            solver:
-                List of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `GalerkinROM` and `PrimalDualGalerkinFOM`.
+
+        Parameters
+        ----------
+        fom
+            Full-order model to reduce.
+        state, output, dual_state
+            Optional, estimators of the primal state error, of the error of the primal-dual output and of the dual state error, see `PrimalDualROM`.
+        solver
+            Optional, list of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `GalerkinROM` and `PrimalDualGalerkinFOM`.
         """
         
         solver   = _primal_dual_pair(solver,   "Solver must be a list of two solvers for primal and dual.")

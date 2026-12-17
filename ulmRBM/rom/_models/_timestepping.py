@@ -109,13 +109,15 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
                  state: TimeSteppingStateEstimator[Mu] | None = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
         r"""
-        Args:
-            fom:
-                Full-order model for which to construct the reduced-order model.
-            state:
-                Estimator of the state errors, e.g. `TimeSteppingResidualStateEstimator`. Required for `error_bound`. It is linked to the model, see `ErrorEstimator.rom`.
-            solver:
-                Solver for the implicit operations. Defaults to a direct solver with factorization.
+
+        Parameters
+        ----------
+        fom
+            Full-order model for which to construct the reduced-order model.
+        state
+            Optional, estimator of the state errors, e.g. `TimeSteppingResidualStateEstimator`. Required for `error_bound`. It is linked to the model, see `ErrorEstimator.rom`.
+        solver
+            Optional, solver for the implicit operations. Defaults to a direct solver with factorization.
         """
         self.fom = fom
         self.t = fom.t
@@ -125,7 +127,13 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         
     @override
     def _make_residual(self) -> _TimeSteppingNormEvaluator[Mu]:
-        r"""Evaluator of the residuals of the time steps and of the error of the initial value, online-efficient unless the inner product of :math:`W` is parameter-dependent."""
+        r"""
+        Build the evaluator of the residuals of the time steps and of the error of the initial value.
+        
+        Returns
+        -------
+        The evaluator, online-efficient unless the inner product of :math:`W` is parameter-dependent.
+        """
         if self.fom.W.is_parametric:
             OnlineEfficiencyWarning.issue("The residual of the reduced-order model", "the inner product of W is parameter-dependent, so it is evaluated in the full dimension")
         return _TimeSteppingNormEvaluator(self.fom)
@@ -176,11 +184,12 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         
         Everything an estimator is based on is enriched as well; samples already used are skipped.
         
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            state:
-                If ``True``, enrich the state estimator.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        state
+            If ``True``, enrich the state estimator.
         """
         if state:
             if self._state is None:
@@ -193,14 +202,16 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         
         Computes :math:`W_{\text{basis}} u_N(\mu)` to obtain the full-order representation of the reduced solution :math:`u_N(\mu)`.
         
-        Args:
-            mu:
-                Parameter value at which to reconstruct the solution.
-            u:
-                Optional reduced-order solution. If ``None``, the reduced solution at :math:`\mu` is computed via :meth:`solve` and then reconstructed.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to reconstruct the solution.
+        u
+            Optional, reduced-order solution. If ``None``, the reduced solution at :math:`\mu` is computed via :meth:`solve` and then reconstructed.
         
-        Returns:
-            :math:`(n,)` reduced-order approximation of the full-order solution.
+        Returns
+        -------
+        :math:`(n,)` reduced-order approximation of the full-order solution.
         """
         if u is None: u = self.solve(mu)
         return TimeSteppingSolution(u.t, self.W_basis @ u.u)
@@ -212,16 +223,18 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         
         Computes :math:`e_k := \|u(t_k;\mu) - W_{\text{basis}} u_N(t_k;\mu)\|_W` where :math:`u(t_k;\mu)` is the full-order solution and :math:`W_{\text{basis}} u_N(t_k;\mu)` is the reconstructed reduced solution at time :math:`t_k`.
         
-        Args:
-            mu:
-                Parameter value at which to compute the error.
-            u:
-                Reduced-order solution. If ``None``, computed via :meth:`solve`.
-            u_fom:
-                Full-order solution. If ``None``, computed via :meth:`fom.solve`.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to compute the error.
+        u
+            Optional, reduced-order solution. If ``None``, computed via :meth:`solve`.
+        u_fom
+            Optional, full-order solution. If ``None``, computed via :meth:`fom.solve`.
         
-        Returns:
-            True error :math:`e = (e_0, \ldots, e_K) \in \mathbb{R}^{K+1}`.
+        Returns
+        -------
+        True error :math:`e = (e_0, \ldots, e_K) \in \mathbb{R}^{K+1}`.
         """
         if u is None: u = self.solve(mu)
         if u_fom is None: u_fom = self.fom.solve(mu)
@@ -237,16 +250,18 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         
         The relative bounds are formed per time point as in `ROM.error_bound`, with :math:`\|W_{\text{basis}} u_N(t_k;\mu)\|_W`.
         
-        Args:
-            mu:
-                Parameter value at which to estimate the error.
-            u:
-                Reduced-order solution. If ``None``, computed via :meth:`solve`.
-            aub, rub, alb, rlb:
-                Requested bounds, see `ROM.error_bound`.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to estimate the error.
+        u
+            Optional, reduced-order solution. If ``None``, computed via :meth:`solve`.
+        aub, rub, alb, rlb
+            Requested bounds, see `ROM.error_bound`.
                 
-        Returns:
-            The requested bounds :math:`(\Delta_0, \ldots, \Delta_K)`, or a dictionary of them, see `ROM.error_bound`.
+        Returns
+        -------
+        The requested bounds :math:`(\Delta_0, \ldots, \Delta_K)`, or a dictionary of them, see `ROM.error_bound`.
         """
         if u is None: u = self.solve(mu)
         if (rub or rlb) and isinstance(self.W, RestrictedInnerProduct):
