@@ -7,11 +7,13 @@ from ulmRBM.rom import StationaryTimeSteppingGalerkinROM
 from ulmRBM.rom.estimators import ExactStability, ExactContinuity, ResidualTimeSteppingStateEstimator, StabilityEstimator
 from ulmRBM.rom.estimators._norms import _TimeSteppingResidual
 from ulmRBM.rom.estimators._norms import _AffineNormEvaluator, _FullNormEvaluator
+from ulmRBM.rom._following import BasisKey
 from ulmRBM.fom import ParametricGalerkinOperator, StationaryTimeSteppingGalerkinFOM
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.products import EuclideanInnerProduct
 from tests.fom.test_timestepping import build_fom, SCHEMES
+from tests.rom.common import BasisRecorder
 
 MUS = [0.6, 1.3, 1.9]
 SNAPSHOT_MU = 1.0
@@ -80,14 +82,26 @@ def test_residual_is_affine(rom):
     """For a parameter-independent inner product, the residual is evaluated online-efficiently."""
     assert isinstance(rom._residual, _TimeSteppingResidual)
     assert isinstance(rom._residual._residual, _AffineNormEvaluator)
-    assert rom._residual in rom._followers
+    assert rom._residual in rom._followers[BasisKey.TRIAL]
+
+
+@pytest.mark.parametrize("key", [BasisKey.TRIAL, BasisKey.TEST])
+def test_follower_gets_the_basis(rom, fom, key):
+    """A follower of the trial or test basis, both the basis W, gets the current basis and all later changes."""
+    recorder = BasisRecorder(None)
+    rom._add_follower(recorder, key)
+    np.testing.assert_allclose(recorder.W, rom.W_basis, rtol=1e-12)
+    rom.add_basis(fom.solve(MUS[0]).u[:, [-1]])
+    np.testing.assert_allclose(recorder.W, rom.W_basis, rtol=1e-12)
+    rom.orthonormalize()
+    np.testing.assert_allclose(recorder.W, rom.W_basis, rtol=1e-10, atol=1e-12)
 
 
 def test_no_residual_without_estimator(fom):
     rom = make_rom(fom, state=None)
     rom.add_basis(fom.solve(SNAPSHOT_MU).u[:, [2, -1]])
     rom.assemble()
-    assert rom._residual_evaluator is None and rom._followers == []
+    assert rom._residual_evaluator is None and all(followers == [] for followers in rom._followers.values())
 
 
 def test_full_basis_reproduces_fom(full_rom, fom):

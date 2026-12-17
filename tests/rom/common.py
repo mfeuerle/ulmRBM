@@ -2,7 +2,9 @@
 
 import numpy as np
 
+from ulmRBM.affine import AffineLinear
 from ulmRBM.rom.estimators import ExactStability, ExactContinuity
+from ulmRBM.rom._following import _BasisFollower
 
 SNAPSHOT_MUS = np.array([[0.5, 0.5], [2.0, 1.0], [1.0, 2.0]])
 TEST_MUS = np.array([[0.8, 1.3], [1.7, 0.6], [1.2, 1.9], [0.6, 1.6]])
@@ -31,3 +33,24 @@ class CountingContinuity(ExactContinuity):
     def enrich(self, mu):
         self.calls = getattr(self, 'calls', 0) + 1
         super().enrich(mu)
+
+
+class BasisRecorder(_BasisFollower):
+    """Follower that applies each change of its basis at once, evaluated at the parameter ``mu``, to compare it with the basis of the model."""
+
+    def __init__(self, mu):
+        self.mu = mu
+        super().__init__()
+
+    def add_basis(self, basis):
+        basis = basis(self.mu) if isinstance(basis, AffineLinear) else basis
+        self.W = basis if self.W is None else np.hstack([self.W, basis])
+
+    def rotate_basis(self, rotation):
+        self.W = self.W @ rotation
+
+    def reset_basis(self):
+        self.W = None
+
+    def assemble(self):
+        pass

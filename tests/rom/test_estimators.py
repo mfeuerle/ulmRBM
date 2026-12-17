@@ -255,7 +255,7 @@ class TestPrimalDualResidualOutputEstimator:
         """A dual norm bound can follow the basis of only one model."""
         _, dual_norm = self.make_estimator(rom, 'exact')
         other = (PrimalDualGalerkinROM if problem.galerkin else PrimalDualROM)(rom.fom)
-        with pytest.raises(ValueError, match="another reduced-order model"):
+        with pytest.raises(ValueError, match="already follows another basis"):
             PrimalDualResidualOutputEstimator(dual_norm).rom = other
 
     @pytest.mark.parametrize("kind", ['stability', 'exact'])

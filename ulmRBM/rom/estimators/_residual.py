@@ -18,6 +18,7 @@ import numpy as np
 from ulmRBM.core import Mu, Vector
 from ulmRBM.fom import TimeSteppingSolution
 
+from .._following import BasisKey
 from .._utils import _quotient
 from ._interface import _ResidualEstimator, EfficientErrorEstimator, StateEstimator, OutputEstimator, PrimalDualOutputEstimator, TimeSteppingStateEstimator
 
@@ -135,7 +136,7 @@ class PrimalDualResidualOutputEstimator(PrimalDualOutputEstimator[Mu], _Residual
         if getattr(rom, 'dual', None) is not None and self._dual_norm.fom is not rom.fom:
             raise ValueError("The fom of the dual norm bound does not match the fom of the reduced order model.")
         super()._link_rom(rom)
-        rom.dual._add_follower(self._dual_norm)
+        rom.dual._add_follower(self._dual_norm, BasisKey.TRIAL)
     
     def _enrich(self, mu: Mu):
         self._dual_norm.enrich(mu)

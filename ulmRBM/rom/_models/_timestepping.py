@@ -16,15 +16,16 @@ from ulmRBM.core import NO_MU, Mu, Matrix, Vector
 from ulmRBM.solver import Solver, DirectSolver
 from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import ParametricGalerkinOperator, TimeSteppingSolution, StationaryTimeSteppingGalerkinFOM
-from ulmRBM.products import InnerProduct, EuclideanInnerProduct, RestrictedInnerProduct, orthonormalize
+from ulmRBM.products import RestrictedInnerProduct
 
 from ..estimators import TimeSteppingStateEstimator
 from ..estimators._norms import _TimeSteppingResidual
+from .._following import BasisKey
 from .._utils import OnlineEfficiencyWarning
-from ._common import _ResidualProvider, _bounds, _connect_estimator
+from ._common import _GalerkinTrialTestBasis, _ResidualProvider, _bounds, _connect_estimator
 
 
-class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _ResidualProvider[Mu]):
+class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _GalerkinTrialTestBasis[Mu], _ResidualProvider[Mu]):
     r"""Reduced-order model for time-stepping problems with a Galerkin operator and stationary operators.
     
     This reduced-order model approximates the space :math:`W` in `StationaryTimeSteppingGalerkinFOM` by a low-dimensional subspace :math:`W^N \subset W` spanned by :math:`W_{\text{basis}}`.
@@ -40,8 +41,6 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
     
     _state: TimeSteppingStateEstimator[Mu] | None
     r"""Estimator of the state errors, required for `error_bound`."""
-    
-    _W_basis: Vector | None = None
     
     _need_assemble: bool = True
      
@@ -93,16 +92,11 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         
     @property
     def W_basis(self) -> Vector:
-        return self._W_basis
+        return self._followed_basis(BasisKey.TRIAL)
     
-    @property
-    def _followed_basis(self) -> Vector | None:
-        return self._W_basis
-    
-    def _store_basis(self, value: Vector | None):
-        self._W_basis = value
+    def _basis_changed(self, key: BasisKey):
+        self.W = None if self.W_basis is None else self.fom.W.restrict(self.W_basis)
         self._need_assemble = True
-        self.W = None if value is None else self.fom.W.restrict(value)
     
     def _make_residual(self) -> _TimeSteppingResidual[Mu]:
         r"""Evaluator of the residuals of the time steps and of the error of the initial value, online-efficient unless the inner product of :math:`W` is parameter-dependent."""
@@ -130,7 +124,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         self.fom = fom
         self.t = fom.t
         self._solver = solver if solver is not None else DirectSolver(factorize=True)
-        self._followers = []
+        _GalerkinTrialTestBasis.__init__(self, fom.W, fom.W)
         self._state = _connect_estimator(self, state, 'state', TimeSteppingStateEstimator)
         
     def enrich_estimators(self, mu: Mu, state: bool = False):
@@ -160,7 +154,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         self._need_assemble = False
         
         if self.W_basis is not None:
-            W_basis = self._W_basis
+            W_basis = self.W_basis
             self.LI = W_basis.T @ self.fom.LI.B @ W_basis
             self.LE = W_basis.T @ self.fom.LE.B @ W_basis
             self.b = W_basis.T @ self.fom.b
@@ -184,43 +178,6 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
             self.b = None
             self.u0 = None
             self.l = None
-        
-        
-    def add_basis(self, basis: Vector):
-        r"""Add new basis vectors to ``W_basis``.
-        
-        Args:
-            basis:
-                New basis vectors :math:`(n, k)` to append.
-        """
-        if basis.ndim == 1: basis = basis.reshape(-1,1)
-        if basis.shape[0] != self.fom.n:
-            raise ValueError("Basis vector has incompatible dimension.")
-        self._append_basis(basis)
-        
-        
-    def orthonormalize(self, U: InnerProduct[Mu] | Matrix | None = None):
-        """
-        Orthonormalize ``W_basis`` with respect to a specified inner product.
-        
-        Performs orthonormalization using a parameter-independent
-        inner product. This improves numerical stability and ensures well-conditioned
-        reduced system matrices.
-        
-        Args:
-            U:
-                Parameter-independent inner product for orthonormalization.
-                If ``None`` and :attr:`fom.W` is parameter-independent, uses :attr:`fom.W`.
-                Otherwise uses Euclidean inner product.
-        """
-        if U is None: 
-            if self.fom.W.is_parametric:
-                U = EuclideanInnerProduct(self.fom.W.shape[0])
-            else:
-                U = self.fom.W
-                
-        _, Q = orthonormalize(self.W_basis, U)
-        self._rotate_basis(Q)
         
         
     def reconstruct(self, mu: Mu, u: TimeSteppingSolution = None) -> TimeSteppingSolution:
