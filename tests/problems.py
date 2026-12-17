@@ -23,6 +23,7 @@ from scipy.sparse.linalg import aslinearoperator
 
 from ulmRBM.affine import AffineLinear, AffineFunction
 from ulmRBM.products import MatrixInnerProduct
+from ulmRBM.solver import Solver, DirectSolver
 
 SCHEME_THETA = {'explicit_euler': 0.0, 'implicit_euler': 1.0, 'crank_nicolson': 0.5, 'theta_scheme_0.3': 0.3}
 r"""Weight :math:`\vartheta` of the implicit part for the tested one-step schemes."""
@@ -49,6 +50,17 @@ def as_dense(A) -> np.ndarray:
     if sp.sparse.issparse(A):
         return A.toarray()
     return A @ np.eye(A.shape[1])
+
+
+class CountingSolver(Solver):
+    """Direct solver counting the prepared inverses, i.e. the factorizations."""
+
+    def __init__(self):
+        self.count = 0
+
+    def _invert(self, A):
+        self.count += 1
+        return DirectSolver()._invert(A)
 
 
 THETA = [lambda mu: mu[0], lambda mu: mu[1], lambda mu: 1.0]

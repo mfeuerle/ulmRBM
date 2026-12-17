@@ -56,11 +56,10 @@ from .core import (
     ParametricLinear, TrivialParametric, 
     wrap_linear, unwrap,
 )
-from ulmRBM.solver import Solver, IterativeSolver, wrap_solver
+from ulmRBM.solver import Solver, _SolvableObject
 from ulmRBM.affine import AffineLinear
 
 
-# maybe add a flag to prevent warnings about default solvers
 
 
 class InnerProduct(ParametricLinear[Mu, Matrix]):
@@ -315,7 +314,7 @@ class InnerProduct(ParametricLinear[Mu, Matrix]):
         return InverseInnerProduct(self)
 
 
-class InverseInnerProduct(InnerProduct[Mu]):
+class InverseInnerProduct(InnerProduct[Mu], _SolvableObject[Mu]):
     r"""
     Inner product defined by the inverse of another inner product.
     
@@ -323,10 +322,9 @@ class InverseInnerProduct(InnerProduct[Mu]):
     
     .. math::
         (u, v)_{V^{-1}} = u^T M_V^{-1} v
-    """
     
-    default_solver = IterativeSolver(spd=True)
-    """Default solver used when no solver is explicitly specified."""
+    The systems with :math:`M_V` are solved by `solve`; the solver can be set later by `set_solver`, factorizations can be held by `factorize`.
+    """
     
     def __init__(self, 
                  ip: InnerProduct[Mu],
@@ -338,40 +336,19 @@ class InverseInnerProduct(InnerProduct[Mu]):
         ip
             The inner product to invert.
         solver
-            Optional, solver for computing :math:`M_V^{-1} v`. Can be a :class:`Solver` instance,
-            a callable with signature ``(A, b, x0=None) -> x``, or ``None`` to use the default solver.
-            If ``None``, a warning is issued when the solver is used.
+            Optional, solver for the systems with :math:`M_V`. Can be a :class:`Solver` instance or a callable with signature ``(A, b, x0) -> x``.
         """
         
-        super().__init__(ip.shape, ip.is_parametric)
-        self._ip = ip
+        InnerProduct.__init__(self, ip.shape, ip.is_parametric)
+        self._ip: InnerProduct[Mu] = ip
         """The original inner product whose inverse is represented."""
-        self.solver: Solver = solver
-        r"""
-        Solver used for computing the inverse.
-        
-        If no solver was specified manually, the :attr:`default_solver`
-        is used and a warning is issued.
-        """
+        _SolvableObject.__init__(self, ip, solver)
         
     def riesz(self, mu: Mu, u: Vector) -> Vector:
-        return self.solver(self._ip(mu), u)
+        return self.solve(mu, u)
     
     def _get_inverse(self) -> InnerProduct[Mu]:
         return self._ip
-        
-    @property
-    def solver(self) -> Solver:
-        if self._solver is None:
-            from warnings import warn
-            warn("No solver specified; using default solver.", UserWarning)
-            return self.default_solver
-        else:
-            return self._solver
-    
-    @solver.setter
-    def solver(self, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None):
-        self._solver = wrap_solver(solver) if solver is not None else None
         
         
 
@@ -487,7 +464,7 @@ class MatrixInnerProduct(InnerProduct[Mu]):
         M
             The matrix defining the inner product.
         solver
-            Optional, solver for computing :math:`M^{-1} v`, used for the dual inner product. If `None`, the default solver :attr:`InverseInnerProduct.default_solver` is used.
+            Optional, solver for computing :math:`M^{-1} v`, used for the dual inner product (see `InverseInnerProduct`).
         """
         M = wrap_linear(M)
         if isinstance(M, AffineLinear):
@@ -496,7 +473,7 @@ class MatrixInnerProduct(InnerProduct[Mu]):
         self._M: ParametricLinear[Mu, Matrix] = M
         """The matrix or linear operator defining the inner product."""
         if solver is not None:
-            self._inverse.solver = solver
+            self._inverse.set_solver(solver)
         
     def __call__(self, mu: Mu) -> LinearOperator:
         return self._M(mu)
@@ -538,21 +515,19 @@ class OperatorInnerProduct(RestrictedInnerProduct[Mu]):
         V
             The inner product on the range of :math:`B`.
         solver
-            Optional, solver used on :math:`B` and :math:`B^T` for :math:`B^{-1}` and :math:`B^{-T}`. If ``None``, the default solver :attr:`_InverseOperatorInnerProduct.default_solver` is used.
+            Optional, solver used on :math:`B` and :math:`B^T` for :math:`B^{-1}` and :math:`B^{-T}`, used for the dual inner product.
         """
         if B.shape[0] != B.shape[1]:
             raise ValueError("B can not be invertible as it is not square.")
         super().__init__(B, V)
         if solver is not None:
-            self._inverse.solver = solver
+            self._inverse.set_solver(solver)
         
     def _get_inverse(self):
         return _InverseOperatorInnerProduct(self)
 
 class _InverseOperatorInnerProduct(InverseInnerProduct[Mu]):
-    
-    default_solver = IterativeSolver()
-    """Default solver for solving systems with :math:`B` and :math:`B^T`."""
+    r"""Inverse of an `OperatorInnerProduct`, :math:`(u, v)_{U^{-1}} = u^T B^{-1} V^{-1} B^{-T} v`, solving the systems with :math:`B`."""
     
     _ip: OperatorInnerProduct[Mu]
     
@@ -566,24 +541,21 @@ class _InverseOperatorInnerProduct(InverseInnerProduct[Mu]):
         ip
             The :class:`OperatorInnerProduct` to invert.
         solver
-            Optional, solver for systems with :math:`B` and :math:`B^T`. If `None`, uses :attr:`default_solver`.
+            Optional, solver for systems with :math:`B` and :math:`B^T`.
         """
-
         super().__init__(ip, solver)
+        self._set_matrix(ip._basis)  # the systems are solved with B
         
     def riesz(self, mu: Mu, u: Vector) -> Vector:
-        B = self._ip._basis(mu)
-        Binv_u = self.solver(B, u, transpose=True)
+        Binv_u = self.solve(mu, u, transpose=True)
         Vinv = self._ip._ip._inverse
-        Vinv_Binv_u = Vinv.riesz(mu, Binv_u)
-        return self.solver(B, Vinv_Binv_u)
+        return self.solve(mu, Vinv.riesz(mu, Binv_u))
 
     def inner(self, mu: Mu, u: Vector, v: Vector = None) -> np.ndarray | float:
-        B = self._ip._basis(mu)
         Vinv = self._ip._ip._inverse
-        Binv_u = self.solver(B, u, transpose=True)
+        Binv_u = self.solve(mu, u, transpose=True)
         if v is not None:
-            Binv_v = self.solver(B, v, transpose=True)
+            Binv_v = self.solve(mu, v, transpose=True)
             return Vinv.inner(mu, Binv_u, Binv_v)
         return Vinv.inner(mu, Binv_u)
     

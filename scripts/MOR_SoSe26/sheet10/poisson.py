@@ -13,7 +13,7 @@ n = [50, 50]
 # g = AffineFunction([1.0], [lambda x: x[0]*x[1]])
 
 B, f, U_fnx, V_fnx = simple_elliptic(n)
-U = norms.h10(U_fnx, solver=DirectSolver(factorize=True))
+U = norms.h10(U_fnx, solver=DirectSolver())
 fom = GalerkinFOM(B, f, U, stability='direct', continuity='direct', solver=DirectSolver(), coercive=True)
 
 def solve_fom(mu):

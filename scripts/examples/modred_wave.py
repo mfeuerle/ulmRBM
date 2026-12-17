@@ -16,8 +16,8 @@ TIME  = SpaceTimeKey.TIME
 
 eigenvalues = 'direct'
 B_solver = lambda: DirectSolver()
-U_solver = lambda: DirectSolver(factorize=True)
-V_solver = lambda: DirectSolver(factorize=True)
+U_solver = lambda: DirectSolver()
+V_solver = lambda: DirectSolver()
 
 ########################################
 # Model Parameters

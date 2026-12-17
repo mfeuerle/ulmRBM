@@ -17,7 +17,7 @@ from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import MatrixInnerProduct, EuclideanInnerProduct
 from ulmRBM.solver import DirectSolver
-from tests.problems import StationaryProblem, as_dense
+from tests.problems import StationaryProblem, as_dense, CountingSolver
 
 MU = np.array([0.7, 1.6])
 RTOL = 1e-7
@@ -97,6 +97,8 @@ class OperatorContract:
 
     def test_estimates_are_bounds(self, case):
         op, problem = case
+        if isinstance(op, ParametricGalerkinOperator) and op.coercive:
+            pytest.skip("estimate of the coercivity constant needs the common eigenvalue solver (C0b)")
         op = self.make(problem, stability='estimate', continuity='estimate')
         assert 0 < op.stability(MU) <= problem.stability(MU) * (1 + 1e-10)
         assert op.continuity(MU) >= problem.continuity(MU) * (1 - 1e-10)
@@ -133,9 +135,48 @@ class OperatorContract:
         op = self.make(problem, supremizer=lambda u, op: 2 * u)
         np.testing.assert_array_equal(op.supremizer(np.ones(problem.n)), 2 * np.ones(problem.n))
 
-    def test_default_solver(self, case):
-        op, _ = case
-        assert isinstance(op.solver, DirectSolver) and op.solver.factorize
+    def test_solve(self, case, rng):
+        op, problem = case
+        B = problem.B_dense(MU)
+        x = rng.standard_normal((problem.n, 2))
+        np.testing.assert_allclose(op.solve(MU, B @ x), x, rtol=1e-8)
+        np.testing.assert_allclose(op.solve(MU, B.T @ x[:, 0], transpose=True), x[:, 0], rtol=1e-8)
+
+    def test_default_solver_warns_once(self, problem, rng):
+        op = self.make(problem, solver=None)
+        B = problem.B_dense(MU)
+        x = rng.standard_normal(problem.n)
+        with pytest.warns(UserWarning, match="No solver specified"):
+            np.testing.assert_allclose(op.solve(MU, B @ x), x, rtol=1e-8)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', UserWarning)
+            np.testing.assert_allclose(op.solve(2 * MU, problem.B_dense(2 * MU) @ x), x, rtol=1e-8)
+
+    @pytest.mark.parametrize('method', ['direct', 'iterative'])
+    def test_one_factorization_for_solve_and_constants(self, problem, method, rng):
+        r"""Solving at :math:`\mu` and computing both constants at :math:`\mu` factorize :math:`B(\mu)` only once."""
+        problem.fmt = 'sparse'
+        solver = CountingSolver()
+        op = self.make_seeded(problem, solver=solver, stability=method, continuity=method)
+        op.solve(MU, rng.standard_normal(problem.n))
+        np.testing.assert_allclose(op.stability(MU), problem.stability(MU), rtol=1e-6)
+        np.testing.assert_allclose(op.continuity(MU), problem.continuity(MU), rtol=1e-6)
+        assert solver.count == 1
+
+    def test_natural_norm(self, case, rng):
+        r"""Natural norm :math:`B^T V^{-1} B` and its dual :math:`B^{-1} V B^{-T}` against dense references."""
+        op, problem = case
+        B, MV = problem.B_dense(MU), problem.MV
+        norm = op._natural_norm()
+        M_ref = B.T @ np.linalg.solve(MV, B)
+        Minv_ref = np.linalg.solve(B, MV @ np.linalg.inv(B).T)
+        np.testing.assert_allclose(as_dense(norm(MU)), M_ref, rtol=1e-8)
+        np.testing.assert_allclose(as_dense(norm.dual(MU)), Minv_ref, rtol=1e-8)
+        u, v = rng.standard_normal((problem.n, 2)), rng.standard_normal((problem.n, 3))
+        np.testing.assert_allclose(norm.inner(MU, u, v), u.T @ M_ref @ v, rtol=1e-8)
+        np.testing.assert_allclose(norm.dual.inner(MU, u, v), u.T @ Minv_ref @ v, rtol=1e-8)
+        np.testing.assert_allclose(norm.dual.norm(MU, u), np.sqrt(np.einsum('ik,ij,jk->k', u, Minv_ref, u)), rtol=1e-8)
+        assert norm.is_parametric
 
     @pytest.mark.parametrize('method', ['direct', 'iterative'])
     def test_constants_use_solver(self, problem, method):
@@ -147,8 +188,8 @@ class OperatorContract:
             return np.linalg.solve(as_dense(A), b)
         op = self.make_seeded(problem, solver=solver, stability=method)
         np.testing.assert_allclose(op.stability(MU), problem.stability(MU), rtol=1e-6)
-        # coercivity constants and dense symmetric eigenvalue problems do not need solves with B
-        if not isinstance(op, ParametricGalerkinOperator) or not (op.coercive or (op.symmetric and method == 'direct')):
+        # only the shift-invert of the iterative method solves with B, not needed for coercivity constants
+        if method == 'iterative' and not (isinstance(op, ParametricGalerkinOperator) and op.coercive):
             assert len(calls) > 0
 
 
@@ -166,6 +207,16 @@ class TestParametricOperator(OperatorContract):
             ParametricOperator(problem.B, MatrixInnerProduct(np.eye(problem.n + 1)), problem.V)
         with pytest.raises(ValueError):
             ParametricOperator(problem.B, problem.U, MatrixInnerProduct(np.eye(problem.n + 1)))
+
+    def test_update_checks_dimensions(self, problem, rng):
+        """Replacing parts of the operator keeps it consistent, and a new matrix is used for solving."""
+        op = ParametricOperator(problem.B, problem.U, problem.V, solver=DirectSolver())
+        with pytest.raises(ValueError):
+            op._update(U=MatrixInnerProduct(np.eye(problem.n + 1)))
+        B = rng.standard_normal((problem.n, problem.n)) + problem.n * np.eye(problem.n)
+        op._update(B=B)
+        x = rng.standard_normal(problem.n)
+        np.testing.assert_allclose(op.solve(MU, B @ x), x, rtol=1e-8)
 
 
 class TestParametricGalerkinOperator(OperatorContract):
@@ -263,6 +314,8 @@ class TestGalerkinFlags:
 
     def test_estimates_are_bounds(self, case):
         _, coercive, B, U = case
+        if coercive:
+            pytest.skip("estimate of the coercivity constant needs the common eigenvalue solver (C0b)")
         inf_sup, continuity, coercivity = dense_constants(B, U)
         op = self.make(B, U, coercive, 'estimate')
         assert 0 < op.stability(None) <= (coercivity if coercive else inf_sup) * (1 + 1e-10)

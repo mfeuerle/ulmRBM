@@ -15,8 +15,8 @@ nx = [50]
 # u0 = AffineFunction([1.0], [lambda tx: np.sin(np.pi*tx[1])])
 
 B, f, U_fnx, V_fnx = simple_wave(K, nx)
-U = norms.h10(U_fnx, solver=DirectSolver(factorize=True))
-V = norms.h10(V_fnx, solver=DirectSolver(factorize=True))
+U = norms.h10(U_fnx, solver=DirectSolver())
+V = norms.h10(V_fnx, solver=DirectSolver())
 fom = FOM(B, f, U, V, stability='direct', continuity='direct', solver=DirectSolver())
 
 def solve_fom(mu):

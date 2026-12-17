@@ -18,7 +18,7 @@ from typing import override
 from ulmRBM.core import (
     NO_MU, Mu, Matrix, ParametricLinear, Vector
 )
-from ulmRBM.solver import Solver, IterativeSolver, wrap_solver
+from ulmRBM.solver import Solver
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.products import InnerProduct
 
@@ -66,7 +66,7 @@ class _Model(ParametricOperator[Mu]):
         return self.shape
     
     
-    def __init__(self, f: AffineLinear[Mu, Vector] | Vector, l: AffineLinear[Mu, Vector] | Vector | None = None, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
+    def __init__(self, f: AffineLinear[Mu, Vector] | Vector, l: AffineLinear[Mu, Vector] | Vector | None = None):
         r"""This class is not designed to be instantiated directly.
         
         Call this constructor only from child classes that also call the constructor of `ParametricOperator` prior to this constructor.
@@ -77,36 +77,37 @@ class _Model(ParametricOperator[Mu]):
             Affine decomposition of the right-hand side.
         l
             Optional, affine decomposition of the output(s) of interest functional.
-        solver
-            Optional, solver for the linear system. Defaults to `IterativeSolver`.
         """
         if self.B.shape[0] != f.shape[0]:
             raise ValueError("B and f must have compatible dimensions.")
         if l is not None and l.shape[0] != self.U.shape[0]:
             raise ValueError("l and U must have compatible dimensions.")
-        
-        if solver is None: solver = IterativeSolver()
     
         self.f = wrap_affinelinear(f).compress()
         self.l = wrap_affinelinear(l).compress() if l is not None else None
-        self.solver = solver
     
-    def solve(self, mu: Mu, u0=None) -> Vector:
+    @override
+    def solve(self, mu: Mu, b: Vector | None = None, transpose: bool = False, x0: Vector | None = None) -> Vector:
         r"""
-        Solve the parametric system :math:`B(\mu) u = f(\mu)` for the given parameter value.
+        Solve the parametric system :math:`B(\mu) u = b`, by default with the right-hand side :math:`b = f(\mu)`, i.e. the state :math:`u(\mu)`.
         
         Parameters
         ----------
         mu
             Parameter value at which to solve the system.
-        u0
+        b
+            Optional, right-hand side(s) of shape ``(m,)`` or ``(m, k)``. If ``None``, the right-hand side :math:`f(\mu)`.
+        transpose
+            Whether to solve the transposed system :math:`B(\mu)^T u = b` instead; underdetermined systems are not supported.
+        x0
             Optional, initial guess for iterative solvers.
         
         Returns
         -------
-        State vector :math:`u(\mu) \in \mathbb{R}^n`.
+        Solution :math:`u`, for ``b=None`` the state :math:`u(\mu) \in \mathbb{R}^n`.
         """
-        return self._solver(self.B(mu), self.f(mu), u0)
+        if b is None: b = self.f(mu)
+        return super().solve(mu, b, transpose, x0)
     
     def output(self, mu: Mu, u: Vector | None = None) -> Vector:
         r"""
@@ -172,7 +173,7 @@ class FOM(_Model[Mu], ParametricOperator[Mu]):
         stability, continuity
             Optional, see `ParametricOperator`.
         solver
-            Optional, solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to `IterativeSolver`, or to the solver of ``B`` if ``B`` is a `ParametricOperator`.
+            Optional, solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to the solver of ``B`` if ``B`` is a `ParametricOperator`.
         supremizer
             Optional, see `ParametricOperator`.
         """
@@ -183,13 +184,13 @@ class FOM(_Model[Mu], ParametricOperator[Mu]):
             stability  = stability if stability   is not None else B._stability_method
             continuity = continuity if continuity is not None else B._continuity_method
             supremizer = supremizer if supremizer is not None else B._supremizer_func
-            solver = solver if solver is not None else B.solver
+            solver = solver if solver is not None else B._solver
             B = B.B
         elif U is None or V is None:
             raise ValueError("Inner products U and V must be provided when B is not a ParametricOperator.")
         
-        ParametricOperator.__init__(self, B, U, V, stability, continuity, supremizer)
-        _Model.__init__(self, f, l, solver)
+        ParametricOperator.__init__(self, B, U, V, stability, continuity, supremizer, solver)
+        _Model.__init__(self, f, l)
         
 
 class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
@@ -238,7 +239,7 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
         symmetric
             Optional, see `ParametricGalerkinOperator`. Default to the values of ``B`` if ``B`` is a `ParametricGalerkinOperator`.
         solver
-            Optional, solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to `IterativeSolver`, or to the solver of ``B`` if ``B`` is a `ParametricOperator`.
+            Optional, solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to the solver of ``B`` if ``B`` is a `ParametricOperator`.
         supremizer
             Optional, see `ParametricGalerkinOperator`.
         """
@@ -250,7 +251,7 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
             stability  = stability if stability   is not None else B._stability_method
             continuity = continuity if continuity is not None else B._continuity_method
             supremizer = supremizer if supremizer is not None else B._supremizer_func
-            solver = solver if solver is not None else B.solver
+            solver = solver if solver is not None else B._solver
             coercive   = coercive   if coercive   is not None else B.coercive
             symmetric  = symmetric  if symmetric  is not None else B.symmetric
             B = B.B
@@ -258,8 +259,8 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
             raise ValueError("Inner product U must be provided when B is not a ParametricOperator.")
         
         ParametricGalerkinOperator.__init__(self, B, U, coercive=bool(coercive), symmetric=symmetric, stability=stability,
-                                            continuity=continuity, supremizer=supremizer)
-        _Model.__init__(self, f, l, solver)
+                                            continuity=continuity, supremizer=supremizer, solver=solver)
+        _Model.__init__(self, f, l)
         
         
         
@@ -278,7 +279,7 @@ class _PrimalDualModel(_Model[Mu]):
     def __init__(self, dual: _Model[Mu]):
         r"""This class is not designed to be instantiated directly.
         
-        Call this constructor only from child classes that setup ``self`` and ``dual``. This constructor only establishes the link between the primal and dual model and copies the stability and continuity constants from the primal to the dual model as they coincide.
+        Call this constructor only from child classes that setup ``self`` and ``dual``. This constructor only establishes the link between the primal and dual model and copies the stability and continuity constants from the primal to the dual model as they coincide. The dual model solves its systems as transposed systems of the primal model, with its solver and factorizations.
         
         Parameters
         ----------
@@ -286,6 +287,7 @@ class _PrimalDualModel(_Model[Mu]):
             Dual model.
         """
         self.dual = dual
+        self.dual._solve_via_transpose(self)
         self.dual.stability = self.stability
         self.dual.continuity = self.continuity
         
@@ -308,7 +310,7 @@ class PrimalDualFOM(FOM[Mu], _PrimalDualModel[Mu]):
                  l: AffineLinear[Mu, Vector] | Vector | None = None,
                  stability:  Callable[[Mu, ParametricOperator[Mu]], float] | float | str = None,
                  continuity: Callable[[Mu, ParametricOperator[Mu]], float] | float | str = None,
-                 solver: list[Solver | Callable[[Matrix, Vector, Vector|None], Vector]] | Solver | Callable[[Matrix, Vector, Vector|None], Vector] = [None, None],
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
                  primal_supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
                  dual_supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
         r"""
@@ -322,7 +324,7 @@ class PrimalDualFOM(FOM[Mu], _PrimalDualModel[Mu]):
         continuity
             Optional, continuity constant used for primal and dual model (as they coincide). See also `FOM`.
         solver
-            List of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `FOM`.
+            Optional, solver for the primal model, see `FOM`. The dual model solves the transposed systems with it.
         primal_supremizer
             Optional, supremizer function for the primal model. See also `FOM`.
         dual_supremizer
@@ -332,17 +334,9 @@ class PrimalDualFOM(FOM[Mu], _PrimalDualModel[Mu]):
         if l is None:
             raise ValueError("Primal-dual models require an output functional l, as it defines the right-hand side of the dual model.")
         
-        try:
-            solver = list(solver)
-        except TypeError:
-            solver = [solver, solver]
-            
-        if len(solver) != 2:
-            raise ValueError("Solver must be a list of two solvers for primal and dual.")
-            
-        super().__init__(B, f, U, V, l, stability, continuity, solver[0], primal_supremizer)
+        super().__init__(B, f, U, V, l, stability, continuity, solver, primal_supremizer)
         # use the attributes of self, since B might have been given as ParametricOperator
-        dual = FOM(self.B.T, -self.l, self.V, self.U, -self.f, solver=solver[1], supremizer=dual_supremizer)
+        dual = FOM(self.B.T, -self.l, self.V, self.U, -self.f, supremizer=dual_supremizer)
         _PrimalDualModel.__init__(self, dual)
         
 class PrimalDualGalerkinFOM(GalerkinFOM[Mu], PrimalDualFOM[Mu]):
@@ -365,7 +359,7 @@ class PrimalDualGalerkinFOM(GalerkinFOM[Mu], PrimalDualFOM[Mu]):
                  symmetric: bool | None = None,
                  stability:  Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None,
                  continuity: Callable[[Mu, ParametricGalerkinOperator[Mu]], float] | float | str = None,
-                 solver: list[Solver | Callable[[Matrix, Vector, Vector|None], Vector]] | Solver | Callable[[Matrix, Vector, Vector|None], Vector] = [None, None],
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
                  primal_supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
                  dual_supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
         r"""
@@ -379,7 +373,7 @@ class PrimalDualGalerkinFOM(GalerkinFOM[Mu], PrimalDualFOM[Mu]):
         continuity
             Optional, continuity constant used for primal and dual model (as they coincide). See also `GalerkinFOM`.
         solver
-            List of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `GalerkinFOM`.
+            Optional, solver for the primal model, see `GalerkinFOM`. The dual model solves the transposed systems with it.
         primal_supremizer
             Optional, supremizer function for the primal model. See also `GalerkinFOM`.
         dual_supremizer
@@ -391,15 +385,7 @@ class PrimalDualGalerkinFOM(GalerkinFOM[Mu], PrimalDualFOM[Mu]):
         if l is None:
             raise ValueError("Primal-dual models require an output functional l, as it defines the right-hand side of the dual model.")
         
-        try:
-            solver = list(solver)
-        except TypeError:
-            solver = [solver, solver]
-            
-        if len(solver) != 2:
-            raise ValueError("Solver must be a list of two solvers for primal and dual.")
-            
-        GalerkinFOM.__init__(self, B, f, U, l, coercive, symmetric, stability, continuity, solver[0], primal_supremizer)
+        GalerkinFOM.__init__(self, B, f, U, l, coercive, symmetric, stability, continuity, solver, primal_supremizer)
         # use the attributes of self, since B might have been given as ParametricGalerkinOperator
-        dual = GalerkinFOM(self.B.T, -self.l, self.U, -self.f, solver=solver[1], supremizer=dual_supremizer, **self._flags())
+        dual = GalerkinFOM(self.B.T, -self.l, self.U, -self.f, supremizer=dual_supremizer, **self._flags())
         _PrimalDualModel.__init__(self, dual)

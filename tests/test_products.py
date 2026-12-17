@@ -6,6 +6,8 @@ the dense reference matrix. The contract also checks the derived inner products 
 so that each implementation of ``_get_inverse`` and ``_restrict`` is covered.
 """
 
+import warnings
+
 import numpy as np
 import scipy as sp
 import pytest
@@ -16,7 +18,7 @@ from ulmRBM.products import (
     InverseInnerProduct, RestrictedInnerProduct, orthonormalize,
 )
 from ulmRBM.solver import DirectSolver
-from tests.problems import to_format, as_dense
+from tests.problems import to_format, as_dense, CountingSolver
 
 N = 6
 MUS = [0.5, 1.0, 2.0]
@@ -154,6 +156,17 @@ class TestInverseInnerProduct(InnerProductContract):
         with pytest.warns(UserWarning, match="default solver"):
             ip.riesz(None, np.ones(N))
 
+    def test_solver_set_later(self, rng):
+        """The solver of an automatically created dual can be set afterwards; it is used without warning."""
+        V = MatrixInnerProduct(M0)
+        solver = CountingSolver()
+        V.dual.set_solver(solver)
+        u = rng.standard_normal(N)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            np.testing.assert_allclose(V.dual.riesz(None, u), np.linalg.solve(M0, u), rtol=RTOL)
+        assert solver.count == 1
+
 
 class TestRestrictedInnerProduct(InnerProductContract):
     """Restriction of a larger inner product, i.e. a nested restriction in `test_restrict`."""
@@ -179,6 +192,18 @@ class TestOperatorInnerProduct(InnerProductContract):
             return OperatorInnerProduct(B0, V, solver=DirectSolver()), lambda mu: B0.T @ M0 @ B0
         Vinv = np.linalg.inv(M0)
         return OperatorInnerProduct(B0, V.dual, solver=DirectSolver()), lambda mu: B0.T @ Vinv @ B0
+
+    def test_dual_factorizes_B_once_per_parameter(self, rng):
+        r"""Both solves of :math:`B^{-1} V B^{-T}` and repeated evaluations at the same :math:`\mu` use one factorization of :math:`B(\mu)`."""
+        B = AffineLinear([lambda mu: mu, 1.0], [np.eye(N), B0])
+        solver = CountingSolver()
+        ip = OperatorInnerProduct(B, MatrixInnerProduct(M0, solver=DirectSolver()), solver=solver)
+        u = rng.standard_normal(N)
+        for mu in [0.5, 0.5, 2.0]:
+            Bmu = mu * np.eye(N) + B0
+            expected = np.linalg.solve(Bmu, np.linalg.inv(M0) @ np.linalg.solve(Bmu.T, u))
+            np.testing.assert_allclose(ip.dual.riesz(mu, u), expected, rtol=RTOL)
+        assert solver.count == 2
 
     def test_requires_square_operator(self):
         with pytest.raises(ValueError):

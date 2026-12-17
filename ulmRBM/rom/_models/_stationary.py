@@ -18,7 +18,7 @@ import numpy as np
 
 from ulmRBM.core import Mu, Matrix, Vector
 from ulmRBM.solver import Solver, DirectSolver
-from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
+from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM, ParametricOperator
 from ulmRBM.products import RestrictedInnerProduct
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
@@ -87,7 +87,6 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
     V_basis: AffineLinear[Mu, Vector] | None
     """:math:`(m,M)` test space basis matrix, where :math:`M` is the dimension of the reduced test space."""
     
-    _B: AffineLinear[Mu, Matrix] | None = None
     _f: AffineLinear[Mu, Vector] | None = None
     _l: AffineLinear[Mu, Matrix] | None = None
     
@@ -105,11 +104,10 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
     _need_assemble_l: bool = False
     r"""Flag to indicate whether the reduced output functional needs to be reassembled."""
     
-    @property
     @override
-    def B(self) -> AffineLinear[Mu, Matrix]:
+    def _matrix(self) -> AffineLinear[Mu, Matrix] | None:
         self._assemble_B()
-        return self._B
+        return super()._matrix()
         
     @property
     @override
@@ -163,11 +161,9 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
             Optional, solver for the reduced linear system. Defaults to `DirectSolver`.
         """
         
-        if solver is None: solver = DirectSolver()
-        
         self.fom = fom
-        self._solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = solver
         self._trial2test_operator = trial2test
+        ParametricOperator.__init__(self, None, None, None, solver=solver if solver is not None else DirectSolver())
         _TrialTestBases.__init__(self, fom.U, fom.V)
         
         self._state = _connect_estimator(self, state, 'state', StateEstimator)
@@ -193,15 +189,18 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         
     @override
     def _basis_changed(self, key: BasisKey):
+        self._mark_for_assembly()
         match key:
             case BasisKey.TRIAL:
-                self.U = None if self.U_basis is None else self.fom.U.restrict(self.U_basis)
+                if self.U_basis is not None: self._update(U=self.fom.U.restrict(self.U_basis))
+                else: self.U = None  # reset basis
             case BasisKey.TEST:
-                self.V = None if self.V_basis is None else self.fom.V.restrict(self.V_basis)
-        self._mark_for_assembly()
+                if self.V_basis is not None: self._update(V=self.fom.V.restrict(self.V_basis))
+                else: self.V = None  # reset basis
     
     def _mark_for_assembly(self):
-        r"""Mark all components that depend on the bases for (re)assembly."""
+        r"""Mark all components that depend on the bases for (re)assembly; the system matrix of the old bases is discarded."""
+        self._set_matrix(None)
         self._need_assemble_B = True
         self._need_assemble_f = True
         self._need_assemble_l = True
@@ -211,9 +210,9 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         if self._need_assemble_B:
             self._need_assemble_B = False
             if self.V_basis is not None and self.U_basis is not None:
-                self._B = self.V_basis.T @ self.fom.B @ self.U_basis
+                self._update(B=self.V_basis.T @ self.fom.B @ self.U_basis)
             else:
-                self._B = None
+                self._set_matrix(None)  # reset basis
     
     def _assemble_f(self):
         r"""Assemble the reduced right-hand side vector :math:`f_N(\mu) = V_N^T(\mu) f(\mu)`."""

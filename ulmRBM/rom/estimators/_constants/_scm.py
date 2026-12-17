@@ -19,7 +19,6 @@ from scipy.sparse.linalg import eigsh, LinearOperator, aslinearoperator, onenorm
 
 from ulmRBM.core import Mu, NO_MU, Matrix
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
-from ulmRBM.products import OperatorInnerProduct
 
 from ._interface import StabilityEstimator, ContinuityEstimator, TwoSidedConstantEstimator
 
@@ -340,7 +339,9 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
             lower = np.zeros((len(self.B.B), len(self.B.B)))
             upper = np.zeros((len(self.B.B), len(self.B.B)))
             for p in range(len(self.B.B)):
-                A = OperatorInnerProduct(self.B.B.data[p], self.B.V.dual)(NO_MU)
+                def matmul(v: np.ndarray) -> np.ndarray:
+                    return self.B.B.data[p].T @ self.B.V.dual.riesz(NO_MU, self.B.B.data[p] @ v)
+                A = LinearOperator(self.B.U.shape, matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=float)
                 (lower[p,p], upper[p,p]), W = self._eigenpairs(A, (p, p))
                 vectors.append(W)
                 for q in range(p):

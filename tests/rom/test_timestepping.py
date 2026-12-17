@@ -14,6 +14,7 @@ from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.products import EuclideanInnerProduct
 from tests.fom.test_timestepping import build_fom, SCHEMES
 from tests.rom.common import BasisRecorder
+from tests.problems import CountingSolver
 
 MUS = [0.6, 1.3, 1.9]
 SNAPSHOT_MU = 1.0
@@ -173,7 +174,37 @@ def test_several_outputs(heat_problem, scheme):
 
 def test_empty_rom_has_no_operators(fom):
     rom = make_rom(fom)
-    assert rom.LI is None and rom.LE is None and rom.l is None
+    assert rom.LI.B is None and rom.LE is None and rom.l is None
+
+
+def test_solver_is_kept_on_basis_changes(fom, heat_problem):
+    """The solver of the reduced model is used for all bases, each basis factorized once per parameter."""
+    solver = CountingSolver()
+    rom = make_rom(fom, solver=solver)
+    for N in (2, 4):
+        rom.add_basis(fom.solve(SNAPSHOT_MU).u[:, [N, -N]])
+        rom.solve(MUS[0])
+        rom.solve(MUS[0])
+    assert solver.count == 2
+
+
+@pytest.mark.parametrize('parametric', [False, True])
+def test_initial_value_projection(heat_problem, parametric):
+    r"""The reduced initial value is the orthogonal projection onto the basis in the inner product of :math:`W`, least squares for a parameter-dependent :math:`W`."""
+    fom = build_fom(heat_problem, 'implicit_euler')
+    if parametric:
+        fom.W = MatrixInnerProduct(AffineLinear([lambda mu: 1.0], [heat_problem.M]))
+    rom = make_rom(fom)
+    Wb = np.random.default_rng(0).standard_normal((heat_problem.n, 3))
+    rom.add_basis(Wb)
+    rom.assemble()
+    u0 = fom.u0(MUS[0])
+    if parametric:
+        expected = np.linalg.lstsq(Wb, u0, rcond=None)[0]
+    else:
+        M = heat_problem.M if not hasattr(heat_problem.M, 'toarray') else heat_problem.M.toarray()
+        expected = np.linalg.solve(Wb.T @ M @ Wb, Wb.T @ M @ u0)
+    np.testing.assert_allclose(rom.u0(MUS[0]), expected, rtol=1e-8)
 
 
 def test_missing_estimator(fom):

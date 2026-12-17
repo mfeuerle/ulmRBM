@@ -14,17 +14,19 @@ from ulmRBM.fom import (
 )
 from ulmRBM.solver import DirectSolver
 from ulmRBM.affine import wrap_affinelinear
-from tests.problems import HeatProblem, SCHEME_THETA
+from tests.problems import HeatProblem, SCHEME_THETA, CountingSolver
 
 SCHEMES = {'explicit_euler': explicit_euler, 'implicit_euler': implicit_euler, 'crank_nicolson': crank_nicolson,
            'theta_scheme_0.3': lambda *args: theta_scheme(*args, theta=SCHEME_THETA['theta_scheme_0.3'])}
 MUS = [0.5, 1.0, 2.0]
 
 
-def build_fom(problem: HeatProblem, scheme: str, model_class=StationaryTimeSteppingGalerkinFOM, **kwargs):
+def build_fom(problem: HeatProblem, scheme: str, model_class=StationaryTimeSteppingGalerkinFOM, solver=None, **kwargs):
+    """Time-stepping model; ``solver`` is the solver of the implicit operator (a `DirectSolver` if ``None``)."""
     LI, LE, b, t = SCHEMES[scheme](problem.A, problem.M, problem.f, (0, problem.T), problem.K)
     W = problem.W
-    LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True)
+    LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True,
+                                    solver=solver if solver is not None else DirectSolver())
     LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct')
     return model_class(LI, LE, b, problem.u0, t, **kwargs)
 
@@ -141,8 +143,7 @@ class TestPrimalDualStationaryTimeSteppingGalerkinFOM(TestStationaryTimeStepping
 
     @pytest.fixture
     def fom(self, heat_problem, scheme):
-        return build_fom(heat_problem, scheme, PrimalDualStationaryTimeSteppingGalerkinFOM,
-                         solver=[DirectSolver(factorize=True), DirectSolver(factorize=True)], l=wrap_affinelinear(heat_problem.l_vec))
+        return build_fom(heat_problem, scheme, PrimalDualStationaryTimeSteppingGalerkinFOM, l=wrap_affinelinear(heat_problem.l_vec))
 
     def test_dual_type(self, fom):
         assert isinstance(fom.dual, DualStationaryTimeSteppingGalerkinFOM)
@@ -173,16 +174,35 @@ class TestPrimalDualStationaryTimeSteppingGalerkinFOM(TestStationaryTimeStepping
         assert not fom.dual.LE.coercive and fom.dual.LE.symmetric
         np.testing.assert_allclose(fom.dual.LI.B(1.0), fom.LI.B(1.0).T)
 
-    def test_dual_default_solver(self, heat_problem, scheme):
+    def test_dual_standalone(self, heat_problem, scheme):
+        """A dual model can be built directly from (symmetric) operators."""
         fom = build_fom(heat_problem, scheme, l=wrap_affinelinear(heat_problem.l_vec))
         dual = DualStationaryTimeSteppingGalerkinFOM(fom.LI, fom.LE, heat_problem.l_vec, fom.t)
-        dual.solve(1.0)
+        z = dual.solve(1.0).u
+        np.testing.assert_allclose(fom.LI.B(1.0).T @ z[:, -1], heat_problem.l_vec, atol=1e-10)
+
+    def test_dual_uses_primal_factorization(self, heat_problem, scheme):
+        r"""Primal and dual model at :math:`\mu` factorize :math:`L_I(\mu)` once for all time steps."""
+        solver = CountingSolver()
+        fom = build_fom(heat_problem, scheme, PrimalDualStationaryTimeSteppingGalerkinFOM, solver=solver,
+                        l=wrap_affinelinear(heat_problem.l_vec))
+        fom.solve(1.0)
+        fom.dual.solve(1.0)
+        assert solver.count == 1
 
 
-def test_default_solvers_are_not_shared(heat_problem):
-    """Factorizing default solvers cache the factorized matrix, so they must not be shared between models."""
+def test_one_factorization_per_parameter(heat_problem):
+    r"""All time steps at :math:`\mu` use one factorization of :math:`L_I(\mu)`."""
+    solver = CountingSolver()
+    fom = build_fom(heat_problem, 'implicit_euler', solver=solver)
+    np.testing.assert_allclose(fom.solve(1.0).u, heat_problem.discrete_solution('implicit_euler', 1.0), rtol=1e-8, atol=1e-10)
+    assert solver.count == 1
+
+
+def test_models_sharing_an_operator(heat_problem):
+    """Two models on the same implicit operator, solved alternately at different parameters, both give the discrete solution."""
     fom1 = build_fom(heat_problem, 'implicit_euler')
-    fom2 = build_fom(heat_problem, 'implicit_euler')
-    assert fom1._solver is not fom2._solver
-    pd = build_fom(heat_problem, 'implicit_euler', PrimalDualStationaryTimeSteppingGalerkinFOM, l=heat_problem.l_vec)
-    assert pd._solver is not pd.dual._solver
+    fom2 = StationaryTimeSteppingGalerkinFOM(fom1.LI, fom1.LE, fom1.b, fom1.u0, fom1.t)
+    for mu in [0.5, 2.0, 0.5]:
+        for fom in (fom1, fom2):
+            np.testing.assert_allclose(fom.solve(mu).u, heat_problem.discrete_solution('implicit_euler', mu), rtol=1e-8, atol=1e-10)

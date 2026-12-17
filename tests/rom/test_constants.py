@@ -158,15 +158,18 @@ class TestExactStability(EstimatorContract):
         assert estimator.gap(TEST[0], abs=True) == (0.0, 0.0)
 
 
-def test_parameters_compared_by_identity(operator):
-    """Parameters that are no numpy arrays can be arbitrary objects and are only compared by identity."""
+def test_parameters_compared_by_value(operator):
+    """Samples are recognized by their values; arrays are stored as copies, so changing them in place gives a new sample."""
     estimator = ExactStability(operator)
-    mu = [0.5, 1.0]
-    estimator.enrich(mu)
-    estimator.enrich(mu)
-    assert estimator.num_samples == 1
     estimator.enrich([0.5, 1.0])
-    assert estimator.num_samples == 2
+    estimator.enrich([0.5, 1.0])
+    assert estimator.num_samples == 1
+    mu = np.array([0.7, 1.2])
+    estimator.enrich(mu)
+    mu[0] = 0.8
+    estimator.enrich(mu)
+    estimator.enrich(np.array([0.7, 1.2]))
+    assert estimator.num_samples == 3
 
 
 class TestExactContinuity(TestExactStability):

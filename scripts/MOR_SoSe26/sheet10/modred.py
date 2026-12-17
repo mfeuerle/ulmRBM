@@ -12,7 +12,7 @@ from ulmRBM.reductors import greedy_rbm, pod_greedy_rbm
 def poisson(K, nx):
     n = [K] + nx
     B, f, U_fnx, _ = simple_elliptic(n)
-    U = norms.h10(U_fnx, solver=DirectSolver(factorize=True))
+    U = norms.h10(U_fnx, solver=DirectSolver())
     fom = GalerkinFOM(B, f, U, stability='direct', continuity='direct', solver=DirectSolver(), coercive=True)
     rom = GalerkinROM(fom, state=ResidualStateEstimator(ExactStability(fom), ExactContinuity(fom)), solver=DirectSolver())
     return fom, rom
@@ -24,18 +24,18 @@ def heat(K, nx):
     U = norms.space_time(U_fnx, 
                         [{TIME: 'l2',  SPACE: 'h10'}, 
                          {TIME: 'h10', SPACE: 'h10 dual'}], 
-                        solver=DirectSolver(factorize=True))
+                        solver=DirectSolver())
     V = norms.space_time(V_fnx, 
                         [{TIME: 'l2',  SPACE: 'h10'}], 
-                        solver=DirectSolver(factorize=True))
+                        solver=DirectSolver())
     fom = FOM(B, f, U, V, stability='direct', continuity='direct', solver=DirectSolver())
     rom = ROM(fom, state=ResidualStateEstimator(ExactStability(fom), ExactContinuity(fom)), solver=DirectSolver())
     return fom, rom
 
 def heat_timestepping(K, nx):
     LI, LE, b, u0, t, W_fnx = simple_heat_timestepping(K, nx)
-    W = norms.h10(W_fnx, DirectSolver(factorize=True))
-    LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True)
+    W = norms.h10(W_fnx, DirectSolver())
+    LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True, solver=DirectSolver())
     LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct')
     fom = StationaryTimeSteppingGalerkinFOM(LI, LE, b, u0, t)
     rom = StationaryTimeSteppingGalerkinROM(fom, state=TimeSteppingResidualStateEstimator(ExactStability(LI), ExactContinuity(LE)))
@@ -43,8 +43,8 @@ def heat_timestepping(K, nx):
 
 def wave(K, nx):
     B, f, U_fnx, V_fnx = simple_wave(K, nx)
-    U = norms.h10(U_fnx, solver=DirectSolver(factorize=True))
-    V = norms.h10(V_fnx, solver=DirectSolver(factorize=True))
+    U = norms.h10(U_fnx, solver=DirectSolver())
+    V = norms.h10(V_fnx, solver=DirectSolver())
     fom = FOM(B, f, U, V, stability='direct', continuity='direct', solver=DirectSolver())
     rom = ROM(fom, state=ResidualStateEstimator(ExactStability(fom), ExactContinuity(fom)), solver=DirectSolver())
     return fom, rom

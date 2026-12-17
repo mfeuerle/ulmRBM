@@ -11,7 +11,7 @@ __all__ = [
 ]
 
 from collections.abc import Callable
-from typing import Generic, NamedTuple, override
+from typing import NamedTuple, override
 from warnings import warn
 
 import numpy as np
@@ -22,25 +22,24 @@ from scipy.sparse.linalg import eigsh, LinearOperator, aslinearoperator, onenorm
 from ulmRBM.core import (
     NO_MU, Mu, Matrix, ParametricLinear, Vector, wrap_scalar, KRON_AVAILABLE,
 )
-from ulmRBM.solver import IterativeSolver, DirectSolver, Solver, wrap_solver
+from ulmRBM.solver import IterativeSolver, Solver, _SolvableObject
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
-from ulmRBM.products import InnerProduct, OperatorInnerProduct
+from ulmRBM.products import InnerProduct
 
 
 
-class ParametricOperator(Generic[Mu]):
+class ParametricOperator(_SolvableObject[Mu]):
     r"""
     Affine Petrov-Galerkin Operator :math:`B(\mu) : U \to V'`.
     
     For two spaces :math:`U` and :math:`V` of dimension :math:`n` and :math:`m` and (possibly parameter-dependent) inner products :math:`(\cdot, \cdot)_U` and :math:`(\cdot, \cdot)_V`, the operator :math:`B(\mu)` is matrix of shape :math:`(m, n)`, which is affine with respect to the parameter :math:`\mu`.
+    
+    Systems with :math:`B(\mu)` and :math:`B(\mu)^T` are solved by `solve`, reusing the factorization of the last :math:`\mu` and those held by `factorize`; the solver can be set later by `set_solver`.
     """
     
     shape: tuple[int, int]
     r"""``(m, n)``, shape of the operator matrix :math:`B(\mu)`."""
     
-    B: AffineLinear[Mu, Matrix]
-    r"""Affine decomposition of the operator matrix :math:`B(\mu) = \sum_{q=1}^Q \theta_q^B(\mu) B_q`."""
-        
     U: InnerProduct[Mu]
     r"""Inner product :math:`(\cdot, \cdot)_U` on the trial space :math:`U`."""
     
@@ -52,8 +51,6 @@ class ParametricOperator(Generic[Mu]):
 
     _continuity_method: Callable[[Mu, ParametricOperator[Mu]],float] | str
     """Optional explicit function to compute the continuity constant, bypassing the default eigenvalue-based computation."""
-    
-    _solver: Solver
     
     _supremizer_func: Callable[[Vector, ParametricOperator[Mu]], AffineLinear[Mu, Vector]] | None = None
     r"""Internal storage if a custom supremizer function is provided."""
@@ -81,18 +78,15 @@ class ParametricOperator(Generic[Mu]):
         return self.B.shape
     
     @property
-    def solver(self) -> Solver:
-        r"""Solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`, e.g. used to compute the stability and continuity constants."""
-        return self._solver
-    @solver.setter
-    def solver(self, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]):
-        self._solver = wrap_solver(solver)
+    def B(self) -> AffineLinear[Mu, Matrix] | None:
+        r"""Affine decomposition of the operator matrix :math:`B(\mu) = \sum_{q=1}^Q \theta_q^B(\mu) B_q`."""
+        return self._matrix()
     
     
     def __init__(self,
-                 B: AffineLinear[Mu, Matrix] | Matrix,
-                 U: InnerProduct[Mu],
-                 V: InnerProduct[Mu],
+                 B: AffineLinear[Mu, Matrix] | Matrix | None,
+                 U: InnerProduct[Mu] | None,
+                 V: InnerProduct[Mu] | None,
                  stability:  Callable[[Mu, ParametricOperator[Mu]], float] | float | str = None,
                  continuity: Callable[[Mu, ParametricOperator[Mu]], float] | float | str = None,
                  supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
@@ -119,24 +113,46 @@ class ParametricOperator(Generic[Mu]):
         supremizer
             Optional, custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`.
         solver
-            Optional, solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
+            Optional, solver for the linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`, see `solve`.
         """
         
-        if B.shape[1] != U.shape[0]:
-            raise ValueError("B and U must have compatible dimensions.")
-        if B.shape[0] != V.shape[0]:
-                raise ValueError("B and V must have compatible dimensions.")
-        
-        self.B = wrap_affinelinear(B).compress()
-        self.U = U
-        self.V = V
+        _SolvableObject.__init__(self, None, solver)
+        self.U = None
+        self.V = None
+        self._update(B, U, V)
         self._stability_method  = _wrap_constant_option(stability, 'stability')
         self._continuity_method = _wrap_constant_option(continuity, 'continuity')
         self._supremizer_func = supremizer
-        self.solver = solver if solver is not None else DirectSolver(factorize=True)
         self._eigsh_options_stability  = self._eigsh_options_stability.copy()
         self._eigsh_options_continuity = self._eigsh_options_continuity.copy()
         
+    def _update(self, B: AffineLinear[Mu, Matrix] | Matrix | None = None, U: InnerProduct[Mu] | None = None, V: InnerProduct[Mu] | None = None):
+        r"""
+        Replace the operator matrix and the inner products; a new matrix discards all factorizations.
+        
+        Parameters
+        ----------
+        B
+            Optional, new affine decomposition of the operator matrix, ``None`` to keep it.
+        U
+            Optional, new inner product on the trial space, ``None`` to keep it.
+        V
+            Optional, new inner product on the test space, ``None`` to keep it.
+        """
+        new_B = B if B is not None else self._solvable_matrix  # the stored matrix, without assembling it
+        new_U = U if U is not None else self.U
+        new_V = V if V is not None else self.V
+        if new_B is not None and new_U is not None and new_B.shape[1] != new_U.shape[0]:
+            raise ValueError("B and U must have compatible dimensions.")
+        if new_B is not None and new_V is not None and new_B.shape[0] != new_V.shape[0]:
+            raise ValueError("B and V must have compatible dimensions.")
+        if B is not None:
+            self._set_matrix(wrap_affinelinear(B).compress())
+        if U is not None:
+            self.U = U
+        if V is not None:
+            self.V = V
+    
     def __repr__(self):
         shape = f"({self.shape[0]}"
         for s in self.shape[1:]: 
@@ -261,15 +277,24 @@ class ParametricOperator(Generic[Mu]):
         -------
         The eigenvalue problem.
         """
-        M = self.U(mu)
-        Minv = self.U.dual(mu)
-        if self.B.shape[0] == self.B.shape[1]:
-            # evaluate B(mu) once, such that the solver can reuse a factorization for all solves with B(mu) and B(mu)^T
-            A = OperatorInnerProduct(self.B(mu), self.V.dual, self.solver)
-            return _EigenProblem(A(mu), M, A.dual(mu), Minv, 'normal')
-        else:
-            A = self.V.dual.restrict(self.B(mu))
-            return _EigenProblem(A(mu), M, None, Minv, 'normal')
+        A = self._natural_norm()
+        square = self.B.shape[0] == self.B.shape[1]  # for rectangular B, the dual of the natural norm needs underdetermined solves
+        return _EigenProblem(A(mu), self.U(mu), A.dual(mu) if square else None, self.U.dual(mu), 'normal')
+    
+    def _natural_norm(self) -> InnerProduct[Mu]:
+        r"""
+        The natural norm of the operator on the trial space, given by the inner product
+        
+        .. math::
+            (u, v)_{\mu} = (B(\mu) u, B(\mu) v)_{V'}, \quad \text{i.e. the matrix } B(\mu)^T V(\mu)^{-1} B(\mu).
+        
+        Its dual (only for square :math:`B(\mu)`) has the matrix :math:`B(\mu)^{-1} V(\mu) B(\mu)^{-T}`, i.e. :math:`\|f\|_{\mu,*} = \|B(\mu)^{-T} f\|_V`, with the systems solved by `solve`.
+        
+        Returns
+        -------
+        The inner product, parametric if :math:`B` or :math:`V` is.
+        """
+        return _NaturalNorm(self)
     
     def supremizer(self, u: Vector) -> ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]:
         r"""
@@ -369,11 +394,15 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
         supremizer
             Optional, custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`. For Galerkin models, the supremizer is normally not needed.
         solver
-            Optional, solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
+            Optional, solver for the linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`, see `ParametricOperator`.
         """
         super().__init__(B, U, U, stability, continuity, supremizer, solver)
         self._coercive = bool(coercive)
         self._symmetric = _detect_symmetry(self.B) if symmetric is None else bool(symmetric)
+    
+    @override
+    def _update(self, B: AffineLinear[Mu, Matrix] | Matrix | None = None, U: InnerProduct[Mu] | None = None, V: InnerProduct[Mu] | None = None):
+        super()._update(B, U, U)  # the test space is the trial space
     
     def _flags(self) -> dict:
         r"""
@@ -417,11 +446,67 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
             A = B if self.symmetric else 0.5 * (B.T + B)
             return _EigenProblem(A, self.U(mu), None, self.U.dual(mu), 'coercive')
         if self.symmetric:
-            solve   = lambda x: self.solver(B, x)
-            solve_T = lambda x: self.solver(B, x, transpose=True)
+            solve   = lambda x: self.solve(mu, x)
+            solve_T = lambda x: self.solve(mu, x, transpose=True)
             Binv = LinearOperator(shape=B.shape, matvec=solve, matmat=solve, rmatvec=solve_T, rmatmat=solve_T, dtype=float)
             return _EigenProblem(B, self.U(mu), Binv, self.U.dual(mu), 'symmetric')
         return super()._get_eigenvalue_problem(mu, constant)
+
+
+class _NaturalNorm(InnerProduct[Mu]):
+    r"""Natural norm of a `ParametricOperator`, see `ParametricOperator._natural_norm`."""
+    
+    def __init__(self, op: ParametricOperator[Mu]):
+        r"""
+
+        Parameters
+        ----------
+        op
+            The operator :math:`B(\mu)`.
+        """
+        super().__init__((op.B.shape[1], op.B.shape[1]), op.B.is_parametric or op.V.is_parametric)
+        self._op: ParametricOperator[Mu] = op
+        r"""The operator :math:`B(\mu)`."""
+    
+    def riesz(self, mu: Mu, u: Vector) -> Vector:
+        B = self._op.B(mu)
+        return B.T @ self._op.V.dual.riesz(mu, B @ u)
+    
+    def inner(self, mu: Mu, u: Vector, v: Vector = None) -> np.ndarray | float:
+        B = self._op.B(mu)
+        if v is None:
+            return self._op.V.dual.inner(mu, B @ u)
+        return self._op.V.dual.inner(mu, B @ u, B @ v)
+    
+    def _get_inverse(self) -> _InverseNaturalNorm[Mu]:
+        return _InverseNaturalNorm(self)
+
+
+class _InverseNaturalNorm(InnerProduct[Mu]):
+    r"""Dual of the natural norm of a `ParametricOperator`, with matrix :math:`B(\mu)^{-1} V(\mu) B(\mu)^{-T}`, see `ParametricOperator._natural_norm`."""
+    
+    def __init__(self, norm: _NaturalNorm[Mu]):
+        r"""
+
+        Parameters
+        ----------
+        norm
+            The natural norm to invert.
+        """
+        super().__init__(norm.shape, norm.is_parametric)
+        self._op: ParametricOperator[Mu] = norm._op
+        r"""The operator :math:`B(\mu)`."""
+    
+    def riesz(self, mu: Mu, u: Vector) -> Vector:
+        V = self._op.V.dual.dual
+        return self._op.solve(mu, V.riesz(mu, self._op.solve(mu, u, transpose=True)))
+    
+    def inner(self, mu: Mu, u: Vector, v: Vector = None) -> np.ndarray | float:
+        V = self._op.V.dual.dual
+        Binv_u = self._op.solve(mu, u, transpose=True)
+        if v is None:
+            return V.inner(mu, Binv_u)
+        return V.inner(mu, Binv_u, self._op.solve(mu, v, transpose=True))
 
 
 def _wrap_constant_option(option, name: str):

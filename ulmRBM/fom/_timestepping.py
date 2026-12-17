@@ -16,7 +16,6 @@ __all__ = [
     'PrimalDualStationaryTimeSteppingGalerkinFOM',
 ]
 
-from collections.abc import Callable
 from typing import Generic
 from dataclasses import dataclass
 
@@ -25,7 +24,6 @@ import numpy as np
 from ulmRBM.core import (
     Mu, Matrix, Vector, ParametricLinear
 )
-from ulmRBM.solver import Solver, DirectSolver, wrap_solver
 from ulmRBM.affine import AffineLinear, AffineFunction, wrap_affinelinear
 from ulmRBM.products import InnerProduct, MatrixInnerProduct
 
@@ -106,14 +104,13 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
                  b: AffineLinear[Mu, Vector],
                  u0: AffineLinear[Mu, Vector],
                  t: np.ndarray[float],
-                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None,
                  l: AffineLinear[Mu, Vector] | None = None):
         r"""
 
         Parameters
         ----------
         LI
-            Implicit part of the time-stepping scheme, i.e. the operator applied to the solution at the next time step.
+            Implicit part of the time-stepping scheme, i.e. the operator applied to the solution at the next time step. Its solver is used for the linear system per time step.
         LE
             Explicit part of the time-stepping scheme, i.e. the operator applied to the solution at the current time step.
         b
@@ -122,8 +119,6 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
             Initial value at ``t_0``.
         t
             Time points ``t_0, ..., t_K`` at which the solution is approximated.
-        solver
-            Optional, solver for the linear system per time step. Defaults to a factorizing `DirectSolver`.
         l
             Optional, affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q \in \mathbb{R}^{n \times p}`, a vector for a single output and a column for each output otherwise. Might be ``None``, if no output of interest is given.
         """
@@ -140,7 +135,6 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
         self.u0 = wrap_affinelinear(u0).compress()
         self.t = t
         self.W = LI.U
-        self._solver = wrap_solver(solver if solver is not None else DirectSolver(factorize=True))
         self.l = wrap_affinelinear(l) if l is not None else None
         
     def solve(self, mu: Mu) -> TimeSteppingSolution[Mu]:
@@ -156,14 +150,13 @@ class StationaryTimeSteppingGalerkinFOM(Generic[Mu]):
         Solution for the given parameter.
         """
         
-        LI = self.LI.B(mu)
         LE = self.LE.B(mu)
         b = self.b(mu)
         
         u = np.zeros((self.n, self.K+1))
         u[:,0] = self.u0(mu)
         for k in range(self.K):
-            u[:,k+1] = self._solver(LI, LE @ u[:,k] + b[:,k], u[:,k])
+            u[:,k+1] = self.LI.solve(mu, LE @ u[:,k] + b[:,k], x0=u[:,k])
             
         return TimeSteppingSolution(self.t, u)
 
@@ -222,22 +215,19 @@ class DualStationaryTimeSteppingGalerkinFOM():
                  LI: ParametricGalerkinOperator[Mu, Matrix],
                  LE: ParametricGalerkinOperator[Mu, Matrix],
                  b: AffineLinear[Mu, Vector],
-                 t: np.ndarray[float],
-                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
+                 t: np.ndarray[float]):
         r"""
 
         Parameters
         ----------
         LI
-            Implicit part of the time-stepping scheme, i.e. the operator applied to the solution at the next time step.
+            Implicit part of the time-stepping scheme, i.e. the operator applied to the solution at the next time step. Its solver is used for the linear system per time step.
         LE
             Explicit part of the time-stepping scheme, i.e. the operator applied to the solution at the current time step.
         b
             Inhomogeneity at the first iteration.
         t
             Time points ``t_0, ..., t_K`` at which the solution is approximated.
-        solver
-            Optional, solver for the linear system per time step. Defaults to a factorizing `DirectSolver`.
         """
         if LI.shape != LE.shape:
             raise ValueError("The implicit and explicit operator must have the same shape.")
@@ -251,7 +241,6 @@ class DualStationaryTimeSteppingGalerkinFOM():
         self.b = wrap_affinelinear(b).compress()
         self.t = t
         self.W = LI.U
-        self._solver = wrap_solver(solver if solver is not None else DirectSolver(factorize=True))
         
     def solve(self, mu: Mu) -> TimeSteppingSolution[Mu]:
         r"""Solve the time-stepping problem for a given parameter.
@@ -266,14 +255,13 @@ class DualStationaryTimeSteppingGalerkinFOM():
         Solution for the given parameter.
         """
         
-        LI = self.LI.B(mu)
         LE = self.LE.B(mu)
         b = self.b(mu)
         
         u = np.zeros((self.n, self.K+1))
-        u[:,self.K] = self._solver(LI, b)
+        u[:,self.K] = self.LI.solve(mu, b)
         for k in range(self.K,0,-1):
-            u[:,k-1] = self._solver(LI, LE @ u[:,k], u[:,k])
+            u[:,k-1] = self.LI.solve(mu, LE @ u[:,k], x0=u[:,k])
             
         return TimeSteppingSolution(self.t, u)
 
@@ -292,14 +280,13 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
                  b: AffineLinear[Mu, Vector],
                  u0: AffineLinear[Mu, Vector],
                  t: np.ndarray[float],
-                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None,
                  l: AffineLinear[Mu, Vector] | None = None):
         r"""
 
         Parameters
         ----------
         LI
-            Implicit part of the time-stepping scheme, i.e. the operator applied to the solution at the next time step.
+            Implicit part of the time-stepping scheme, i.e. the operator applied to the solution at the next time step. Its solver is used for the linear system per time step.
         LE
             Explicit part of the time-stepping scheme, i.e. the operator applied to the solution at the current time step.
         b
@@ -308,28 +295,17 @@ class PrimalDualStationaryTimeSteppingGalerkinFOM(StationaryTimeSteppingGalerkin
             Initial value at ``t_0``.
         t
             Time points ``t_0, ..., t_K`` at which the solution is approximated.
-        solver
-            Optional, list of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. Defaults to a factorizing `DirectSolver` for each model.
         l
             Optional, affine decomposition of the output of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`, a vector of length :math:`n`. Required, as it defines the right-hand side of the dual problem.
         """
         if l is None:
             raise ValueError("Primal-dual models require an output functional l, as it defines the right-hand side of the dual model.")
-        if solver is None:
-            solver = [None, None]
-        try:
-            solver = list(solver)
-        except TypeError:
-            solver = [solver, solver]
-            
-        if len(solver) != 2:
-            raise ValueError("Solver must be a list of two solvers for primal and dual.")
-        
-        super().__init__(LI, LE, b, u0, t, solver[0], l)
+        super().__init__(LI, LE, b, u0, t, l)
         
         LI_T = ParametricGalerkinOperator(LI.B.T, LI.U, stability=LI._stability_method, continuity=LI._continuity_method, **LI._flags())
+        LI_T._solve_via_transpose(LI)  # the dual model solves the transposed systems of the primal model
         LE_T = ParametricGalerkinOperator(LE.B.T, LE.U, stability=LE._stability_method, continuity=LE._continuity_method, **LE._flags())
-        self.dual = DualStationaryTimeSteppingGalerkinFOM(LI_T, LE_T, l, t, solver[1])    
+        self.dual = DualStationaryTimeSteppingGalerkinFOM(LI_T, LE_T, l, t)    
 
 def theta_scheme(A: Matrix | AffineLinear[Mu, Matrix],
                  M: Matrix | AffineLinear[Mu, Matrix],

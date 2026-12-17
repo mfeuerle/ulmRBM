@@ -5,16 +5,16 @@ Classes
 -------
 .. autosummary::
    :toctree: generated/
-   
+
     Solver
     DirectSolver
     IterativeSolver
-    
+
 Wrapper Utilities
 -----------------
 .. autosummary::
    :toctree: generated/
-   
+
     wrap_solver
 """
 
@@ -27,204 +27,173 @@ __all__ = [
     'wrap_solver',
 ]
 
-import numpy as np
-import scipy as sp
-from scipy.sparse.linalg import LinearOperator, cg, gmres, lsmr
-
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from typing import Generic
 from warnings import warn
 
-from ulmRBM.core import Matrix, Vector, KRON_AVAILABLE
+import numpy as np
+import scipy as sp
+from scipy.linalg import lu_factor, lu_solve, solve_triangular
+from scipy.sparse.linalg import LinearOperator, cg, gmres, lsmr, minres, splu
+
+from ulmRBM.core import Matrix, Vector, Mu, ParametricLinear, TrivialParametric, KRON_AVAILABLE, wrap_linear, _same_mu, _copy_mu
 
 
-# Probably should any mechanism to check for convergence, right now you wont get informed at all
+_Inverse = Callable[[Vector, bool, Vector | None], Vector]
+r"""Type of the callable ``inv(b, transpose=False, x0=None)`` returned by `Solver.invert`."""
 
 
 class Solver(ABC):
-    """Abstract base class for linear system solvers."""
-    
-    @abstractmethod
-    def __call__(self, A: Matrix, b: Vector, x0: Vector = None, transpose: bool = False) -> Vector:
+    r"""
+    Abstract base class for linear system solvers.
+
+    A solver is used via `invert`, which prepares a matrix once (e.g. by a factorization) and returns a callable solving systems with it. Solvers hold no state of their own and can be shared.
+
+    Subclasses implement ``_invert``.
+    """
+
+    def invert(self, A: Matrix) -> _Inverse:
         r"""
-        Solve the linear system ``A x = b`` (or ``A.T x = b`` if ``transpose``).
-        
+        Prepare the matrix ``A`` for solving linear systems.
+
         Parameters
         ----------
         A
-            Matrix of shape ``(m, n)``, ``m >= n``.
-        b
-            Vector of shape ``(m,)`` or ``(m, k)``.
-        x0
-            Optional, initial guess of shape ``(n,)`` or ``(n, k)`` for iterative solvers. Ignored by direct solvers.
-        transpose
-            If ``True``, solve the transposed system ``A.T x = b`` instead (``A`` has to be square). Solvers that store a factorization of ``A`` reuse it for the transposed system.
-        
+            Matrix of shape ``(m, n)``.
+
         Returns
         -------
-        Solution or linear system / least-squares approximation of ``Ax = b`` as ``(n,)`` or ``(n,k)`` vector (depending on the shape of ``x0`` if given, otherwise on the shape of ``b``).
+        Callable ``inv(b, transpose=False, x0=None)``, returning the solution :math:`x` of :math:`Ax = b`, or of :math:`A^T x = b` if ``transpose``, the least-squares solution for overdetermined systems. Underdetermined systems are not supported, i.e. ``m >= n`` is required for the system and ``m <= n`` for the transposed one. ``b`` has a row for each row of the system, the optional initial guess ``x0`` (used by iterative solvers only) a row for each unknown; both are vectors or matrices with a column per right-hand side. The solution has the shape of ``x0`` if given, otherwise of ``b``. The callable can be used any number of times.
         """
-        pass
+        inverse = self._invert(A)
+        m, n = A.shape
+
+        def inv(b: Vector, transpose: bool = False, x0: Vector | None = None) -> Vector:
+            if (m > n) if transpose else (m < n):
+                raise ValueError("Underdetermined systems are not supported.")
+            b = np.asarray(b)
+            is_1d = (x0.ndim == 1) if x0 is not None else (b.ndim == 1)
+            if b.ndim == 1: b = b.reshape(-1, 1)
+            if x0 is not None and x0.ndim == 1: x0 = x0.reshape(-1, 1)
+            x = inverse(b, transpose, x0)
+            if x.ndim == 1: x = x.reshape(-1, 1)
+            return x.reshape(-1) if is_1d else x
+        return inv
+
+    @abstractmethod
+    def _invert(self, A: Matrix) -> _Inverse:
+        r"""
+        Prepare the matrix ``A`` for solving linear systems.
+
+        Parameters
+        ----------
+        A
+            Matrix of shape ``(m, n)``.
+
+        Returns
+        -------
+        Callable ``inverse(b, transpose, x0)`` as in `invert`, but always with two-dimensional ``b`` and ``x0`` (or ``None``), returning a two-dimensional solution. It is only called for systems that are not underdetermined.
+        """
+        ...
 
 
-class _WrapCallableAsSolver(Solver):
-    """Wrapper to use a callable as a Solver."""
-    
-    def __init__(self, func: Callable[[Matrix, Vector, Vector|None], Vector], needs1d: bool = False):
-        self._func = func
-        self._needs1d = needs1d
+def _assemble(A: Matrix) -> np.ndarray | sp.sparse.sparray:
+    r"""
+    Assemble implicitly stored matrices, with a warning.
 
-    def __call__(self, A: Matrix, b: Vector, x0: Vector = None, transpose: bool = False) -> Vector:
-        if transpose: A = A.T
-        if A.shape[0] < A.shape[1]:
-            raise ValueError("Underdetermined systems are not supported.")
-        
-        # Preserve original shape (x0, priority over b)
-        if x0 is not None:
-            is_1d = x0.ndim == 1
-            if x0.ndim == 1: x0 = x0.reshape(-1, 1)
-        else:
-            is_1d = b.ndim == 1
-            
-        if b.ndim == 1: b = b.reshape(-1, 1)
-        
-        if not self._needs1d:
-            try:
-                x = self._func(A, b, x0)
-            except Exception:
-                self._needs1d = True
-                
-        if self._needs1d:        
-            x = np.empty((A.shape[1], b.shape[1]))
-            for i in range(b.shape[1]):
-                x0_i = x0[:, i].reshape(-1) if x0 is not None else None
-                x[:, i] = self._func(A, b[:, i].reshape(-1), x0_i)
-                
-        if x.ndim == 1: x = x.reshape(-1, 1)
-        
-        return x.reshape(-1) if is_1d else x
+    Parameters
+    ----------
+    A
+        Matrix, also a Kronecker product or a `LinearOperator`.
+
+    Returns
+    -------
+    ``A`` as dense or sparse array.
+    """
+    if KRON_AVAILABLE:
+        import kron
+        if kron.iskronrelated(A):
+            warn("Efficiency warning: assembling implicitly stored Kronecker product", UserWarning)
+            A = A.assemble()
+    if isinstance(A, LinearOperator):
+        warn("Efficiency warning: assembling implicitly defined LinearOperator", UserWarning)
+        A = A @ np.eye(A.shape[1])
+    if not (isinstance(A, np.ndarray) or sp.sparse.issparse(A)):
+        raise TypeError("Matrix A must be a NumPy array or SciPy sparse array.")
+    return A
 
 
 class DirectSolver(Solver):
+    r"""
+    Direct solver based on a factorization of the matrix.
+
+    - sparse square matrices: LU factorization :func:`scipy.sparse.linalg.splu`,
+    - dense square matrices: LU factorization :func:`scipy.linalg.lu_factor`,
+    - rectangular matrices: QR factorization of the matrix or its transpose (whichever has more rows), giving the least-squares solution of the overdetermined system (sparse matrices are converted to dense ones).
+
+    The factorization is used for the system and the transposed system. Implicitly given matrices (`LinearOperator`, Kronecker products) are assembled. A singular square matrix raises a :class:`numpy.linalg.LinAlgError`.
     """
-    Direct solver using numpy/scipy linear algebra routines.
-    
-    For square systems, uses :func:`numpy.linalg.solve` (dense) or 
-    :func:`scipy.sparse.linalg.spsolve` (sparse).
-    
-    For overdetermined systems, uses :func:`numpy.linalg.lstsq` for dense and sparse, as there is no direct sparse least-squares solver.
-    
-    If ``factorize`` is ``True``, the last matrix ``A`` is factorized (:func:`scipy.sparse.linalg.splu` for sparse, QR for dense matrices) and the factorization is reused as long as the solver is called with the same object ``A``, also for the transposed system.
-    """
-    
-    _A = None
-    _solveA = None
-    
-    def __init__(self, factorize: bool = False):
-        self.factorize = factorize
-    
-    def __call__(self, A: np.ndarray | sp.sparse.sparray, b: Vector, x0: Vector = None, transpose: bool = False) -> Vector:
-        if self.factorize:
-            if self._A is not A:
-                self._factorize(A)
-            # wrap it to handle the shape of x0 consistently with the other solvers
-            return _WrapCallableAsSolver(lambda A_, b_, x0_: self._solveA(b_, transpose))(A, b, x0, transpose)
-        
-        A = self._assemble(A)
-        if transpose: A = A.T
-        
+
+    def _invert(self, A: Matrix) -> _Inverse:
+        A = _assemble(A)
+        square = A.shape[0] == A.shape[1]
+
         if sp.sparse.issparse(A):
-            A = A.tocsc()
-            if A.shape[0] == A.shape[1]:
-                if sp.sparse.issparse(b): b = b.tocsc()
-                solver = lambda A, b, x0: sp.sparse.linalg.spsolve(A, b)
-            else:
-                from warnings import warn
-                warn("no direct least-squares solver for sparse matrices; converting to dense", sp.sparse.SparseEfficiencyWarning)
-                A = A.toarray()
-                solver = lambda A, b, x0: np.linalg.lstsq(A, b, rcond=None)[0]
-        elif isinstance(A, np.ndarray):
-            if A.shape[0] == A.shape[1]:
-                solver = lambda A, b, x0: np.linalg.solve(A, b)
-            else:
-                solver = lambda A, b, x0: np.linalg.lstsq(A, b, rcond=None)[0]
-        else:
-            raise TypeError("Matrix A must be a NumPy array or SciPy sparse array.")
-        
-        return _WrapCallableAsSolver(solver)(A, b, x0)  # mostly wrap it to handle multiple rhs correctly
-    
-    @staticmethod
-    def _assemble(A):
-        if KRON_AVAILABLE:
-            import kron
-            if kron.iskronrelated(A):
-                from warnings import warn
-                warn("Efficiency warning: assembling implicitly stored Kronecker product", UserWarning)
-                A = A.assemble()
-                
-        if isinstance(A, LinearOperator):
-            from warnings import warn
-            warn("Efficiency warning: assembling implicitly defined LinearOperator", UserWarning)
-            A = A @ np.eye(A.shape[1])
-        return A
-    
-    def _factorize(self, A):
-        r"""
-        Factorize ``A`` and store ``self._solveA(b, transpose)``.
-        
-        Parameters
-        ----------
-        A
-            Matrix to factorize.
-        """
-        self._A = A
-        A = self._assemble(A)
-        if not (isinstance(A, np.ndarray) or sp.sparse.issparse(A)):
-            raise TypeError("Matrix A must be a NumPy array or SciPy sparse array.")
-        
-        if sp.sparse.issparse(A):
-            if A.shape[0] != A.shape[1]:
-                from warnings import warn
-                warn("no sparse factorization for rectangular matrices; converting to dense", sp.sparse.SparseEfficiencyWarning)
-                A = A.toarray()
-            else:
-                lu = sp.sparse.linalg.splu(A.tocsc())
-                self._solveA = lambda b, transpose=False: lu.solve(np.asarray(b), trans='T' if transpose else 'N')
-                return
-            
-        Q, R = np.linalg.qr(A, mode='reduced')
-        def solveA(b, transpose=False):
-            if transpose:  # A.T x = R.T Q.T x = b, only for square A
-                return Q @ sp.linalg.solve_triangular(R, b, trans='T', lower=False)
-            return sp.linalg.solve_triangular(R, Q.T @ b, lower=False)
-        self._solveA = solveA
+            if square:
+                try:
+                    lu = splu(sp.sparse.csc_array(A))
+                except RuntimeError as e:
+                    raise np.linalg.LinAlgError(f"Singular matrix: {e}") from e
+                return lambda b, transpose, x0: lu.solve(b, trans='T' if transpose else 'N')
+            warn("no sparse factorization for rectangular matrices; converting to dense", sp.sparse.SparseEfficiencyWarning)
+            A = A.toarray()
+
+        if square:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', sp.linalg.LinAlgWarning)
+                lu, piv = lu_factor(A)
+            if np.any(np.diag(lu) == 0):
+                raise np.linalg.LinAlgError("Singular matrix.")
+            return lambda b, transpose, x0: lu_solve((lu, piv), b, trans=1 if transpose else 0)
+
+        # the overdetermined system is A x = b for a tall A and A^T x = b for a wide A
+        Q, R = np.linalg.qr(A if A.shape[0] > A.shape[1] else A.T, mode='reduced')
+        return lambda b, transpose, x0: solve_triangular(R, Q.T @ b, lower=False)
 
 
 class IterativeSolver(Solver):
     """
     Iterative solver using scipy's iterative methods.
-    
-    Depending on the matrix type and ``spd`` flag, uses:
-    
+
+    Depending on the matrix type and the ``spd`` and ``symmetric`` flags, uses:
+
     - :func:`scipy.sparse.linalg.cg` for SPD square systems
-    - :func:`scipy.sparse.linalg.gmres` for non-SPD square systems
+    - :func:`scipy.sparse.linalg.minres` for symmetric square systems
+    - :func:`scipy.sparse.linalg.gmres` for non-symmetric square systems
     - :func:`scipy.sparse.linalg.lsmr` for rectangular (overdetermined) systems
+
+    Each right-hand side is solved on its own. If a method does not converge, a warning is issued and the last iterate is returned.
     """
-    
-    def __init__(self, spd: bool = False, rtol: float = None, atol: float = None, 
-                 btol: float = None, maxiter: int = None, damp: float = None, conlim: float = None, 
+
+    def __init__(self, spd: bool = False, symmetric: bool = False, rtol: float = None, atol: float = None,
+                 btol: float = None, maxiter: int = None, damp: float = None, conlim: float = None,
                  restart: int = None, M: LinearOperator = None):
         r"""
         Optional arguments that are ``None`` use the defaults of SciPy.
-        
+
         Parameters
         ----------
         spd
             Whether to use a solver for symmetric positive definite matrices.
-            If ``True``, :func:`cg` is used, otherwise :func:`gmres`. 
+            If ``True``, :func:`cg` is used, otherwise :func:`gmres`.
             If the system is not square, :func:`lsmr` is used regardless of this flag.
+        symmetric
+            Whether to use a solver for symmetric (possibly indefinite) matrices.
+            If ``True`` and ``spd`` is ``False``, :func:`minres` is used instead of :func:`gmres`.
         rtol
-            Optional, relative tolerance for CG and GMRES.
+            Optional, relative tolerance for CG, MINRES and GMRES.
         atol
             Optional, absolute tolerance for CG, GMRES, and LSMR.
         btol
@@ -238,65 +207,121 @@ class IterativeSolver(Solver):
         restart
             Optional, number of iterations between restarts for GMRES.
         M
-            Optional, preconditioner for CG and GMRES.
+            Optional, preconditioner for CG, MINRES and GMRES (symmetric positive definite for CG and MINRES).
         """
-        self.spd = spd
-        self.rtol = rtol
-        self.atol = atol
-        self.maxiter = maxiter
-        self.M = M
-        self.btol = btol
-        self.damp = damp
-        self.conlim = conlim
-        self.restart = restart
-        
-    def __call__(self, A: Matrix, b: Vector, x0: Vector = None, transpose: bool = False) -> Vector:
-        if transpose: A = A.T
-        
-        kwargs = {}
-        if self.maxiter is not None:kwargs['maxiter'] = self.maxiter
-        if self.atol is not None:   kwargs['atol']    = self.atol
-        
+        self.spd: bool = spd
+        self.symmetric: bool = symmetric
+        self.rtol: float | None = rtol
+        self.atol: float | None = atol
+        self.maxiter: int | None = maxiter
+        self.M: LinearOperator | None = M
+        self.btol: float | None = btol
+        self.damp: float | None = damp
+        self.conlim: float | None = conlim
+        self.restart: int | None = restart
+
+    def _options(self, *names: str) -> dict:
+        r"""
+        The options given by the user among ``names``.
+
+        Parameters
+        ----------
+        names
+            Names of the options (attributes) supported by the method.
+
+        Returns
+        -------
+        Dictionary of the options that are not ``None``.
+        """
+        return {name: getattr(self, name) for name in names if getattr(self, name) is not None}
+
+    def _invert(self, A: Matrix) -> _Inverse:
+        square = A.shape[0] == A.shape[1]
+        if (self.spd or self.symmetric) and not square:
+            raise ValueError("A non-square matrix can not be symmetric.")
+
         if self.spd:
-            if A.shape[0] != A.shape[1]:
-                raise ValueError("SPD solver can only be used for square matrices.")
-            if self.rtol is not None:   kwargs['rtol']    = self.rtol
-            if self.M is not None:      kwargs['M']       = self.M.T if transpose else self.M
-            def solver(A, b, x0):
-                    x, info = cg(A, b, x0=x0, **kwargs)
-                    if info > 0: warn(f"CG did not converge after {info} iterations.", UserWarning)
-                    return x
+            def solve(A, b, x0, transpose):
+                kwargs = self._options('rtol', 'atol', 'maxiter')
+                if self.M is not None: kwargs['M'] = self.M.T if transpose else self.M
+                x, info = cg(A, b, x0=x0, **kwargs)
+                if info > 0: warn(f"CG did not converge after {info} iterations.", UserWarning)
+                return x
+        elif self.symmetric:
+            def solve(A, b, x0, transpose):
+                x, info = minres(A, b, x0=x0, **self._options('rtol', 'maxiter', 'M'))
+                if info > 0: warn(f"MINRES did not converge after {info} iterations.", UserWarning)
+                return x
+        elif square:
+            def solve(A, b, x0, transpose):
+                kwargs = self._options('rtol', 'atol', 'maxiter', 'restart')
+                if self.M is not None: kwargs['M'] = self.M.T if transpose else self.M
+                x, info = gmres(A, b, x0=x0, **kwargs)
+                if info > 0: warn(f"GMRES did not converge after {info} iterations.", UserWarning)
+                return x
         else:
-            if A.shape[0] != A.shape[1]:
-                if self.btol is not None:   kwargs['btol']    = self.btol
-                if self.damp is not None:   kwargs['damp']    = self.damp
-                if self.conlim is not None: kwargs['conlim']  = self.conlim
-                def solver(A, b, x0):
-                    x, info = lsmr(A, b, x0=x0, **kwargs)[:2]  # lsmr info is wild
-                    return x
-            else:
-                if self.rtol is not None:   kwargs['rtol']    = self.rtol
-                if self.restart is not None:kwargs['restart'] = self.restart
-                if self.M is not None:      kwargs['M']       = self.M.T if transpose else self.M
-                def solver(A, b, x0):
-                    x, info = gmres(A, b, x0=x0, **kwargs)
-                    if info > 0: warn(f"GMRES did not converge after {info} iterations.", UserWarning)
-                    return x
-        
-        solver = _WrapCallableAsSolver(solver, needs1d=True)  # mostly wrap it to handle multiple rhs correctly
-        return solver(A, b, x0)
+            def solve(A, b, x0, transpose):
+                x, istop, itn, normr, normar = lsmr(A, b, x0=x0, **self._options('atol', 'btol', 'maxiter', 'damp', 'conlim'))[:5]
+                if istop in (3, 6):
+                    warn(f"LSMR stopped after {itn} iterations: the condition number of A exceeds conlim "
+                         f"(norm(A^T (b - Ax)) = {normar:.2e}).", UserWarning)
+                elif istop == 7:
+                    warn(f"LSMR did not converge after {itn} iterations (norm(A^T (b - Ax)) = {normar:.2e}).", UserWarning)
+                return x
+
+        def inverse(b: np.ndarray, transpose: bool, x0: np.ndarray | None) -> np.ndarray:
+            A_ = A.T if transpose else A
+            x = np.empty((A_.shape[1], b.shape[1]))
+            for i in range(b.shape[1]):
+                x[:, i] = solve(A_, b[:, i], None if x0 is None else x0[:, i], transpose)
+            return x
+        return inverse
+
+
+class _WrapCallableAsSolver(Solver):
+    r"""
+    Wrapper to use a callable ``func(A, b, x0) -> x`` as a `Solver`.
+
+    The callable is first tried with all right-hand sides at once; if it fails, it is called for each right-hand side on its own, also for all later systems.
+    """
+
+    def __init__(self, func: Callable[[Matrix, Vector, Vector|None], Vector]):
+        r"""
+
+        Parameters
+        ----------
+        func
+            Callable ``func(A, b, x0) -> x`` returning the solution of :math:`Ax = b` for the initial guess ``x0`` (may be ``None``).
+        """
+        self._func: Callable[[Matrix, Vector, Vector|None], Vector] = func
+        self._needs1d: bool = False
+        r"""Whether ``func`` only accepts single right-hand sides."""
+
+    def _invert(self, A: Matrix) -> _Inverse:
+        def inverse(b: np.ndarray, transpose: bool, x0: np.ndarray | None) -> np.ndarray:
+            A_ = A.T if transpose else A
+            if not self._needs1d:
+                try:
+                    return self._func(A_, b, x0)
+                except Exception:
+                    self._needs1d = True
+            x = np.empty((A_.shape[1], b.shape[1]))
+            for i in range(b.shape[1]):
+                x[:, i] = self._func(A_, b[:, i], None if x0 is None else x0[:, i])
+            return x
+        return inverse
 
 
 def wrap_solver(solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]) -> Solver:
     """
     Wrap a callable as a Solver if necessary.
-    
+
     Parameters
     ----------
     solver
         Either a :class:`Solver` instance or a callable with signature
-        ``(A, b, x0=None) -> x``.
-    
+        ``(A, b, x0) -> x``.
+
     Returns
     -------
     A :class:`Solver` instance.
@@ -304,3 +329,227 @@ def wrap_solver(solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]
     if not isinstance(solver, Solver):
         solver = _WrapCallableAsSolver(solver)
     return solver
+
+
+class _SolvableObject(Generic[Mu]):
+    r"""
+    Base class for objects that solve linear systems with a (parametric) matrix :math:`A(\mu)` of shape ``(m, n)``, ``m >= n``, by `solve`.
+
+    The prepared inverse (e.g. a factorization) of :math:`A(\mu)` is cached on two tracks:
+
+    - lazily: the inverse at the last used :math:`\mu`, so that consecutive solves at the same :math:`\mu` reuse it,
+    - on explicit request: inverses held by `factorize` until `discard_factorization`.
+
+    For a parameter-independent matrix, one inverse serves all :math:`\mu`. Parameters are recognized by `ulmRBM.core._same_mu`; arrays are stored as copies, other parameter objects must not be changed in place.
+
+    If no solver was set, the `default_solver` is used, with a warning on first use.
+    """
+
+    default_solver: Solver = DirectSolver()
+    r"""Solver used if no solver was set."""
+
+    _solvable_matrix: ParametricLinear[Mu, Matrix] | None
+    r"""The matrix :math:`A(\mu)`, ``None`` if not (yet) given."""
+    _solver: Solver | None
+    r"""The solver, ``None`` if not set."""
+    _last: tuple[Mu, _Inverse] | None
+    r"""Parameter and inverse of the last solve."""
+    _held: list[tuple[Mu, _Inverse]]
+    r"""Parameters and inverses held by `factorize`."""
+    _transposed: _SolvableObject[Mu] | None
+    r"""Object whose matrix is the transpose of this matrix, used for all solves, see `_solve_via_transpose`."""
+
+    def __init__(self, A: ParametricLinear[Mu, Matrix] | Matrix | None, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
+        r"""
+
+        Parameters
+        ----------
+        A
+            The matrix :math:`A(\mu)` of shape ``(m, n)``, constant or parametric; ``None`` if not yet given.
+        solver
+            Optional, solver for the linear systems with :math:`A(\mu)`.
+        """
+        self._held = []
+        self._last = None
+        self._transposed = None
+        self._solver = None
+        self._set_matrix(A)
+        self.set_solver(solver)
+
+    def set_solver(self, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None):
+        r"""
+        Set the solver for the linear systems and discard all factorizations.
+
+        Parameters
+        ----------
+        solver
+            The solver, or ``None`` for the `default_solver` (with a warning on first use).
+        """
+        if self._transposed is not None:
+            self._transposed.set_solver(solver)
+            return
+        self._solver = wrap_solver(solver) if solver is not None else None
+        self._discard_all()
+
+    def solve(self, mu: Mu, b: Vector, transpose: bool = False, x0: Vector | None = None) -> Vector:
+        r"""
+        Solve :math:`A(\mu) x = b`, or :math:`A(\mu)^T x = b` if ``transpose``.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        b
+            Right-hand side(s) of shape ``(m,)`` or ``(m, k)``.
+        transpose
+            Whether to solve the transposed system; underdetermined systems are not supported, see `Solver.invert`.
+        x0
+            Optional, initial guess of shape ``(n,)`` or ``(n, k)`` for iterative solvers.
+
+        Returns
+        -------
+        Solution :math:`x` (least-squares solution for overdetermined systems), of the shape of ``x0`` if given, otherwise of ``b``.
+        """
+        if self._transposed is not None:
+            return self._transposed.solve(mu, b, not transpose, x0)
+        inverse = self._lookup(mu)
+        if inverse is None:
+            inverse = self._new_inverse(mu)
+            self._last = (_copy_mu(mu), inverse)
+        return inverse(b, transpose, x0)
+
+    def factorize(self, mu: Mu):
+        r"""
+        Hold the factorization of :math:`A(\mu)` until `discard_factorization`, e.g. to move its cost into the offline phase or to alternate between several :math:`\mu`.
+
+        .. note::
+            Whether a factorization is computed depends on the solver: an iterative solver holds the matrix instead. Call it nonetheless wherever a factorization would pay off.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        """
+        if self._transposed is not None:
+            self._transposed.factorize(mu)
+            return
+        if any(self._matches(other, mu) for other, _ in self._held):
+            return
+        if self._last is not None and self._matches(self._last[0], mu):
+            self._held.append(self._last)
+        else:
+            inverse = self._new_inverse(mu)  # first, as setting the default solver discards all factorizations
+            self._held.append((_copy_mu(mu), inverse))
+
+    def discard_factorization(self, mu: Mu):
+        r"""
+        Release a factorization held by `factorize`.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        """
+        if self._transposed is not None:
+            self._transposed.discard_factorization(mu)
+            return
+        self._held = [(other, inverse) for other, inverse in self._held if not self._matches(other, mu)]
+
+    def _matrix(self) -> ParametricLinear[Mu, Matrix] | None:
+        r"""
+        The matrix :math:`A(\mu)`.
+
+        Returns
+        -------
+        The matrix, ``None`` if not given.
+        """
+        return self._solvable_matrix
+
+    def _set_matrix(self, A: ParametricLinear[Mu, Matrix] | Matrix | None):
+        r"""
+        Replace the matrix :math:`A(\mu)` and discard all factorizations.
+
+        Parameters
+        ----------
+        A
+            The new matrix, ``None`` if not given.
+        """
+        self._solvable_matrix = wrap_linear(A) if A is not None else None
+        self._discard_all()
+
+    def _solve_via_transpose(self, other: _SolvableObject[Mu]):
+        r"""
+        Solve all systems by ``other``, whose matrix is the transpose of this matrix: :math:`A(\mu) x = b` is solved as the transposed system of ``other``. Both share solver and factorizations; `set_solver`, `factorize` and `discard_factorization` act on ``other``.
+
+        Parameters
+        ----------
+        other
+            Object with matrix :math:`A(\mu)^T`.
+        """
+        self._transposed = other
+        self._discard_all()
+
+    def _discard_all(self):
+        r"""Discard the factorization of the last solve and all held factorizations."""
+        self._last = None
+        self._held = []
+
+    def _matches(self, stored: Mu, mu: Mu) -> bool:
+        r"""
+        Whether an inverse stored for ``stored`` serves :math:`\mu`.
+
+        Parameters
+        ----------
+        stored
+            Stored parameter value.
+        mu
+            Requested parameter value :math:`\mu`.
+
+        Returns
+        -------
+        ``True`` if the matrix is parameter-independent or both parameters are the same.
+        """
+        A = self._matrix()
+        parametric = not isinstance(A, TrivialParametric) and getattr(A, 'is_parametric', True)
+        return not parametric or _same_mu(stored, mu)
+
+    def _lookup(self, mu: Mu) -> _Inverse | None:
+        r"""
+        The cached inverse at :math:`\mu`: first the one of the last solve, then the held ones.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+
+        Returns
+        -------
+        The inverse, ``None`` if none is cached.
+        """
+        if self._last is not None and self._matches(self._last[0], mu):
+            return self._last[1]
+        for other, inverse in self._held:
+            if self._matches(other, mu):
+                return inverse
+        return None
+
+    def _new_inverse(self, mu: Mu) -> _Inverse:
+        r"""
+        Prepare the inverse of :math:`A(\mu)` with the solver.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+
+        Returns
+        -------
+        The inverse, see `Solver.invert`.
+        """
+        A = self._matrix()
+        if A is None:
+            raise ValueError(f"{self.__class__.__name__} has no matrix to solve with.")
+        if self._solver is None:
+            warn(f"No solver specified; using default solver ({self.__class__.__name__}).", UserWarning)
+            self.set_solver(self.default_solver)
+        return self._solver.invert(A(mu))
