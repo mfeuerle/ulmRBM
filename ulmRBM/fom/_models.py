@@ -13,6 +13,7 @@ __all__ = [
 ]
 
 from collections.abc import Callable
+from typing import override
 
 from ulmRBM.core import (
     NO_MU, Mu, Matrix, ParametricLinear, Vector
@@ -53,6 +54,7 @@ class _Model(ParametricOperator[Mu]):
     r"""Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`. Might be ``None``, if no output of interest is given."""
     
     @property
+    @override
     def shape(self):
         if self.l is None: p = 0
         elif len(self.l.shape) == 1: p = 1

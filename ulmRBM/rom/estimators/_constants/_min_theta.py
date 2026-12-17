@@ -5,8 +5,8 @@ Min/Max-theta estimators for stability and continuity constants.
 from __future__ import annotations
 
 __all__ = [
-    'ThetaStability',
-    'ThetaContinuity',
+    'MinThetaStability',
+    'MaxThetaContinuity',
 ]
 
 from collections.abc import Callable
@@ -16,10 +16,10 @@ import numpy as np
 from ulmRBM.core import Mu
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 
-from ._interface import StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator
+from ._interface import StabilityEstimator, ContinuityEstimator, TwoSidedConstantEstimator
 
 
-class _ThetaBase(EfficientConstantEstimator[Mu]):
+class _MinThetaBase(TwoSidedConstantEstimator[Mu]):
     r"""
     Min/Max-theta estimator.
     
@@ -98,28 +98,28 @@ class _ThetaBase(EfficientConstantEstimator[Mu]):
         return theta.reshape(1,-1)
     
     
-class ThetaStability(_ThetaBase[Mu], StabilityEstimator[Mu]):
-    __doc__ = _ThetaBase.__doc__ + r"""
+class MinThetaStability(_MinThetaBase[Mu], StabilityEstimator[Mu]):
+    __doc__ = _MinThetaBase.__doc__ + r"""
     For Galerkin operators, only ``coercive`` operators are supported, for which the coercivity constant is estimated.
     """
     
     def __init__(self, B: ParametricOperator[Mu]):
         if isinstance(B, ParametricGalerkinOperator) and not B.coercive:
-            raise ValueError("ThetaStability supports Galerkin operators only if they are coercive (coercive=True).")
+            raise ValueError("MinThetaStability supports Galerkin operators only if they are coercive (coercive=True).")
         super().__init__(B)
         
     def _get_exact_constant(self, mu: Mu) -> float:
         # for (the required) coercive Galerkin operators, this is the coercivity constant
         return self.B.stability(mu)
         
-class ThetaContinuity(_ThetaBase[Mu], ContinuityEstimator[Mu]):
-    __doc__ = _ThetaBase.__doc__ + r"""
+class MaxThetaContinuity(_MinThetaBase[Mu], ContinuityEstimator[Mu]):
+    __doc__ = _MinThetaBase.__doc__ + r"""
     For Galerkin operators, only ``symmetric`` and ``coercive`` operators are supported.
     """
     
     def __init__(self, B: ParametricOperator[Mu]):
         if isinstance(B, ParametricGalerkinOperator) and not (B.coercive and B.symmetric):
-            raise ValueError("ThetaContinuity supports Galerkin operators only if they are symmetric and coercive (symmetric=True, coercive=True).")
+            raise ValueError("MaxThetaContinuity supports Galerkin operators only if they are symmetric and coercive (symmetric=True, coercive=True).")
         super().__init__(B)
         
     def _get_exact_constant(self, mu: Mu) -> float:

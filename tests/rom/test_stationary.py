@@ -12,13 +12,14 @@ import pytest
 
 from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.rom import OnlineEfficiencyWarning, ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM
-from ulmRBM.rom.estimators import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, StabilityEstimator, ExactStability, ExactContinuity
+from ulmRBM.rom.estimators import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualError, ExactDualError, StabilityEstimator, ExactStability, ExactContinuity
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import EuclideanInnerProduct
 from ulmRBM.affine import AffineLinear
 from tests.problems import StationaryProblem, as_dense
 from ulmRBM.rom.estimators._norms import _AffineNormEvaluator, _FullNormEvaluator
-from tests.rom.common import SNAPSHOT_MUS, TEST_MUS, count_calls, CountingStability, CountingContinuity
+from ulmRBM.rom._following import BasisKey
+from tests.rom.common import SNAPSHOT_MUS, TEST_MUS, count_calls, CountingStability, CountingContinuity, BasisRecorder
 
 
 class ROMContract:
@@ -46,13 +47,13 @@ class ROMContract:
     def mus(self):
         return TEST_MUS
 
-    def output_estimator(self, dual_norm):
-        return ResidualOutputEstimator(dual_norm)
+    def output_estimator(self, dual_error):
+        return ResidualOutputEstimator(dual_error)
 
     def estimators(self, fom):
         """State and output estimator, sharing the stability estimator."""
         stability = ExactStability(fom)
-        return dict(state=ResidualStateEstimator(stability, ExactContinuity(fom)), output=self.output_estimator(StabilityDualNorm(stability)))
+        return dict(state=ResidualStateEstimator(stability, ExactContinuity(fom)), output=self.output_estimator(StabilityDualError(stability)))
 
     def make_rom(self, fom, **kwargs):
         return self.rom_class(fom, **{**self.estimators(fom), **kwargs})
@@ -96,9 +97,34 @@ class ROMContract:
         assert rom.shape[:2] == (4, 4)
 
     def test_basis_is_read_only(self, rom):
-        """The trial basis is only changed by adding basis vectors and orthonormalizing."""
+        """The bases are only changed by adding basis vectors and orthonormalizing."""
         with pytest.raises(AttributeError):
             rom.U_basis = rom.U_basis
+        with pytest.raises(AttributeError):
+            rom.V_basis = rom.V_basis
+
+    @pytest.mark.parametrize("key", [BasisKey.TRIAL, BasisKey.TEST])
+    def test_follower_gets_the_basis(self, rom, problem, key):
+        """A follower of the trial or test basis gets the current basis and all later changes."""
+        mu = TEST_MUS[0]
+        basis = lambda: rom.U_basis if key == BasisKey.TRIAL else rom.V_basis(mu)
+        recorder = BasisRecorder(mu)
+        rom._add_follower(recorder, key)
+        np.testing.assert_allclose(recorder.W, basis(), rtol=1e-12)
+        new = np.array([1.5, 1.5])
+        self.add_basis(rom, problem.solution(new), problem.dual_solution(new))
+        np.testing.assert_allclose(recorder.W, basis(), rtol=1e-12)
+        rom.orthonormalize()
+        np.testing.assert_allclose(recorder.W, basis(), rtol=1e-10, atol=1e-12)
+
+    def test_follower_follows_one_basis(self, rom):
+        """Adding a follower again does nothing; a follower of one basis cannot follow another one, even if both coincide as for a Galerkin model."""
+        recorder = BasisRecorder(TEST_MUS[0])
+        rom._add_follower(recorder, BasisKey.TRIAL)
+        rom._add_follower(recorder, BasisKey.TRIAL)
+        assert sum(follower is recorder for followers in rom._followers.values() for follower in followers) == 1
+        with pytest.raises(ValueError, match="already follows another basis"):
+            rom._add_follower(recorder, BasisKey.TEST)
 
     def test_add_basis_dimension_mismatch(self, rom, problem):
         with pytest.raises(ValueError):
@@ -111,11 +137,11 @@ class ROMContract:
         with pytest.raises(ValueError, match="does not match"):
             self.make_rom(fom, state=ResidualStateEstimator(ExactStability(fom), ExactContinuity(other)))
         with pytest.raises(ValueError, match="does not match"):
-            self.make_rom(fom, output=self.output_estimator(ExactDualNorm(other)))
+            self.make_rom(fom, output=self.output_estimator(ExactDualError(other)))
 
     def test_estimators_must_have_right_kind(self, fom):
         with pytest.raises(ValueError, match="must be a StateEstimator"):
-            self.make_rom(fom, state=self.output_estimator(ExactDualNorm(fom)))
+            self.make_rom(fom, state=self.output_estimator(ExactDualError(fom)))
         with pytest.raises(ValueError, match="must be a"):
             self.make_rom(fom, output=ResidualStateEstimator(ExactStability(fom)))
 
@@ -192,12 +218,13 @@ class ROMContract:
             assert 1 <= effectivity <= problem.continuity(mu) / problem.stability(mu) * (1 + 1e-8)
 
     def test_residual_norm_after_reset(self, rom, problem, rng):
-        """Resetting the trial basis is passed on to the followers."""
+        """Resetting the bases is passed on to the followers."""
         rom.error_bound(TEST_MUS[0])
         basis = rng.standard_normal((problem.n, 2))
-        rom._reset_basis()
-        assert rom.U_basis is None
-        rom._append_basis(basis)
+        rom._reset_basis(BasisKey.TRIAL)
+        rom._reset_basis(BasisKey.TEST)
+        assert rom.U_basis is None and rom.V_basis is None
+        rom.add_basis(basis)
         x, mu = np.array([1.0, -2.0]), TEST_MUS[1]
         r = problem.f_dense(mu) - problem.B_dense(mu) @ basis @ x
         np.testing.assert_allclose(rom._residual(mu, x), np.sqrt(r @ np.linalg.solve(problem.MV, r)), rtol=1e-6)
@@ -217,15 +244,15 @@ class ROMContract:
     # --- output bounds, relative bounds and missing estimators
 
     def test_stability_output_bound(self, rom, problem, mus):
-        r"""With `StabilityDualNorm`, the output bound is :math:`\|l(\mu)\|_{U'} \|r(\mu)\|_{V'} / \beta(\mu)`."""
+        r"""With `StabilityDualError`, the output bound is :math:`\|l(\mu)\|_{U'} \|r(\mu)\|_{V'} / \beta(\mu)`."""
         for mu in mus:
             l, r = problem.l_dense(mu), problem.f_dense(mu) - problem.B_dense(mu) @ rom.reconstruct(mu)
             expected = np.sqrt(l @ np.linalg.solve(problem.MU, l)) * np.sqrt(r @ np.linalg.solve(problem.MV, r)) / problem.stability(mu)
             np.testing.assert_allclose(rom.output_error_bound(mu), expected, rtol=1e-6)
 
     def test_output_bound_hierarchy(self, fom, problem, mus):
-        r"""True output error :math:`\leq` bound with `ExactDualNorm` :math:`\leq` bound with `StabilityDualNorm` (exact stability)."""
-        rom_exact = self.make_rom(fom, output=self.output_estimator(ExactDualNorm(fom)))
+        r"""True output error :math:`\leq` bound with `ExactDualError` :math:`\leq` bound with `StabilityDualError` (exact stability)."""
+        rom_exact = self.make_rom(fom, output=self.output_estimator(ExactDualError(fom)))
         rom_stab = self.make_rom(fom)
         for rom in (rom_exact, rom_stab):
             self.add_basis(rom, self.snapshots(problem)[:, :2])
@@ -300,7 +327,7 @@ class ROMContract:
         rom = self.make_rom(fom, state=None, output=None)
         self.add_basis(rom, self.snapshots(problem), self.dual_snapshots(problem))
         rom.assemble()
-        assert rom._residual_evaluator is None and rom._followers == []
+        assert rom._residual_evaluator is None and all(followers == [] for followers in rom._followers.values())
 
     def test_residual_without_requirement(self, fom, problem, mus):
         """Using the residual without requiring it before sets it up on the fly, with a warning."""
@@ -308,14 +335,14 @@ class ROMContract:
         self.add_basis(rom, self.snapshots(problem), self.dual_snapshots(problem))
         with pytest.warns(OnlineEfficiencyWarning, match="not required before"):
             residual = rom._residual
-        assert residual in rom._followers
+        assert residual in rom._followers[BasisKey.TRIAL]
         r = problem.f_dense(mus[0]) - problem.B_dense(mus[0]) @ rom.reconstruct(mus[0])
         np.testing.assert_allclose(residual(mus[0], rom.solve(mus[0])), np.sqrt(r @ np.linalg.solve(problem.MV, r)), rtol=1e-6)
 
     def test_one_residual_for_all_estimators(self, rom):
         residual = rom._residual
         assert rom._state.rom is rom._output.rom is rom
-        assert [follower for follower in rom._followers if follower is residual] == [residual]
+        assert [follower for follower in rom._followers[BasisKey.TRIAL] if follower is residual] == [residual]
         assert rom._residual is residual
 
     def test_bounds_computed_once(self, rom, mus):
@@ -360,13 +387,13 @@ class ROMContract:
 class PrimalDualROMContract:
     """Tests for primal-dual reduced-order models."""
 
-    def output_estimator(self, dual_norm):
-        return PrimalDualResidualOutputEstimator(dual_norm)
+    def output_estimator(self, dual_error):
+        return PrimalDualResidualOutputEstimator(dual_error)
 
     def estimators(self, fom):
         """Primal and dual state estimator and output estimator, all sharing the stability estimator."""
         stability, continuity = ExactStability(fom), ExactContinuity(fom)
-        return dict(state=ResidualStateEstimator(stability, continuity), output=self.output_estimator(StabilityDualNorm(stability)),
+        return dict(state=ResidualStateEstimator(stability, continuity), output=self.output_estimator(StabilityDualError(stability)),
                     dual_state=ResidualStateEstimator(stability, continuity))
 
     # the primal-dual output bound is the product of the residuals, see test_output_error_bound_is_product_of_residuals
@@ -435,6 +462,37 @@ class TestROM(ROMContract):
         rom.add_basis(self.snapshots(problem))
         np.testing.assert_allclose(rom.V_basis(None), rom.U_basis)
 
+    def test_invalid_test_basis_changes_nothing(self, fom, problem):
+        """If the trial-to-test operator gives invalid test basis vectors, neither basis nor any follower is changed."""
+        rom = self.make_rom(fom, trial2test=lambda basis: basis if basis.shape[1] > 1 else np.ones((problem.n + 1, 1)))
+        rom.add_basis(self.snapshots(problem))
+        recorder = BasisRecorder(TEST_MUS[0])
+        rom._add_follower(recorder, BasisKey.TRIAL)
+        U, V = rom.U_basis.copy(), rom.V_basis(None).copy()
+        with pytest.raises(ValueError, match="incompatible dimension"):
+            rom.add_basis(problem.solution(np.array([1.5, 1.5])))
+        np.testing.assert_array_equal(rom.U_basis, U)
+        np.testing.assert_array_equal(rom.V_basis(None), V)
+        np.testing.assert_array_equal(recorder.W, U)
+
+    def test_test_basis_needs_same_coefficient_functions(self, fom, problem):
+        r"""New test basis vectors are appended term by term, so they need the coefficient functions :math:`\theta_q(\mu)` of the test basis; otherwise nothing is changed."""
+        theta = lambda mu: mu[0]
+        rom = self.make_rom(fom, trial2test=lambda basis: AffineLinear([theta], [basis]))
+        rom.add_basis(self.snapshots(problem)[:, :2])
+        rom.add_basis(self.snapshots(problem)[:, 2:])  # the same coefficient function: appended
+        mu = TEST_MUS[0]
+        np.testing.assert_allclose(rom.V_basis(mu), mu[0] * rom.U_basis)
+        U, V = rom.U_basis.copy(), rom.V_basis(mu).copy()
+        rom._trial2test_operator = lambda basis: AffineLinear([lambda mu: mu[0]], [basis])  # equal, but another object
+        with pytest.raises(ValueError, match="other affine coefficient functions"):
+            rom.add_basis(problem.solution(np.array([1.5, 1.5])))
+        rom._trial2test_operator = lambda basis: basis  # constant columns for a test basis with theta(mu) = mu[0]
+        with pytest.raises(ValueError, match="other affine coefficient functions"):
+            rom.add_basis(problem.solution(np.array([1.5, 1.5])))
+        np.testing.assert_array_equal(rom.U_basis, U)
+        np.testing.assert_array_equal(rom.V_basis(mu), V)
+
     def test_rectangular_fom(self):
         B = np.vstack([np.eye(3), np.ones((1, 3))])
         fom = FOM(B, np.ones(4), EuclideanInnerProduct(3), EuclideanInnerProduct(4), stability='direct', continuity='direct')
@@ -462,8 +520,8 @@ class TestROM(ROMContract):
         V = type(problem.V)(AffineLinear([lambda mu: mu[0], 1.0], [problem.MV, problem.MV]))
         fom = FOM(problem.B, problem.f, problem.U, V, l=problem.l, solver=DirectSolver())
         with pytest.raises(ValueError, match="trial-to-test operator"):
-            ROM(fom)
-        ROM(fom, trial2test=lambda basis: basis)
+            ROM(fom).add_basis(problem.solution(SNAPSHOT_MUS[0]))
+        ROM(fom, trial2test=lambda basis: basis).add_basis(problem.solution(SNAPSHOT_MUS[0]))
 
     def test_shape_follows_fom_convention(self, rom):
         """Like ``FOM.shape``, ``ROM.shape`` is (test dimension, trial dimension, number of outputs)."""
@@ -479,6 +537,20 @@ class TestGalerkinROM(ROMContract):
     def test_test_basis_is_trial_basis(self, rom):
         np.testing.assert_array_equal(rom.V_basis(None), rom.U_basis)
         assert rom.V_basis.shape == rom.U_basis.shape
+
+    def test_test_space_is_trial_space(self, rom, problem):
+        """The reduced test space inner product is the reduced trial space inner product, also after changes of the basis."""
+        assert rom.V is rom.U
+        self.add_basis(rom, problem.solution(np.array([1.5, 1.5])), problem.dual_solution(np.array([1.5, 1.5])))
+        rom.orthonormalize()
+        assert rom.V is rom.U
+
+    def test_parametric_inner_product(self, problem):
+        """A Galerkin model needs no trial-to-test operator, also for a parameter-dependent inner product."""
+        U = type(problem.U)(AffineLinear([lambda mu: mu[0], 1.0], [problem.MU, problem.MU]))
+        rom = self.rom_class(self.fom_class(problem.B, problem.f, U, l=problem.l, solver=DirectSolver()))
+        self.add_basis(rom, self.snapshots(problem), self.dual_snapshots(problem))
+        np.testing.assert_array_equal(rom.V_basis(None), rom.U_basis)
 
     def test_galerkin_projection_is_energy_optimal(self, rom, problem, mus, rng):
         r"""For symmetric coercive :math:`B`, the Galerkin solution minimizes the energy norm error."""
@@ -542,7 +614,7 @@ class TestEnrichEstimators:
 
     def test_shared_stability_is_enriched_once(self, fom):
         stability, continuity = CountingStability(fom), CountingContinuity(fom)
-        rom = GalerkinROM(fom, ResidualStateEstimator(stability, continuity), ResidualOutputEstimator(StabilityDualNorm(stability)))
+        rom = GalerkinROM(fom, ResidualStateEstimator(stability, continuity), ResidualOutputEstimator(StabilityDualError(stability)))
         rom.enrich_estimators(TEST_MUS[0], state=True, output=True)
         assert (stability.num_samples, continuity.num_samples) == (1, 1)
         rom.enrich_estimators(TEST_MUS[1], output=True)
@@ -550,8 +622,8 @@ class TestEnrichEstimators:
         rom.enrich_estimators(TEST_MUS[2])
         assert (stability.num_samples, continuity.num_samples) == (2, 1)
 
-    def test_exact_dual_norm_has_nothing_to_enrich(self, fom):
+    def test_exact_dual_error_has_nothing_to_enrich(self, fom):
         stability = ExactStability(fom)
-        rom = GalerkinROM(fom, ResidualStateEstimator(stability), ResidualOutputEstimator(ExactDualNorm(fom)))
+        rom = GalerkinROM(fom, ResidualStateEstimator(stability), ResidualOutputEstimator(ExactDualError(fom)))
         rom.enrich_estimators(TEST_MUS[0], output=True)
         assert stability.num_samples == 0

@@ -7,7 +7,7 @@ import pytest
 
 from ulmRBM.fom import GalerkinFOM, ParametricGalerkinOperator, StationaryTimeSteppingGalerkinFOM
 from ulmRBM.rom import OnlineEfficiencyWarning, GalerkinROM, StationaryTimeSteppingGalerkinROM
-from ulmRBM.rom.estimators import ExactStability, ExactContinuity, ResidualStateEstimator, ResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, ResidualTimeSteppingStateEstimator
+from ulmRBM.rom.estimators import ExactStability, ExactContinuity, ResidualStateEstimator, ResidualOutputEstimator, StabilityDualError, ExactDualError, TimeSteppingResidualStateEstimator
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.affine import AffineLinear
@@ -64,28 +64,28 @@ class TestExactConstants:
         estimator(make_fom(problem))
 
 
-class TestDualNorms:
+class TestDualErrors:
 
-    def test_exact_dual_norm_warns(self, problem):
+    def test_exact_dual_error_warns(self, problem):
         with pytest.warns(OnlineEfficiencyWarning) as record:
-            ExactDualNorm(make_fom(problem))
-        assert_warns_here(record, "ExactDualNorm is not online-efficient")
+            ExactDualError(make_fom(problem))
+        assert_warns_here(record, "ExactDualError is not online-efficient")
 
-    def test_stability_dual_norm_with_parametric_inner_product_warns(self, problem):
+    def test_stability_dual_error_with_parametric_inner_product_warns(self, problem):
         fom = make_fom(problem, U=parametric(problem.MU))
         with pytest.warns(OnlineEfficiencyWarning) as record:
-            StabilityDualNorm(ExactStability(fom))
-        assert_warns_here(record, "StabilityDualNorm is not online-efficient")
+            StabilityDualError(ExactStability(fom))
+        assert_warns_here(record, "StabilityDualError is not online-efficient")
 
-    def test_stability_dual_norm_is_silent(self, problem, silent):
-        StabilityDualNorm(ExactStability(make_fom(problem)))
+    def test_stability_dual_error_is_silent(self, problem, silent):
+        StabilityDualError(ExactStability(make_fom(problem)))
 
 
 class TestStationaryModel:
 
     def make_rom(self, fom):
         stability = ExactStability(fom)
-        rom = GalerkinROM(fom, ResidualStateEstimator(stability, ExactContinuity(fom)), ResidualOutputEstimator(StabilityDualNorm(stability)))
+        rom = GalerkinROM(fom, ResidualStateEstimator(stability, ExactContinuity(fom)), ResidualOutputEstimator(StabilityDualError(stability)))
         rom.add_basis(np.column_stack([fom.solve(mu) for mu in SNAPSHOT_MUS]))
         return rom
 
@@ -114,7 +114,7 @@ class TestTimeSteppingModel:
         LI = ParametricGalerkinOperator(LI, W, stability=lambda mu, op: 1.0, coercive=True)
         LE = ParametricGalerkinOperator(LE, W, continuity=lambda mu, op: 1.0)
         fom = StationaryTimeSteppingGalerkinFOM(LI, LE, b, heat_problem.u0, t)
-        rom = StationaryTimeSteppingGalerkinROM(fom, ResidualTimeSteppingStateEstimator(ExactStability(LI), ExactContinuity(LE)))
+        rom = StationaryTimeSteppingGalerkinROM(fom, TimeSteppingResidualStateEstimator(ExactStability(LI), ExactContinuity(LE)))
         rom.add_basis(fom.solve(1.0).u[:, [2, -1]])
         return rom
 

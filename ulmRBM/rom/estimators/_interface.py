@@ -6,7 +6,7 @@ from __future__ import annotations
 
 __all__ = [
     'ErrorEstimator',
-    'EfficientErrorEstimator',
+    'TwoSidedErrorEstimator',
     'StateEstimator',
     'OutputEstimator',
     'PrimalDualOutputEstimator',
@@ -68,7 +68,7 @@ class _ResidualEstimator(ErrorEstimator[Mu]):
         rom._require_residual()
 
 
-class EfficientErrorEstimator(ErrorEstimator[Mu]):
+class TwoSidedErrorEstimator(ErrorEstimator[Mu]):
     r"""
     Base class for error estimators that also provide a guaranteed lower bound :math:`\delta(\mu)` of the absolute error by :meth:`lower_bound`, with the same arguments as ``upper_bound``.
     

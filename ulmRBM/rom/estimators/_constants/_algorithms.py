@@ -15,9 +15,9 @@ import numpy as np
 
 from ulmRBM.core import Mu
 
-from ._interface import EfficientConstantEstimator, StabilityEstimator
+from ._interface import TwoSidedConstantEstimator, StabilityEstimator
 
-def _get_max_error(estimator: EfficientConstantEstimator[Mu], mu_train: np.ndarray) -> tuple[float, float, int]:
+def _get_max_error(estimator: TwoSidedConstantEstimator[Mu], mu_train: np.ndarray) -> tuple[float, float, int]:
     err = np.array([estimator.gap(mu, rel=True, abs=True) for mu in mu_train])
     rel_err = err[:,0]
     abs_err = err[:,1]
@@ -32,11 +32,11 @@ def _get_max_error(estimator: EfficientConstantEstimator[Mu], mu_train: np.ndarr
 
 
 def greedy_constant_estimator(
-    estimator: EfficientConstantEstimator[Mu],
+    estimator: TwoSidedConstantEstimator[Mu],
     mu_train: list[Mu],
     N: int = 100,
     tol: float = 1e-1,
-    callback: Callable[[EfficientConstantEstimator[Mu], Mu], None] | None = None
+    callback: Callable[[TwoSidedConstantEstimator[Mu], Mu], None] | None = None
 ) -> tuple[int, np.ndarray, np.ndarray]:
     r"""Greedy algorithm to construct a constant estimator.
     

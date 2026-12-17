@@ -1,13 +1,13 @@
 r"""
-Upper bounds of the dual norm used by output error estimators.
+Estimators of the error of the dual solution, used by output error estimators.
 """
 
 from __future__ import annotations
 
 __all__ = [
-    'DualNormBound',
-    'StabilityDualNorm',
-    'ExactDualNorm',
+    'DualErrorEstimator',
+    'StabilityDualError',
+    'ExactDualError',
 ]
 
 from abc import abstractmethod
@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ulmRBM.core import Mu, Vector
+from ulmRBM.affine import AffineLinear
 from ulmRBM.products import OperatorInnerProduct
 
 from .._following import _BasisFollower
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
     from ulmRBM.rom.estimators import StabilityEstimator
 
 
-class DualNormBound(_BasisFollower[Mu], _Enrichable[Mu]):
+class DualErrorEstimator(_BasisFollower[Mu], _Enrichable[Mu]):
     r"""
     Base class for upper bounds of
     
@@ -37,7 +38,7 @@ class DualNormBound(_BasisFollower[Mu], _Enrichable[Mu]):
     
     with the operator :math:`B(\mu)` and output functional :math:`l(\mu)` of a full-order model, a basis :math:`W` and coefficients :math:`v`.
     
-    **Usage.** The basis :math:`W` starts empty and is controlled by :meth:`add_basis`, :meth:`rotate_basis` and :meth:`reset_basis`, usually following a basis of a reduced-order model. For a bound ``dual_norm``, ``dual_norm(mu, v)`` evaluates the bound for the coefficients :math:`v`, and ``dual_norm(mu, 0)`` the bound of :math:`\|B(\mu)^{-*} l(\mu)\|_V`. For several outputs, i.e. :math:`l(\mu) \in \mathbb{R}^{n \times p}`, it is evaluated for each output.
+    **Usage.** The basis :math:`W` starts empty and is controlled by :meth:`add_basis`, :meth:`rotate_basis` and :meth:`reset_basis`, usually following a basis of a reduced-order model. For a bound ``dual_error``, ``dual_error(mu, v)`` evaluates the bound for the coefficients :math:`v`, ``dual_error(mu, 0)`` the bound of :math:`\|B(\mu)^{-*} l(\mu)\|_V` and ``dual_error(mu, 'min')`` the bound of :math:`\min_v \|B(\mu)^{-*} l(\mu) - W v\|_V`. For several outputs, i.e. :math:`l(\mu) \in \mathbb{R}^{n \times p}`, it is evaluated for each output.
     
     **Online efficiency.** It holds :math:`B(\mu)^{-*} l(\mu) - W v = B(\mu)^{-*} (l(\mu) - B(\mu)^* W v)`. Subclasses bound this with norms of :math:`l(\mu) - B(\mu)^* W v`, e.g. :math:`\|l(\mu) - B(\mu)^* W v\|_{U'} / \sigma_{\text{LB}}(\mu)`. As this expression is affine in :math:`\mu`, its norms can be evaluated online-efficiently for parameter-independent inner products, from the inner products of the affine terms, precomputed for the current basis.
     
@@ -60,19 +61,24 @@ class DualNormBound(_BasisFollower[Mu], _Enrichable[Mu]):
         r"""The full-order model."""
         return self._fom
     
-    def __call__(self, mu: Mu, v: Vector | int) -> float | np.ndarray:
+    def __call__(self, mu: Mu, v: Vector | int | str) -> float | np.ndarray:
         r"""
-        Upper bound, a float for a single output and an array of shape ``(p,)`` for ``p`` outputs.
+        Upper bounds of :math:`\|B(\mu)^{-*} l_i(\mu) - W v_i\|_V`, :math:`i = 1, \ldots, p`, with :math:`l(\mu)` of shape ``(n,)`` or ``(n, p)`` and the basis :math:`W` of shape ``(m, N)``.
         
         Args:
             mu:
-                Parameter value :math:`\mu`.
+                Parameter value at which to evaluate the bounds.
             v:
-                ``0``, or coefficients :math:`v` of shape ``(N,)``, or ``(N, p)`` for ``p`` outputs, where :math:`N` is the number of columns of :math:`W`.
+                Coefficients of shape ``(N,)`` if :math:`l(\mu)` is of shape ``(n,)``, or ``(N, p)`` if it is of shape ``(n, p)``. ``0`` for :math:`v = 0` and ``'min'`` for the minimum over :math:`v_i`.
+        
+        Returns:
+            The bound, scalar if :math:`l(\mu)` is of shape ``(n,)``, otherwise an array of shape ``(p,)``.
         """
         if isinstance(v, str):
-            raise ValueError(f"Invalid value v={v!r}, expected 0 or an array of coefficients.")
-        if np.isscalar(v) and v == 0:
+            if v != 'min':
+                raise ValueError(f"Invalid value v={v!r}, expected 0, 'min' or an array of coefficients.")
+            x = v
+        elif np.isscalar(v) and v == 0:
             x = None
         else:
             x = np.asarray(v)
@@ -82,12 +88,23 @@ class DualNormBound(_BasisFollower[Mu], _Enrichable[Mu]):
         return self._bound(mu, x)
     
     @abstractmethod
-    def _bound(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
-        r"""Upper bound for the coefficients ``x`` (``None`` for :math:`v = 0`), with the data of the current basis."""
+    def _bound(self, mu: Mu, x: Vector | str | None) -> float | np.ndarray:
+        r"""
+        Upper bounds of `__call__`.
+        
+        Args:
+            mu:
+                Parameter value at which to evaluate the bounds.
+            x:
+                ``v`` of `__call__`, with ``None`` for :math:`v = 0`.
+        
+        Returns:
+            The bounds as in `__call__`.
+        """
         ...
 
 
-class StabilityDualNorm(DualNormBound[Mu]):
+class StabilityDualError(DualErrorEstimator[Mu]):
     r"""
     Upper bound
     
@@ -108,7 +125,7 @@ class StabilityDualNorm(DualNormBound[Mu]):
         super().__init__(stability.B)
         fom = stability.B
         if fom.U.is_parametric:
-            OnlineEfficiencyWarning.issue("StabilityDualNorm", "the trial space inner product is parameter-dependent, so the dual norm is evaluated in the full dimension")
+            OnlineEfficiencyWarning.issue("StabilityDualError", "the trial space inner product is parameter-dependent, so the dual norm is evaluated in the full dimension")
         evaluator = _FullNormEvaluator if fom.U.is_parametric else _AffineNormEvaluator
         self._norm: _NormEvaluator[Mu] = evaluator(fom.U.dual, fom.l, fom.B.T)
         r"""Evaluator of :math:`\|l(\mu) - B(\mu)^* W v\|_{U'}`."""
@@ -118,7 +135,7 @@ class StabilityDualNorm(DualNormBound[Mu]):
     def _reset_basis(self):
         self._norm.reset_basis()
     
-    def _add_basis(self, basis: Vector):
+    def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
         self._norm.add_basis(basis)
     
     def _rotate_basis(self, rotation: np.ndarray):
@@ -127,11 +144,11 @@ class StabilityDualNorm(DualNormBound[Mu]):
     def _enrich(self, mu: Mu):
         self._stability.enrich(mu)
     
-    def _bound(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
+    def _bound(self, mu: Mu, x: Vector | str | None) -> float | np.ndarray:
         return _quotient(self._norm(mu, x), self._stability.lower_bound(mu), np.inf)
 
 
-class ExactDualNorm(DualNormBound[Mu]):
+class ExactDualError(DualErrorEstimator[Mu]):
     r"""
     The exact value of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, computed in each evaluation with a solve with :math:`B(\mu)^*` by the solver of the full-order model. Not online-efficient, mainly a reference.
     """
@@ -143,7 +160,7 @@ class ExactDualNorm(DualNormBound[Mu]):
                 Full-order model, needs an output functional ``fom.l``.
         """
         super().__init__(fom)
-        OnlineEfficiencyWarning.issue("ExactDualNorm", "it solves a full-order system in each evaluation")
+        OnlineEfficiencyWarning.issue("ExactDualError", "it solves a full-order system in each evaluation")
         ip = OperatorInnerProduct(fom.B, fom.V.dual, fom.solver).dual 
         self._norm: _NormEvaluator[Mu] = _FullNormEvaluator(ip, fom.l, fom.B.T)
         r"""Evaluator of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`."""
@@ -151,11 +168,11 @@ class ExactDualNorm(DualNormBound[Mu]):
     def _reset_basis(self):
         self._norm.reset_basis()
     
-    def _add_basis(self, basis: Vector):
+    def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
         self._norm.add_basis(basis)
     
     def _rotate_basis(self, rotation: np.ndarray):
         self._norm.rotate_basis(rotation)
     
-    def _bound(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
+    def _bound(self, mu: Mu, x: Vector | str | None) -> float | np.ndarray:
         return self._norm(mu, x)

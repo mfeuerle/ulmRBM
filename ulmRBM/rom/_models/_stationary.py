@@ -12,19 +12,21 @@ __all__ = [
 ]
 
 from collections.abc import Callable
+from typing import override
 
 import numpy as np
 
 from ulmRBM.core import Mu, Matrix, Vector
 from ulmRBM.solver import Solver, DirectSolver
 from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
-from ulmRBM.products import InnerProduct, EuclideanInnerProduct, RestrictedInnerProduct, orthonormalize
+from ulmRBM.products import RestrictedInnerProduct
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
 from ..estimators._norms import _NormEvaluator, _AffineNormEvaluator, _FullNormEvaluator
+from .._following import BasisKey
 from .._utils import OnlineEfficiencyWarning
 from ..estimators import StateEstimator, OutputEstimator, PrimalDualOutputEstimator
-from ._common import _ResidualProvider, _bounds, _connect_estimator
+from ._common import _TrialTestBases, _GalerkinBases, _ResidualProvider, _bounds, _connect_estimator
 
 
 def _primal_dual_pair(value: object | list | tuple, message: str) -> list:
@@ -36,7 +38,7 @@ def _primal_dual_pair(value: object | list | tuple, message: str) -> list:
     return [value, value]
 
 
-class ROM(FOM[Mu], _ResidualProvider[Mu]):
+class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
     r"""
     Reduced-order model given by a Petrov-Galerkin projection of a full-order model.
     
@@ -72,8 +74,6 @@ class ROM(FOM[Mu], _ResidualProvider[Mu]):
     V_basis: AffineLinear[Mu, Vector] | None
     """:math:`(m,M)` test space basis matrix, where :math:`M` is the dimension of the reduced test space."""
     
-    _U_basis: Vector | None = None
-    _V_basis: AffineLinear[Mu, Vector] | None = None
     _B: AffineLinear[Mu, Matrix] | None = None
     _f: AffineLinear[Mu, Vector] | None = None
     _l: AffineLinear[Mu, Matrix] | None = None
@@ -82,8 +82,8 @@ class ROM(FOM[Mu], _ResidualProvider[Mu]):
     r"""Estimator of the state error, required for `error_bound`."""
     _output: OutputEstimator[Mu] | PrimalDualOutputEstimator[Mu] | None
     r"""Estimator of the output error, required for `output_error_bound`."""
-    _trial2test: Callable[[Vector], AffineLinear[Mu, Vector]] | None = None
-    r"""Internal storage if a custom trial2test function is provided."""
+    _trial2test_operator: Callable[[Vector], AffineLinear[Mu, Vector]] | None = None
+    r"""Trial-to-test operator given by the user, ``None`` for the supremizer of the full-order model."""
     
     _need_assemble_B: bool = False
     r"""Flag to indicate whether the reduced system matrices needs to be reassembled."""
@@ -93,43 +93,34 @@ class ROM(FOM[Mu], _ResidualProvider[Mu]):
     r"""Flag to indicate whether the reduced output functional needs to be reassembled."""
     
     @property
+    @override
     def B(self) -> AffineLinear[Mu, Matrix]:
         self._assemble_B()
         return self._B
         
     @property
+    @override
     def f(self) -> AffineLinear[Mu, Vector]:
         self._assemble_f()
         return self._f
         
     @property
+    @override
     def l(self) -> AffineLinear[Mu, Matrix] | None:
         self._assemble_l()
         return self._l
 
     @property
     def U_basis(self) -> Vector:
-        return self._U_basis
+        return self._basis(BasisKey.TRIAL)
     
-    @property
-    def _followed_basis(self) -> Vector | None:
-        return self._U_basis
-    
-    def _store_basis(self, value: Vector | None):
-        self._mark_for_assembly(U=True)
-        self._U_basis = value
-        self.U = None if value is None else self.fom.U.restrict(value)
-        
     @property
     def V_basis(self) -> AffineLinear[Mu, Vector]:
-        return self._V_basis
-    @V_basis.setter
-    def V_basis(self, value: AffineLinear[Mu, Vector]):
-        self._mark_for_assembly(V=True)
-        self._V_basis = wrap_affinelinear(value)
-        self.V = self.fom.V.restrict(self._V_basis)
-        
+        basis = self._basis(BasisKey.TEST)
+        return None if basis is None else wrap_affinelinear(basis)
+    
     @property
+    @override
     def shape(self):
         return (0 if self.V_basis is None else self.V_basis.shape[1],
                 0 if self.U_basis is None else self.U_basis.shape[1],
@@ -151,70 +142,55 @@ class ROM(FOM[Mu], _ResidualProvider[Mu]):
             output:
                 Estimator of the output error, e.g. `ResidualOutputEstimator`. Required for `output_error_bound`.
             trial2test:
-                Trial-to-Test operator :math:`T(\mu)` to define the test space basis via :math:`V_N(\mu) = T(\mu) U_N`. If ``None`` and the test space inner product of ``fom`` is parameter independent, defaults to the supremizing operator of the full-order model (which always yields a well-posed reduced model), otherwise the user has to provide a custom operator.
+                Trial-to-Test operator :math:`T(\mu)` to define the test space basis via :math:`V_N(\mu) = T(\mu) U_N`. If ``None`` and the test space inner product of ``fom`` is parameter independent, defaults to the supremizing operator of the full-order model (which always yields a well-posed reduced model), otherwise the user has to provide a custom operator. It has to act linearly on each column, since `orthonormalize` transforms the test basis like the trial basis, and affine test basis vectors need the same coefficient functions for all columns.
             solver:
                 Solver for the reduced linear system. Defaults to `DirectSolver`.
         
         The estimators are linked to the model, see `ErrorEstimator.rom`. Both are optional; requesting a bound whose estimator is missing raises a ``ValueError``.
         """
         
-        if trial2test is None:
-            if fom.V.is_parametric and fom._supremizer_func is None:
-                raise ValueError("The test space inner product is parameter-dependent, so the default supremizer gives no affine test basis. Provide a trial-to-test operator 'trial2test' or a supremizer of the full-order model.")
-            trial2test = fom.supremizer
         if solver is None: solver = DirectSolver()
         
         self.fom = fom
         self._solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = solver
-        self._trial2test = trial2test
-        self._followers = []
+        self._trial2test_operator = trial2test
+        _TrialTestBases.__init__(self, fom.U, fom.V)
         
         self._state = _connect_estimator(self, state, 'state', StateEstimator)
         self._output = _connect_estimator(self, output, 'output', OutputEstimator)
+        
     
+    @override
     def _make_residual(self) -> _NormEvaluator[Mu]:
-        r"""Evaluator of :math:`\|f(\mu) - B(\mu) U_N u_N\|_{V'}`, online-efficient unless the test space inner product is parameter-dependent."""
         if self.fom.V.is_parametric:
             OnlineEfficiencyWarning.issue("The residual of the reduced-order model", "the test space inner product is parameter-dependent, so it is evaluated in the full dimension")
             return _FullNormEvaluator(self.fom.V.dual, self.fom.f, self.fom.B)
         return _AffineNormEvaluator(self.fom.V.dual, self.fom.f, self.fom.B)
     
-    def enrich_estimators(self, mu: Mu, state: bool = False, output: bool = False):
-        r"""
-        Enrich the selected estimators with the offline sample :math:`\mu`, see `ErrorEstimator.enrich`.
+    @override
+    def _trial2test(self, basis: Vector) -> Vector | AffineLinear[Mu, Vector]:
+        if self._trial2test_operator is not None:
+            test = self._trial2test_operator(basis)
+        else:
+            if self.fom.V.is_parametric and self.fom._supremizer_func is None:
+                raise ValueError("The test space inner product is parameter-dependent, so the default supremizer gives no affine test basis. Provide a trial-to-test operator 'trial2test' or a supremizer of the full-order model.")
+            test = self.fom.supremizer(basis)
+        return test
         
-        Everything an estimator is based on is enriched as well. Samples already used are skipped, so estimators of constants shared by several estimators are enriched only once.
-        
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            state:
-                If ``True``, enrich the state estimator.
-            output:
-                If ``True``, enrich the output estimator.
-        """
-        for name, selected, estimator in [('state', state, self._state), ('output', output, self._output)]:
-            if selected:
-                if estimator is None:
-                    raise ValueError(f"No {name} estimator was given to the reduced-order model.")
-                estimator.enrich(mu)
+    @override
+    def _basis_changed(self, key: BasisKey):
+        match key:
+            case BasisKey.TRIAL:
+                self.U = None if self.U_basis is None else self.fom.U.restrict(self.U_basis)
+            case BasisKey.TEST:
+                self.V = None if self.V_basis is None else self.fom.V.restrict(self.V_basis)
+        self._mark_for_assembly()
     
-
-    def _mark_for_assembly(self, U: bool = False, V: bool = False):
-        r"""Mark components of the reduced-order model for (re)assembly.
-        
-        Args:
-            U:
-                If ``True``, marks every component that depends on the trial space basis for reassembly.
-            V:
-                If ``True``, marks every component that depends on the test space basis for reassembly.
-        """
-        if U:
-            self._need_assemble_B = True
-            self._need_assemble_l = True
-        if V:
-            self._need_assemble_B = True
-            self._need_assemble_f = True
+    def _mark_for_assembly(self):
+        r"""Mark all components that depend on the bases for (re)assembly."""
+        self._need_assemble_B = True
+        self._need_assemble_f = True
+        self._need_assemble_l = True
             
     def _assemble_B(self):
         r"""Assemble the reduced system matrix :math:`B_N(\mu) = V_N^T(\mu) B(\mu) U_N`."""
@@ -252,73 +228,27 @@ class ROM(FOM[Mu], _ResidualProvider[Mu]):
         self._assemble_f()
         self._assemble_l()
         self._assemble_followers()
+    
+    def enrich_estimators(self, mu: Mu, state: bool = False, output: bool = False):
+        r"""
+        Enrich the selected estimators with the offline sample :math:`\mu`, see `ErrorEstimator.enrich`.
         
-        
-    def add_basis(self, basis: Vector):
-        r"""Add new trial basis vectors and update the test basis via the trial-to-test operator.
+        Everything an estimator is based on is enriched as well. Samples already used are skipped, so estimators of constants shared by several estimators are enriched only once.
         
         Args:
-            basis:
-                New trial basis vectors :math:`(n, k)` to append.        
+            mu:
+                Parameter value :math:`\mu`.
+            state:
+                If ``True``, enrich the state estimator.
+            output:
+                If ``True``, enrich the output estimator.
         """
-        self._add_basis_U(basis)
-        self._add_basis_V(self._trial2test(basis))
+        for name, selected, estimator in [('state', state, self._state), ('output', output, self._output)]:
+            if selected:
+                if estimator is None:
+                    raise ValueError(f"No {name} estimator was given to the reduced-order model.")
+                estimator.enrich(mu)
     
-    def _add_basis_U(self, basis: Vector):
-        r"""Check and append new trial basis vectors."""
-        if basis.ndim == 1: basis = basis.reshape(-1,1)
-        if basis.shape[0] != self.fom.U.shape[0]:
-            raise ValueError("Basis vector has incompatible dimension.")
-        self._append_basis(basis)
-        
-    def _add_basis_V(self, basis: AffineLinear[Mu, Vector] | Vector):
-        r"""Check and append new test basis vectors."""
-        basis = wrap_affinelinear(basis)
-        if len(basis.shape) == 1: 
-            basis = basis.apply2data(lambda dq: dq.reshape(-1,1))
-        if basis.shape[0] != self.fom.V.shape[0]:
-            raise ValueError("Basis vector has incompatible dimension.")
-        if self.V_basis is None:
-            V_basis = basis
-        else:
-            if len(self.V_basis) != len(basis):
-                raise ValueError("Cannot add basis with different number of affine terms.")
-            V_basis = AffineLinear()
-            for ((theta, V_old), V_new) in zip(self.V_basis, basis.data):
-                V_basis += [(theta, np.hstack([V_old, V_new]))]
-        self.V_basis = V_basis
-        
-    
-    def orthonormalize(self, U: InnerProduct[Mu] | Matrix | None = None):
-        """
-        Orthonormalize the trial space basis with respect to a specified inner product.
-        
-        Performs orthonormalization using a parameter-independent
-        inner product. This improves numerical stability and ensures well-conditioned
-        reduced system matrices.
-        
-        Args:
-            U:
-                Parameter-independent inner product for trial space orthonormalization.
-                If ``None`` and :attr:`fom.U` is parameter-independent, uses :attr:`fom.U`.
-                Otherwise uses Euclidean inner product.
-        """
-        Q = self._orthonormalize_U(U)
-        self.V_basis = self.V_basis @ Q
-        
-    def _orthonormalize_U(self, U: InnerProduct[Mu] | Matrix | None) -> np.ndarray: 
-        r"""Orthonormalize the trial basis, see :meth:`orthonormalize`. Returns the rotation of the basis."""
-        if U is None: 
-            if self.fom.U.is_parametric:
-                U = EuclideanInnerProduct(self.fom.U.shape[0])
-            else:
-                U = self.fom.U
-                
-        _, Q = orthonormalize(self.U_basis, U)
-        self._rotate_basis(Q)
-        return Q
-    
-        
     def reconstruct(self, mu: Mu, u: Vector = None) -> Vector:
         r"""
         Reconstruct a full-order function from the reduced coefficients.
@@ -442,7 +372,7 @@ class ROM(FOM[Mu], _ResidualProvider[Mu]):
         return _bounds(self._output, 'output', lambda mu, u: np.abs(self.output(mu, u)), (mu, u), aub, rub, alb, rlb)
 
 
-class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
+class GalerkinROM(GalerkinFOM[Mu], _GalerkinBases[Mu], ROM[Mu]):
     r"""
     Reduced-order Galerkin model.
     
@@ -452,15 +382,12 @@ class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
     """
     
     @property
-    def V_basis(self) -> AffineLinear[Mu, Vector]:
-        if self.U_basis is None: return None
-        return wrap_affinelinear(self.U_basis)
-    
-    @property
+    @override
     def coercive(self) -> bool:
         return self.fom.coercive
     
     @property
+    @override
     def symmetric(self) -> bool:
         return self.fom.symmetric
     
@@ -482,17 +409,7 @@ class GalerkinROM(GalerkinFOM[Mu], ROM[Mu]):
         """
         if not isinstance(fom, GalerkinFOM):
             raise ValueError("The FOM must be a GalerkinFOM for a GalerkinROM.")
-        trial2test = lambda basis: wrap_affinelinear(basis)
-        ROM.__init__(self, fom, state, output, trial2test, solver)
-        
-    def _mark_for_assembly(self, U: bool = False, V: bool = False):
-        super()._mark_for_assembly(U, U)
-
-    def add_basis(self, basis: AffineLinear[Mu, Vector] | Vector):
-        self._add_basis_U(basis)
-    
-    def orthonormalize(self, U: InnerProduct[Mu] | Matrix | None = None):
-        self._orthonormalize_U(U)        
+        ROM.__init__(self, fom, state, output, None, solver)
 
 
 class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
@@ -554,7 +471,18 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         # linked after the dual model exists, as the estimators may use it
         self._state = _connect_estimator(self, state, 'state', StateEstimator)
         self._output = _connect_estimator(self, output, 'output', PrimalDualOutputEstimator)
+                
+    @override
+    def _mark_for_assembly(self):
+        super()._mark_for_assembly()
+        self._need_assemble_B_mixed = True
+        self.dual._need_assemble_B_mixed = True
         
+    @override
+    def assemble(self):
+        super().assemble()
+        super(PrimalDualROM, self.dual).assemble()
+        self._assemble_B_mixed()
         
     def _assemble_B_mixed(self):
         r"""Assemble the mixed operator if marked, for this model and its dual model."""
@@ -567,18 +495,8 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
             else:
                 self._B_mixed_private = None
                 self.dual._B_mixed_private = None
-                
-    def _mark_for_assembly(self, U: bool = False, V: bool = False):
-        super()._mark_for_assembly(U, V)
-        if U: 
-            self._need_assemble_B_mixed = True
-            self.dual._need_assemble_B_mixed = True
-        
-    def assemble(self):
-        super().assemble()
-        super(PrimalDualROM, self.dual).assemble()
-        self._assemble_B_mixed()
 
+    @override
     def output(self: PrimalDualROM[Mu], mu: Mu, u: Vector | None = None, z: Vector | None = None) -> Vector:
         r"""
         Primal-dual output :math:`s_N(\mu) = l(\mu)^T U_N u_N(\mu) - r(\mu)^T Z_N z_N(\mu)`, see `PrimalDualROM`.
@@ -601,6 +519,7 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         return (self.l(mu).T @ u # Classical primal output
                 + super(PrimalDualROM, self.dual).output(mu, z) + z.T @ self._B_mixed(mu) @ u) # Primal dual correction (primal residual evaluated at dual solution)
     
+    @override
     def output_error_bound(self: PrimalDualROM[Mu], mu: Mu, u: Vector = None, z: Vector = None,
                            aub: bool = True, rub: bool = False, alb: bool = False, rlb: bool = False) -> float | np.ndarray | dict:
         r"""

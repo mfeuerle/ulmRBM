@@ -62,10 +62,10 @@ print(f"Number of affine terms in b: {len(b)}")
 
 mu_train = np.asarray([np.random.uniform(*mu_range) for _ in range(N_train)])
 
-LI_coercivity = ThetaStability(LI)
+LI_coercivity = MinThetaStability(LI)
 LE_continuity = SCMContinuity(LE, mu_train, eigenvalues='direct')
 
-rom = StationaryTimeSteppingGalerkinROM(fom, state=ResidualTimeSteppingStateEstimator(LI_coercivity, LE_continuity))
+rom = StationaryTimeSteppingGalerkinROM(fom, state=TimeSteppingResidualStateEstimator(LI_coercivity, LE_continuity))
 
 def solve_rom(mu):
     u = rom.reconstruct(mu)

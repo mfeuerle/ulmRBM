@@ -14,10 +14,10 @@ from ulmRBM.core import Mu
 from ulmRBM.fom import ParametricOperator
 
 from ..._utils import OnlineEfficiencyWarning
-from ._interface import StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator
+from ._interface import StabilityEstimator, ContinuityEstimator, TwoSidedConstantEstimator
 
 
-class _ExactEstimator(EfficientConstantEstimator[Mu]):
+class _ExactEstimator(TwoSidedConstantEstimator[Mu]):
     r"""
     Common base class for estimators that return the exact constant.
     """
