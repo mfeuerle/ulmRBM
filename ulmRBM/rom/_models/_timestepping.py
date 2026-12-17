@@ -20,13 +20,13 @@ from ulmRBM.fom import ParametricGalerkinOperator, TimeSteppingSolution, Station
 from ulmRBM.products import RestrictedInnerProduct
 
 from ..estimators import TimeSteppingStateEstimator
-from ..estimators._norms import _TimeSteppingResidual
+from ..estimators._norms import _TimeSteppingNormEvaluator
 from .._following import BasisKey
 from .._utils import OnlineEfficiencyWarning
-from ._common import _GalerkinTrialTestBasis, _ResidualProvider, _bounds, _connect_estimator
+from ._common import _GalerkinBases, _ResidualProvider, _bounds, _connect_estimator
 
 
-class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _GalerkinTrialTestBasis[Mu], _ResidualProvider[Mu]):
+class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _GalerkinBases[Mu], _ResidualProvider[Mu]):
     r"""Reduced-order model for time-stepping problems with a Galerkin operator and stationary operators.
     
     This reduced-order model approximates the space :math:`W` in `StationaryTimeSteppingGalerkinFOM` by a low-dimensional subspace :math:`W^N \subset W` spanned by :math:`W_{\text{basis}}`.
@@ -98,7 +98,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         
     @property
     def W_basis(self) -> Vector:
-        return self._followed_basis(BasisKey.TRIAL)
+        return self._basis(BasisKey.TRIAL)
     
     @property
     @override
@@ -113,22 +113,22 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
             fom:
                 Full-order model for which to construct the reduced-order model.
             state:
-                Estimator of the state errors, e.g. `ResidualTimeSteppingStateEstimator`. Required for `error_bound`. It is linked to the model, see `ErrorEstimator.rom`.
+                Estimator of the state errors, e.g. `TimeSteppingResidualStateEstimator`. Required for `error_bound`. It is linked to the model, see `ErrorEstimator.rom`.
             solver:
                 Solver for the implicit operations. Defaults to a direct solver with factorization.
         """
         self.fom = fom
         self.t = fom.t
         self._solver = solver if solver is not None else DirectSolver(factorize=True)
-        _GalerkinTrialTestBasis.__init__(self, fom.W, fom.W)
+        _GalerkinBases.__init__(self, fom.W, fom.W)
         self._state = _connect_estimator(self, state, 'state', TimeSteppingStateEstimator)
         
     @override
-    def _make_residual(self) -> _TimeSteppingResidual[Mu]:
+    def _make_residual(self) -> _TimeSteppingNormEvaluator[Mu]:
         r"""Evaluator of the residuals of the time steps and of the error of the initial value, online-efficient unless the inner product of :math:`W` is parameter-dependent."""
         if self.fom.W.is_parametric:
             OnlineEfficiencyWarning.issue("The residual of the reduced-order model", "the inner product of W is parameter-dependent, so it is evaluated in the full dimension")
-        return _TimeSteppingResidual(self.fom)
+        return _TimeSteppingNormEvaluator(self.fom)
         
     @override
     def _basis_changed(self, key: BasisKey):
@@ -233,7 +233,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         
     def error_bound(self, mu: Mu, u: TimeSteppingSolution = None, aub: bool = True, rub: bool = False, alb: bool = False, rlb: bool = False) -> np.ndarray | dict:
         r"""
-        Guaranteed a-posteriori bounds of the state errors :math:`e_k := \|u(t_k;\mu) - W_{\text{basis}} u_N(t_k;\mu)\|_W` at all time points, given by the state estimator, see e.g. `ResidualTimeSteppingStateEstimator`.
+        Guaranteed a-posteriori bounds of the state errors :math:`e_k := \|u(t_k;\mu) - W_{\text{basis}} u_N(t_k;\mu)\|_W` at all time points, given by the state estimator, see e.g. `TimeSteppingResidualStateEstimator`.
         
         The relative bounds are formed per time point as in `ROM.error_bound`, with :math:`\|W_{\text{basis}} u_N(t_k;\mu)\|_W`.
         

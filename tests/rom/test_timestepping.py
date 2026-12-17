@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from ulmRBM.rom import StationaryTimeSteppingGalerkinROM
-from ulmRBM.rom.estimators import ExactStability, ExactContinuity, ResidualTimeSteppingStateEstimator, StabilityEstimator
-from ulmRBM.rom.estimators._norms import _TimeSteppingResidual
+from ulmRBM.rom.estimators import ExactStability, ExactContinuity, TimeSteppingResidualStateEstimator, StabilityEstimator
+from ulmRBM.rom.estimators._norms import _TimeSteppingNormEvaluator
 from ulmRBM.rom.estimators._norms import _AffineNormEvaluator, _FullNormEvaluator
 from ulmRBM.rom._following import BasisKey
 from ulmRBM.fom import ParametricGalerkinOperator, StationaryTimeSteppingGalerkinFOM
@@ -30,7 +30,7 @@ def fom(heat_problem, scheme):
 
 
 def make_state(fom):
-    return ResidualTimeSteppingStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE))
+    return TimeSteppingResidualStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE))
 
 
 def make_rom(fom, **kwargs):
@@ -80,7 +80,7 @@ def test_estimator_kind(fom):
 
 def test_residual_is_affine(rom):
     """For a parameter-independent inner product, the residual is evaluated online-efficiently."""
-    assert isinstance(rom._residual, _TimeSteppingResidual)
+    assert isinstance(rom._residual, _TimeSteppingNormEvaluator)
     assert isinstance(rom._residual._residual, _AffineNormEvaluator)
     assert rom._residual in rom._followers[BasisKey.TRIAL]
 
@@ -188,7 +188,7 @@ def test_missing_estimator(fom):
 
 def test_enrich_estimators(fom):
     stability, continuity = ExactStability(fom.LI), ExactContinuity(fom.LE)
-    rom = make_rom(fom, state=ResidualTimeSteppingStateEstimator(stability, continuity))
+    rom = make_rom(fom, state=TimeSteppingResidualStateEstimator(stability, continuity))
     rom.enrich_estimators(MUS[0])
     assert stability.num_samples == continuity.num_samples == 0
     rom.enrich_estimators(MUS[0], state=True)
@@ -222,7 +222,7 @@ class TestTimeSteppingResidual:
             W = MatrixInnerProduct(AffineLinear([lambda mu: 0.5, lambda mu: 0.5], [problem.M, problem.M]))
         LI, LE, b, t = SCHEMES[scheme](problem.A, problem.M, problem.f, (0, problem.T), problem.K)
         fom = StationaryTimeSteppingGalerkinFOM(ParametricGalerkinOperator(LI, W, coercive=True), ParametricGalerkinOperator(LE, W), b, problem.u0, t)
-        residual = _TimeSteppingResidual(fom)
+        residual = _TimeSteppingNormEvaluator(fom)
         M = problem.M
 
         def residual_norms(mu, Wb, u):
@@ -292,19 +292,19 @@ class TestResidualTimeSteppingStateEstimator:
 
     def test_operators_must_match(self, fom, rom):
         with pytest.raises(ValueError, match="implicit operator"):
-            make_rom(fom, state=ResidualTimeSteppingStateEstimator(ExactStability(fom.LE), ExactContinuity(fom.LE)))
+            make_rom(fom, state=TimeSteppingResidualStateEstimator(ExactStability(fom.LE), ExactContinuity(fom.LE)))
         with pytest.raises(ValueError, match="explicit operator"):
-            make_rom(fom, state=ResidualTimeSteppingStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LI)))
+            make_rom(fom, state=TimeSteppingResidualStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LI)))
 
     def test_enrich(self, fom):
         stability, continuity = ExactStability(fom.LI), ExactContinuity(fom.LE)
-        ResidualTimeSteppingStateEstimator(stability, continuity).enrich(MUS[0])
+        TimeSteppingResidualStateEstimator(stability, continuity).enrich(MUS[0])
         assert stability.num_samples == continuity.num_samples == 1
 
     def test_vanishing_stability(self, fom, rom):
         class VanishingStability(StabilityEstimator):
             def lower_bound(self, mu):
                 return 0.0
-        vanishing = make_rom(fom, state=ResidualTimeSteppingStateEstimator(VanishingStability(fom.LI), ExactContinuity(fom.LE)))
+        vanishing = make_rom(fom, state=TimeSteppingResidualStateEstimator(VanishingStability(fom.LI), ExactContinuity(fom.LE)))
         vanishing.add_basis(rom.W_basis)
         assert np.all(vanishing.error_bound(MUS[0])[1:] == np.inf)

@@ -63,7 +63,7 @@ continuity_exact = continuity_exact[idx]
 # STABILITY ESTIMATE
 #########################
 
-coercivity_theta = estimators.ThetaStability(fom)
+coercivity_theta = estimators.MinThetaStability(fom)
 coercivity_scm = estimators.SCMStability(fom, mu_train, eigenvalues='direct')
 
 coercivity_theta_LB = []
@@ -90,7 +90,7 @@ coercivity_scm_UB = np.asarray(coercivity_scm_UB)
 # CONTINUITY ESTIMATE
 #########################
 
-continuity_theta = estimators.ThetaContinuity(fom)
+continuity_theta = estimators.MaxThetaContinuity(fom)
 continuity_scm = estimators.SCMContinuity(fom, mu_train, eigenvalues='direct')
 
 continuity_theta_LB = []

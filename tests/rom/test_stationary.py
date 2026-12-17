@@ -12,7 +12,7 @@ import pytest
 
 from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.rom import OnlineEfficiencyWarning, ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM
-from ulmRBM.rom.estimators import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, StabilityEstimator, ExactStability, ExactContinuity
+from ulmRBM.rom.estimators import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualError, ExactDualError, StabilityEstimator, ExactStability, ExactContinuity
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import EuclideanInnerProduct
 from ulmRBM.affine import AffineLinear
@@ -47,13 +47,13 @@ class ROMContract:
     def mus(self):
         return TEST_MUS
 
-    def output_estimator(self, dual_norm):
-        return ResidualOutputEstimator(dual_norm)
+    def output_estimator(self, dual_error):
+        return ResidualOutputEstimator(dual_error)
 
     def estimators(self, fom):
         """State and output estimator, sharing the stability estimator."""
         stability = ExactStability(fom)
-        return dict(state=ResidualStateEstimator(stability, ExactContinuity(fom)), output=self.output_estimator(StabilityDualNorm(stability)))
+        return dict(state=ResidualStateEstimator(stability, ExactContinuity(fom)), output=self.output_estimator(StabilityDualError(stability)))
 
     def make_rom(self, fom, **kwargs):
         return self.rom_class(fom, **{**self.estimators(fom), **kwargs})
@@ -137,11 +137,11 @@ class ROMContract:
         with pytest.raises(ValueError, match="does not match"):
             self.make_rom(fom, state=ResidualStateEstimator(ExactStability(fom), ExactContinuity(other)))
         with pytest.raises(ValueError, match="does not match"):
-            self.make_rom(fom, output=self.output_estimator(ExactDualNorm(other)))
+            self.make_rom(fom, output=self.output_estimator(ExactDualError(other)))
 
     def test_estimators_must_have_right_kind(self, fom):
         with pytest.raises(ValueError, match="must be a StateEstimator"):
-            self.make_rom(fom, state=self.output_estimator(ExactDualNorm(fom)))
+            self.make_rom(fom, state=self.output_estimator(ExactDualError(fom)))
         with pytest.raises(ValueError, match="must be a"):
             self.make_rom(fom, output=ResidualStateEstimator(ExactStability(fom)))
 
@@ -244,15 +244,15 @@ class ROMContract:
     # --- output bounds, relative bounds and missing estimators
 
     def test_stability_output_bound(self, rom, problem, mus):
-        r"""With `StabilityDualNorm`, the output bound is :math:`\|l(\mu)\|_{U'} \|r(\mu)\|_{V'} / \beta(\mu)`."""
+        r"""With `StabilityDualError`, the output bound is :math:`\|l(\mu)\|_{U'} \|r(\mu)\|_{V'} / \beta(\mu)`."""
         for mu in mus:
             l, r = problem.l_dense(mu), problem.f_dense(mu) - problem.B_dense(mu) @ rom.reconstruct(mu)
             expected = np.sqrt(l @ np.linalg.solve(problem.MU, l)) * np.sqrt(r @ np.linalg.solve(problem.MV, r)) / problem.stability(mu)
             np.testing.assert_allclose(rom.output_error_bound(mu), expected, rtol=1e-6)
 
     def test_output_bound_hierarchy(self, fom, problem, mus):
-        r"""True output error :math:`\leq` bound with `ExactDualNorm` :math:`\leq` bound with `StabilityDualNorm` (exact stability)."""
-        rom_exact = self.make_rom(fom, output=self.output_estimator(ExactDualNorm(fom)))
+        r"""True output error :math:`\leq` bound with `ExactDualError` :math:`\leq` bound with `StabilityDualError` (exact stability)."""
+        rom_exact = self.make_rom(fom, output=self.output_estimator(ExactDualError(fom)))
         rom_stab = self.make_rom(fom)
         for rom in (rom_exact, rom_stab):
             self.add_basis(rom, self.snapshots(problem)[:, :2])
@@ -387,13 +387,13 @@ class ROMContract:
 class PrimalDualROMContract:
     """Tests for primal-dual reduced-order models."""
 
-    def output_estimator(self, dual_norm):
-        return PrimalDualResidualOutputEstimator(dual_norm)
+    def output_estimator(self, dual_error):
+        return PrimalDualResidualOutputEstimator(dual_error)
 
     def estimators(self, fom):
         """Primal and dual state estimator and output estimator, all sharing the stability estimator."""
         stability, continuity = ExactStability(fom), ExactContinuity(fom)
-        return dict(state=ResidualStateEstimator(stability, continuity), output=self.output_estimator(StabilityDualNorm(stability)),
+        return dict(state=ResidualStateEstimator(stability, continuity), output=self.output_estimator(StabilityDualError(stability)),
                     dual_state=ResidualStateEstimator(stability, continuity))
 
     # the primal-dual output bound is the product of the residuals, see test_output_error_bound_is_product_of_residuals
@@ -614,7 +614,7 @@ class TestEnrichEstimators:
 
     def test_shared_stability_is_enriched_once(self, fom):
         stability, continuity = CountingStability(fom), CountingContinuity(fom)
-        rom = GalerkinROM(fom, ResidualStateEstimator(stability, continuity), ResidualOutputEstimator(StabilityDualNorm(stability)))
+        rom = GalerkinROM(fom, ResidualStateEstimator(stability, continuity), ResidualOutputEstimator(StabilityDualError(stability)))
         rom.enrich_estimators(TEST_MUS[0], state=True, output=True)
         assert (stability.num_samples, continuity.num_samples) == (1, 1)
         rom.enrich_estimators(TEST_MUS[1], output=True)
@@ -622,8 +622,8 @@ class TestEnrichEstimators:
         rom.enrich_estimators(TEST_MUS[2])
         assert (stability.num_samples, continuity.num_samples) == (2, 1)
 
-    def test_exact_dual_norm_has_nothing_to_enrich(self, fom):
+    def test_exact_dual_error_has_nothing_to_enrich(self, fom):
         stability = ExactStability(fom)
-        rom = GalerkinROM(fom, ResidualStateEstimator(stability), ResidualOutputEstimator(ExactDualNorm(fom)))
+        rom = GalerkinROM(fom, ResidualStateEstimator(stability), ResidualOutputEstimator(ExactDualError(fom)))
         rom.enrich_estimators(TEST_MUS[0], output=True)
         assert stability.num_samples == 0

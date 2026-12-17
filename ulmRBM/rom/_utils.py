@@ -29,7 +29,7 @@ class OnlineEfficiencyWarning(UserWarning):
         r"""
         Args:
             what:
-                The part that is not online-efficient, e.g. ``"ExactDualNorm"``.
+                The part that is not online-efficient, e.g. ``"ExactDualError"``.
             reason:
                 Why, e.g. ``"it solves a full-order system in each evaluation"``.
         """

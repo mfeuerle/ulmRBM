@@ -171,7 +171,7 @@ def _hstack(left: Matrix, right: Matrix) -> Matrix:
     return np.hstack([left, right])
 
 
-class _TimeSteppingResidual(_BasisFollower[Mu]):
+class _TimeSteppingNormEvaluator(_BasisFollower[Mu]):
     r"""
     Evaluator of the dual norms of the residuals of a reduced time-stepping scheme, see `StationaryTimeSteppingGalerkinFOM`,
     

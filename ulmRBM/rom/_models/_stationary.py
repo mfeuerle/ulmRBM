@@ -26,7 +26,7 @@ from ..estimators._norms import _NormEvaluator, _AffineNormEvaluator, _FullNormE
 from .._following import BasisKey
 from .._utils import OnlineEfficiencyWarning
 from ..estimators import StateEstimator, OutputEstimator, PrimalDualOutputEstimator
-from ._common import _TrialTestBasis, _GalerkinTrialTestBasis, _ResidualProvider, _bounds, _connect_estimator
+from ._common import _TrialTestBases, _GalerkinBases, _ResidualProvider, _bounds, _connect_estimator
 
 
 def _primal_dual_pair(value: object | list | tuple, message: str) -> list:
@@ -38,7 +38,7 @@ def _primal_dual_pair(value: object | list | tuple, message: str) -> list:
     return [value, value]
 
 
-class ROM(FOM[Mu], _TrialTestBasis[Mu], _ResidualProvider[Mu]):
+class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
     r"""
     Reduced-order model given by a Petrov-Galerkin projection of a full-order model.
     
@@ -112,11 +112,11 @@ class ROM(FOM[Mu], _TrialTestBasis[Mu], _ResidualProvider[Mu]):
 
     @property
     def U_basis(self) -> Vector:
-        return self._followed_basis(BasisKey.TRIAL)
+        return self._basis(BasisKey.TRIAL)
     
     @property
     def V_basis(self) -> AffineLinear[Mu, Vector]:
-        basis = self._followed_basis(BasisKey.TEST)
+        basis = self._basis(BasisKey.TEST)
         return None if basis is None else wrap_affinelinear(basis)
     
     @property
@@ -154,7 +154,7 @@ class ROM(FOM[Mu], _TrialTestBasis[Mu], _ResidualProvider[Mu]):
         self.fom = fom
         self._solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = solver
         self._trial2test_operator = trial2test
-        _TrialTestBasis.__init__(self, fom.U, fom.V)
+        _TrialTestBases.__init__(self, fom.U, fom.V)
         
         self._state = _connect_estimator(self, state, 'state', StateEstimator)
         self._output = _connect_estimator(self, output, 'output', OutputEstimator)
@@ -372,7 +372,7 @@ class ROM(FOM[Mu], _TrialTestBasis[Mu], _ResidualProvider[Mu]):
         return _bounds(self._output, 'output', lambda mu, u: np.abs(self.output(mu, u)), (mu, u), aub, rub, alb, rlb)
 
 
-class GalerkinROM(GalerkinFOM[Mu], _GalerkinTrialTestBasis[Mu], ROM[Mu]):
+class GalerkinROM(GalerkinFOM[Mu], _GalerkinBases[Mu], ROM[Mu]):
     r"""
     Reduced-order Galerkin model.
     

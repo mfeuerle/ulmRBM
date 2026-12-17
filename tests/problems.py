@@ -88,7 +88,7 @@ class StationaryProblem:
         rng = np.random.default_rng(self.seed)
         self.G = _random_invertible(self.n, rng)
         self.H = self.G if self.galerkin else _random_invertible(self.n, rng)
-        # nonnegative diagonals => all affine terms are positive semi-definite (needed by Min-Theta / SCM)
+        # nonnegative diagonals => all affine terms are positive semi-definite (needed by Min/Max-Theta / SCM)
         self.s_terms = [rng.uniform(0.0, 1.0, self.n), rng.uniform(0.0, 1.0, self.n), rng.uniform(0.2, 1.0, self.n)]
         self.f_terms = [rng.standard_normal(self.n), rng.standard_normal(self.n)]
         self.l_terms = [rng.standard_normal(self.n), rng.standard_normal(self.n)]

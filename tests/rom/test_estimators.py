@@ -1,4 +1,4 @@
-"""Tests for the error estimators and the dual norm bounds they are based on."""
+"""Tests for the error estimators and the dual error estimators they are based on."""
 
 import warnings
 
@@ -7,7 +7,7 @@ import pytest
 
 from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.rom import ROM, GalerkinROM, PrimalDualROM, PrimalDualGalerkinROM
-from ulmRBM.rom.estimators import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ExactDualNorm, StabilityEstimator, ExactStability, ExactContinuity
+from ulmRBM.rom.estimators import SCMStability, SCMContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualError, ExactDualError, StabilityEstimator, ExactStability, ExactContinuity
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import EuclideanInnerProduct
 from ulmRBM.affine import AffineLinear
@@ -124,7 +124,7 @@ class TestResidualOutputEstimator:
         l2 = AffineLinear(problem.l.theta, [np.column_stack([l_q, 2 * l_q + 1]) for l_q in problem.l_terms])
         l1 = AffineLinear(problem.l.theta, [2 * l_q + 1 for l_q in problem.l_terms])
         foms = [self.make_fom(problem, l) for l in (None, l1, l2)]
-        bounds = [StabilityDualNorm(ExactStability(f)) if kind == 'stability' else ExactDualNorm(f) for f in foms]
+        bounds = [StabilityDualError(ExactStability(f)) if kind == 'stability' else ExactDualError(f) for f in foms]
         for mu in TEST_MUS:
             value = bounds[2](mu, 0)
             assert value.shape == (2,)
@@ -132,8 +132,8 @@ class TestResidualOutputEstimator:
 
     @pytest.mark.parametrize("kind", ['stability', 'exact'])
     def test_bounds(self, problem, rom, kind):
-        dual_norm = StabilityDualNorm(ExactStability(rom.fom)) if kind == 'stability' else ExactDualNorm(rom.fom)
-        estimator = ResidualOutputEstimator(dual_norm)
+        dual_error = StabilityDualError(ExactStability(rom.fom)) if kind == 'stability' else ExactDualError(rom.fom)
+        estimator = ResidualOutputEstimator(dual_error)
         estimator.rom = rom
         for mu in TEST_MUS:
             u = rom.solve(mu)
@@ -144,11 +144,11 @@ class TestResidualOutputEstimator:
     def test_basis(self, problem, rom, kind, rng):
         """With a basis W, the bound is the norm of l - B^* W v, also after basis changes."""
         fom = rom.fom
-        dual_norm = StabilityDualNorm(ExactStability(fom)) if kind == 'stability' else ExactDualNorm(fom)
+        dual_error = StabilityDualError(ExactStability(fom)) if kind == 'stability' else ExactDualError(fom)
         W1, W2, Q = rng.standard_normal((problem.n, 2)), rng.standard_normal((problem.n, 1)), rng.standard_normal((3, 3))
-        dual_norm.add_basis(W1)
-        dual_norm.add_basis(W2)
-        dual_norm.rotate_basis(Q)
+        dual_error.add_basis(W1)
+        dual_error.add_basis(W2)
+        dual_error.rotate_basis(Q)
         W = np.hstack([W1, W2]) @ Q
         for mu in TEST_MUS:
             v = rng.standard_normal(3)
@@ -158,31 +158,31 @@ class TestResidualOutputEstimator:
             else:
                 z = np.linalg.solve(problem.B_dense(mu).T, g)
                 expected = np.sqrt(z @ problem.MV @ z)
-            np.testing.assert_allclose(dual_norm(mu, v), expected, rtol=1e-6)
-        dual_norm.reset_basis()
-        np.testing.assert_allclose(dual_norm(TEST_MUS[0], 0), ExactDualNorm(fom)(TEST_MUS[0], 0) if kind == 'exact' else StabilityDualNorm(ExactStability(fom))(TEST_MUS[0], 0), rtol=1e-10)
+            np.testing.assert_allclose(dual_error(mu, v), expected, rtol=1e-6)
+        dual_error.reset_basis()
+        np.testing.assert_allclose(dual_error(TEST_MUS[0], 0), ExactDualError(fom)(TEST_MUS[0], 0) if kind == 'exact' else StabilityDualError(ExactStability(fom))(TEST_MUS[0], 0), rtol=1e-10)
         with pytest.raises(ValueError, match="coefficients"):
-            dual_norm(TEST_MUS[0], np.ones(3))
+            dual_error(TEST_MUS[0], np.ones(3))
 
     def test_invalid_use(self, problem, rom):
-        dual_norm = ExactDualNorm(rom.fom)
+        dual_error = ExactDualError(rom.fom)
         with pytest.raises(ValueError, match="coefficients"):
-            dual_norm(TEST_MUS[0], np.ones(3))   # W is empty
+            dual_error(TEST_MUS[0], np.ones(3))   # W is empty
         with pytest.raises(ValueError, match="Invalid value"):
-            dual_norm(TEST_MUS[0], 'min')
+            dual_error(TEST_MUS[0], 'min')
         with pytest.raises(TypeError):
-            dual_norm(TEST_MUS[0])   # v is mandatory
+            dual_error(TEST_MUS[0])   # v is mandatory
         other = self.make_fom(problem)
         with pytest.raises(ValueError, match="does not match"):
-            ResidualOutputEstimator(ExactDualNorm(other)).rom = rom
+            ResidualOutputEstimator(ExactDualError(other)).rom = rom
         other.l = None
         with pytest.raises(ValueError, match="output functional"):
-            ExactDualNorm(other)
+            ExactDualError(other)
 
     def test_shared_constant_is_updated_once(self, rom):
         """A constant shared by a state and an output estimator is enriched only once for the same parameter."""
         stability = SCMStability(rom.fom, TEST_MUS, eigenvalues='direct')
-        state, output = ResidualStateEstimator(stability), ResidualOutputEstimator(StabilityDualNorm(stability))
+        state, output = ResidualStateEstimator(stability), ResidualOutputEstimator(StabilityDualError(stability))
         state.enrich(TEST_MUS[0])
         output.enrich(TEST_MUS[0])
         assert stability.num_samples == 1
@@ -190,23 +190,23 @@ class TestResidualOutputEstimator:
     def test_update(self, rom):
         """The update is passed on to the stability estimator."""
         stability = SCMStability(rom.fom, TEST_MUS, eigenvalues='direct')
-        dual_norm = StabilityDualNorm(stability)
-        dual_norm.enrich(TEST_MUS[0])
+        dual_error = StabilityDualError(stability)
+        dual_error.enrich(TEST_MUS[0])
         assert stability.num_samples == 1
-        ResidualOutputEstimator(dual_norm).enrich(TEST_MUS[1])
+        ResidualOutputEstimator(dual_error).enrich(TEST_MUS[1])
         assert stability.num_samples == 2
 
     def test_known_parameter_is_not_passed_on(self, rom):
-        """A parameter already used is skipped by the dual norm bound itself."""
+        """A parameter already used is skipped by the dual error estimator itself."""
         stability = CountingStability(rom.fom)
-        dual_norm = StabilityDualNorm(stability)
-        dual_norm.enrich(TEST_MUS[0])
-        dual_norm.enrich(TEST_MUS[0].copy())
+        dual_error = StabilityDualError(stability)
+        dual_error.enrich(TEST_MUS[0])
+        dual_error.enrich(TEST_MUS[0].copy())
         assert stability.calls == 1
 
 
 class TestPrimalDualResidualOutputEstimator:
-    """Linking the estimator lets its dual norm bound follow the dual trial basis."""
+    """Linking the estimator lets its dual error estimator follow the dual trial basis."""
 
     @pytest.fixture(params=[True, False], ids=['galerkin', 'petrov-galerkin'])
     def problem(self, request):
@@ -226,13 +226,13 @@ class TestPrimalDualResidualOutputEstimator:
         return rom
 
     def make_estimator(self, rom, kind):
-        dual_norm = StabilityDualNorm(ExactStability(rom.fom)) if kind == 'stability' else ExactDualNorm(rom.fom)
-        estimator = PrimalDualResidualOutputEstimator(dual_norm)
+        dual_error = StabilityDualError(ExactStability(rom.fom)) if kind == 'stability' else ExactDualError(rom.fom)
+        estimator = PrimalDualResidualOutputEstimator(dual_error)
         estimator.rom = rom
-        return estimator, dual_norm
+        return estimator, dual_error
 
     def test_product_of_residuals(self, problem, rom):
-        """With `StabilityDualNorm`, the bound is the product of the primal and dual residual norms divided by the stability constant."""
+        """With `StabilityDualError`, the bound is the product of the primal and dual residual norms divided by the stability constant."""
         estimator, _ = self.make_estimator(rom, 'stability')
         for mu in TEST_MUS:
             u, z = rom.solve(mu), rom.dual.solve(mu)
@@ -242,43 +242,43 @@ class TestPrimalDualResidualOutputEstimator:
             np.testing.assert_allclose(estimator.upper_bound(mu, u, z), expected, rtol=1e-6)
 
     def test_follows_dual_basis(self, problem, rom):
-        """After linking, the dual norm bound follows later changes of the dual trial basis."""
-        estimator, dual_norm = self.make_estimator(rom, 'exact')
+        """After linking, the dual error estimator follows later changes of the dual trial basis."""
+        estimator, dual_error = self.make_estimator(rom, 'exact')
         rom.dual.add_basis(problem.dual_solution(np.array([1.5, 1.5])))
         rom.dual.orthonormalize()
         for mu in TEST_MUS:
             z = rom.dual.solve(mu)
             e = problem.dual_solution(mu) - rom.dual.reconstruct(mu, z)
-            np.testing.assert_allclose(dual_norm(mu, -z), np.sqrt(e @ problem.MV @ e), rtol=1e-6)
+            np.testing.assert_allclose(dual_error(mu, -z), np.sqrt(e @ problem.MV @ e), rtol=1e-6)
 
     def test_bound_belongs_to_one_model(self, problem, rom):
-        """A dual norm bound can follow the basis of only one model."""
-        _, dual_norm = self.make_estimator(rom, 'exact')
+        """A dual error estimator can follow the basis of only one model."""
+        _, dual_error = self.make_estimator(rom, 'exact')
         other = (PrimalDualGalerkinROM if problem.galerkin else PrimalDualROM)(rom.fom)
         with pytest.raises(ValueError, match="already follows another basis"):
-            PrimalDualResidualOutputEstimator(dual_norm).rom = other
+            PrimalDualResidualOutputEstimator(dual_error).rom = other
 
     @pytest.mark.parametrize("kind", ['stability', 'exact'])
     def test_bounds(self, problem, rom, kind):
-        estimator, dual_norm = self.make_estimator(rom, kind)
+        estimator, dual_error = self.make_estimator(rom, kind)
         for mu in TEST_MUS:
             u, z = rom.solve(mu), rom.dual.solve(mu)
             error = abs(problem.output(mu) - rom.output(mu, u, z))
             assert error <= estimator.upper_bound(mu, u, z) * (1 + 1e-8)
             if kind == 'exact':
                 e = problem.dual_solution(mu) - rom.dual.U_basis @ z
-                np.testing.assert_allclose(dual_norm(mu, -z), np.sqrt(e @ problem.MV @ e), rtol=1e-6)
+                np.testing.assert_allclose(dual_error(mu, -z), np.sqrt(e @ problem.MV @ e), rtol=1e-6)
 
     def test_update(self, rom):
-        """The update is passed on to the dual norm bound."""
+        """The update is passed on to the dual error estimator."""
         stability = SCMStability(rom.fom, TEST_MUS, eigenvalues='direct')
-        PrimalDualResidualOutputEstimator(StabilityDualNorm(stability)).enrich(TEST_MUS[0])
+        PrimalDualResidualOutputEstimator(StabilityDualError(stability)).enrich(TEST_MUS[0])
         assert stability.num_samples == 1
 
     def test_invalid_rom(self, problem, rom):
         primal = ROM(rom.fom) if not problem.galerkin else GalerkinROM(rom.fom)
         with pytest.raises(ValueError, match="primal-dual"):
-            PrimalDualResidualOutputEstimator(ExactDualNorm(rom.fom)).rom = primal
+            PrimalDualResidualOutputEstimator(ExactDualError(rom.fom)).rom = primal
         other = PrimalDualFOM(problem.B, problem.f, problem.U, problem.V, problem.l)
         with pytest.raises(ValueError, match="does not match"):
-            PrimalDualResidualOutputEstimator(ExactDualNorm(other)).rom = rom
+            PrimalDualResidualOutputEstimator(ExactDualError(other)).rom = rom

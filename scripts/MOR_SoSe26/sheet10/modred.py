@@ -38,7 +38,7 @@ def heat_timestepping(K, nx):
     LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True)
     LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct')
     fom = StationaryTimeSteppingGalerkinFOM(LI, LE, b, u0, t)
-    rom = StationaryTimeSteppingGalerkinROM(fom, state=ResidualTimeSteppingStateEstimator(ExactStability(LI), ExactContinuity(LE)))
+    rom = StationaryTimeSteppingGalerkinROM(fom, state=TimeSteppingResidualStateEstimator(ExactStability(LI), ExactContinuity(LE)))
     return fom, rom
 
 def wave(K, nx):

@@ -21,7 +21,7 @@ from ulmRBM.core import Mu, NO_MU, Matrix
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 from ulmRBM.products import OperatorInnerProduct
 
-from ._interface import StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator
+from ._interface import StabilityEstimator, ContinuityEstimator, TwoSidedConstantEstimator
 
 
 def _euclidean_distance(mu: Mu, mus: list[Mu]) -> np.ndarray:
@@ -98,7 +98,7 @@ def _solve_lp(c: np.ndarray, A_ub: np.ndarray, b_ub: np.ndarray, bounds: np.ndar
     return res.fun
 
 
-class _SCMBase(EfficientConstantEstimator[Mu]):
+class _SCMBase(TwoSidedConstantEstimator[Mu]):
     r"""Base class for SCM-based estimators for stability and continuity constants.
     
     See 

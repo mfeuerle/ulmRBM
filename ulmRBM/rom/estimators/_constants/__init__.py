@@ -5,7 +5,7 @@ Classes to estimate inf-sup, coercivity and continuity constants.
 from ._interface import *
 from ._exact import *
 from ._scm import *
-from ._theta import *
+from ._min_theta import *
 from ._algorithms import *
 
 _submodules = [

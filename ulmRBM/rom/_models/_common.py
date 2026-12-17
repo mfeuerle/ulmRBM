@@ -17,9 +17,9 @@ from ulmRBM.core import Mu, Matrix, Vector
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
 
-from .._following import BasisKey, _FollowableBasis, _BasisFollower
+from .._following import BasisKey, _FollowableBasisProvider, _BasisFollower
 from .._utils import _quotient, OnlineEfficiencyWarning
-from ..estimators import ErrorEstimator, EfficientErrorEstimator
+from ..estimators import ErrorEstimator, TwoSidedErrorEstimator
 
 
 def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., float], args: tuple,
@@ -33,7 +33,7 @@ def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., flo
         raise ValueError(f"No {name} estimator was given to the reduced-order model.")
     if not (aub or rub or alb or rlb):
         raise ValueError("At least one of 'aub', 'rub', 'alb' or 'rlb' must be True.")
-    if (alb or rlb) and not isinstance(estimator, EfficientErrorEstimator):
+    if (alb or rlb) and not isinstance(estimator, TwoSidedErrorEstimator):
         raise ValueError(f"{estimator.__class__.__name__} provides no lower bound.")
     if aub or rub or rlb: delta = estimator.upper_bound(*args)
     if alb or rlb: delta_lower = estimator.lower_bound(*args)
@@ -56,7 +56,7 @@ def _connect_estimator(model: _ResidualProvider[Mu], estimator: ErrorEstimator[M
     return estimator
 
 
-class _TrialTestBasis(_FollowableBasis[Mu]):
+class _TrialTestBases(_FollowableBasisProvider[Mu]):
     r"""
     Base class for reduced-order models with a trial basis :math:`U_N` and a test basis :math:`V_N(\mu)` that has a column :math:`T(\mu) u_j` for each column :math:`u_j` of the trial basis.
     
@@ -76,7 +76,7 @@ class _TrialTestBasis(_FollowableBasis[Mu]):
             test_space_product:
                 Inner product of the full-order test space.
         """
-        _FollowableBasis.__init__(self)
+        _FollowableBasisProvider.__init__(self)
         self._trial_space_product = trial_space_product
         self._test_space_product = test_space_product
     
@@ -116,16 +116,16 @@ class _TrialTestBasis(_FollowableBasis[Mu]):
                 U = EuclideanInnerProduct(self._trial_space_product.shape[0])
             else:
                 U = self._trial_space_product
-        _, Q = orthonormalize(self._followed_basis(BasisKey.TRIAL), U)
+        _, Q = orthonormalize(self._basis(BasisKey.TRIAL), U)
         self._rotate_basis(BasisKey.TRIAL, Q)
         self._rotate_basis(BasisKey.TEST, Q)
 
 
-class _GalerkinTrialTestBasis(_TrialTestBasis[Mu]):
+class _GalerkinBases(_TrialTestBases[Mu]):
     r"""
     Base class for reduced-order models whose test basis is the trial basis.
     
-    The map :math:`T(\mu)` is the identity. The test basis is not stored on its own: `_followed_basis` returns the trial basis for it, and `_update_basis` skips it. Followers of the test basis are informed of all changes nonetheless.
+    The map :math:`T(\mu)` is the identity. The test basis is not stored on its own: `_basis` returns the trial basis for it, and `_update_basis` skips it. Followers of the test basis are informed of all changes nonetheless.
     """
     
     @override
@@ -133,8 +133,8 @@ class _GalerkinTrialTestBasis(_TrialTestBasis[Mu]):
         return basis
     
     @override
-    def _followed_basis(self, key: BasisKey) -> Vector | None:
-        return super()._followed_basis(BasisKey.TRIAL)  # the test basis is the trial basis
+    def _basis(self, key: BasisKey) -> Vector | None:
+        return super()._basis(BasisKey.TRIAL)  # the test basis is the trial basis
     
     @override
     def _update_basis(self, key: BasisKey, change: Callable[[Vector | None], Vector | None]):
@@ -142,7 +142,7 @@ class _GalerkinTrialTestBasis(_TrialTestBasis[Mu]):
         # the test basis is the trial basis, so it should not be updated to avoid double updates
 
 
-class _ResidualProvider(_FollowableBasis[Mu]):
+class _ResidualProvider(_FollowableBasisProvider[Mu]):
     r"""
     Base class for reduced-order models that provide the dual norm of their residual to residual-based error estimators.
     

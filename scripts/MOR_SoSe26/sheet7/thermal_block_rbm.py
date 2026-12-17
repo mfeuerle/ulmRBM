@@ -56,8 +56,8 @@ else:
 
 mu_train = np.asarray([np.random.uniform(*mu_range, size=nblocks) for _ in range(N_train)])
 
-coercivity = ThetaStability(fom)
-continuity = ThetaContinuity(fom)
+coercivity = MinThetaStability(fom)
+continuity = MaxThetaContinuity(fom)
 
 if galerkin:
     rom = GalerkinROM(fom, state=ResidualStateEstimator(coercivity, continuity))

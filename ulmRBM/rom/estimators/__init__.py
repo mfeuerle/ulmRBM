@@ -11,7 +11,7 @@ Interface
     :toctree: generated/
     
     ErrorEstimator
-    EfficientErrorEstimator
+    TwoSidedErrorEstimator
     StateEstimator
     OutputEstimator
     PrimalDualOutputEstimator
@@ -51,7 +51,7 @@ Bounds of the state errors at all time points of `StationaryTimeSteppingGalerkin
 .. autosummary::
     :toctree: generated/
     
-    ResidualTimeSteppingStateEstimator
+    TimeSteppingResidualStateEstimator
 
 Rules of Thumb
 ~~~~~~~~~~~~~~
@@ -62,9 +62,9 @@ Building Blocks of Error Estimators
 -----------------------------------
 The error estimators are based on
 
-- **stability estimators**: lower bounds of the stability constant, for `ResidualStateEstimator`, `StabilityDualNorm` and (of the implicit operator) `ResidualTimeSteppingStateEstimator`,
-- **continuity estimators**: upper bounds of the continuity constant, for the lower bound of `ResidualStateEstimator` and (of the explicit operator) `ResidualTimeSteppingStateEstimator`,
-- **dual norm bounds**: upper bounds of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, for `ResidualOutputEstimator` and `PrimalDualResidualOutputEstimator`.
+- **stability estimators**: lower bounds of the stability constant, for `ResidualStateEstimator`, `StabilityDualError` and (of the implicit operator) `TimeSteppingResidualStateEstimator`,
+- **continuity estimators**: upper bounds of the continuity constant, for the lower bound of `ResidualStateEstimator` and (of the explicit operator) `TimeSteppingResidualStateEstimator`,
+- **dual error estimators**: upper bounds of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, for `ResidualOutputEstimator` and `PrimalDualResidualOutputEstimator`.
 
 Estimators of constants can be shared by several error estimators, e.g. by the state and the output estimator, and are then enriched only once.
 
@@ -74,10 +74,10 @@ Interface
     :toctree: generated/
      
     ConstantEstimator
-    EfficientConstantEstimator
+    TwoSidedConstantEstimator
     StabilityEstimator
     ContinuityEstimator
-    DualNormBound
+    DualErrorEstimator
 
 Stability Estimators
 ~~~~~~~~~~~~~~~~~~~~
@@ -85,13 +85,13 @@ Stability Estimators
     :toctree: generated/
     
     ExactStability
-    ThetaStability
+    MinThetaStability
     SCMStability
 
 Rules of thumb:
 
 - `ExactStability`: not online-efficient (unless the constant is known analytically), mainly a reference.
-- `ThetaStability`: the cheapest bound, but only for coercive Galerkin operators with positive coefficients :math:`\theta_q(\mu)` and positive semi-definite affine terms.
+- `MinThetaStability`: the cheapest bound, but only for coercive Galerkin operators with positive coefficients :math:`\theta_q(\mu)` and positive semi-definite affine terms.
 - `SCMStability`: coercive Galerkin operators in general. For inf-sup constants, the classical SCM works with :math:`Q(Q+1)/2` affine terms and is mostly only practical for few terms.
 
 Continuity Estimators
@@ -100,7 +100,7 @@ Continuity Estimators
     :toctree: generated/
     
     ExactContinuity
-    ThetaContinuity
+    MaxThetaContinuity
     SCMContinuity
 
 Rules of thumb: as for the stability estimators.
@@ -110,17 +110,17 @@ Dual Norm Bounds
 .. autosummary::
     :toctree: generated/
     
-    StabilityDualNorm
-    ExactDualNorm
+    StabilityDualError
+    ExactDualError
 
 Rules of thumb:
 
-- `StabilityDualNorm`: online-efficient for a parameter-independent trial space inner product, as sharp as the stability estimator it is based on.
-- `ExactDualNorm`: the exact value with a full-order solve in each evaluation, mainly a reference.
+- `StabilityDualError`: online-efficient for a parameter-independent trial space inner product, as sharp as the stability estimator it is based on.
+- `ExactDualError`: the exact value with a full-order solve in each evaluation, mainly a reference.
 
 Algorithms
 ~~~~~~~~~~
-Setting up any `EfficientConstantEstimator`.
+Setting up any `TwoSidedConstantEstimator`.
 
 .. autosummary::
     :toctree: generated/
@@ -130,7 +130,7 @@ Setting up any `EfficientConstantEstimator`.
 
 from ._interface import *
 from ._residual import *
-from ._dual_norms import *
+from ._dual_errors import *
 from ._constants import *
 
 __all__ = [s for s in dir() if not s.startswith('_')]

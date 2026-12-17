@@ -9,7 +9,7 @@ import pytest
 
 from ulmRBM.fom import GalerkinFOM, FOM, PrimalDualFOM, PrimalDualGalerkinFOM
 from ulmRBM.rom import GalerkinROM, ROM, PrimalDualGalerkinROM, StationaryTimeSteppingGalerkinROM
-from ulmRBM.rom.estimators import ExactStability, ExactContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualNorm, ResidualTimeSteppingStateEstimator
+from ulmRBM.rom.estimators import ExactStability, ExactContinuity, ResidualStateEstimator, ResidualOutputEstimator, PrimalDualResidualOutputEstimator, StabilityDualError, TimeSteppingResidualStateEstimator
 from ulmRBM.reductors import greedy_rbm, pod_rbm, pod_greedy_rbm, primaldual_greedy_rbm
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.solver import DirectSolver
@@ -37,9 +37,9 @@ def make_rom(problem, fom_class=None, rom_class=None, stability_class=ExactStabi
     stability, continuity = stability_class(fom), ExactContinuity(fom)
     estimators = dict(state=ResidualStateEstimator(stability, continuity))
     if isinstance(fom, PrimalDualFOM):
-        estimators.update(output=PrimalDualResidualOutputEstimator(StabilityDualNorm(stability)), dual_state=ResidualStateEstimator(stability, continuity))
+        estimators.update(output=PrimalDualResidualOutputEstimator(StabilityDualError(stability)), dual_state=ResidualStateEstimator(stability, continuity))
     else:
-        estimators.update(output=ResidualOutputEstimator(StabilityDualNorm(stability)))
+        estimators.update(output=ResidualOutputEstimator(StabilityDualError(stability)))
     return rom_class(fom, **estimators)
 
 
@@ -200,7 +200,7 @@ class TestPODGreedy:
     @pytest.fixture
     def rom(self, heat):
         fom = build_fom(heat, 'implicit_euler', l=wrap_affinelinear(heat.l_vec))
-        return StationaryTimeSteppingGalerkinROM(fom, ResidualTimeSteppingStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE)))
+        return StationaryTimeSteppingGalerkinROM(fom, TimeSteppingResidualStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE)))
 
     @pytest.mark.parametrize("strong", [False, True], ids=['weak', 'strong'])
     @pytest.mark.parametrize("eig", ['direct', 'iterative'])
@@ -268,7 +268,7 @@ class TestPrimalDualGreedy:
 def _heat_rom():
     heat = HeatProblem(n=10, K=10)
     fom = build_fom(heat, 'implicit_euler', l=wrap_affinelinear(heat.l_vec))
-    return StationaryTimeSteppingGalerkinROM(fom, ResidualTimeSteppingStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE)))
+    return StationaryTimeSteppingGalerkinROM(fom, TimeSteppingResidualStateEstimator(ExactStability(fom.LI), ExactContinuity(fom.LE)))
 
 
 @pytest.mark.parametrize("strong", [False, True], ids=['weak', 'strong'])

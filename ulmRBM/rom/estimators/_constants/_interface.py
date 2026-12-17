@@ -8,7 +8,7 @@ __all__ = [
     'ConstantEstimator',
     'StabilityEstimator',
     'ContinuityEstimator',
-    'EfficientConstantEstimator',
+    'TwoSidedConstantEstimator',
 ]
 
 from abc import abstractmethod
@@ -142,11 +142,11 @@ class ContinuityEstimator(ConstantEstimator[Mu]):
         return self.upper_bound(mu)
     
     
-class EfficientConstantEstimator(ConstantEstimator[Mu]):
+class TwoSidedConstantEstimator(ConstantEstimator[Mu]):
     r"""
     Base class for estimators that provide both lower and upper bounds.
 
-    For a parameter :math:`\mu`, let :math:`\sigma(\mu)` be the parameter-dependent constant of the operator (stability or continuity constant). Then, the efficient constant estimator provides not only an estimate :math:`\hat\sigma(\mu) \approx \sigma(\mu)` but also bounds on the constant
+    For a parameter :math:`\mu`, let :math:`\sigma(\mu)` be the parameter-dependent constant of the operator (stability or continuity constant). Then, the two-sided constant estimator provides not only an estimate :math:`\hat\sigma(\mu) \approx \sigma(\mu)` but also bounds on the constant
     
     .. math::
         \sigma_{\text{LB}}(\mu) \leq \sigma(\mu) \leq \sigma_{\text{UB}}(\mu).

@@ -20,7 +20,7 @@ from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
 
 class BasisKey(IntEnum):
-    r"""Roles of the bases of a reduced-order model that can be followed, see `_FollowableBasis`."""
+    r"""Roles of the bases of a reduced-order model that can be followed, see `_FollowableBasisProvider`."""
     
     TRIAL = auto()
     r"""The basis of the reduced solution."""
@@ -28,13 +28,13 @@ class BasisKey(IntEnum):
     r"""The basis the residual is orthogonal to."""
 
 
-class _FollowableBasis(Generic[Mu]):
+class _FollowableBasisProvider(Generic[Mu]):
     r"""
     Base class for objects with bases that other objects follow, e.g. the trial and test basis of a reduced-order model, see `_BasisFollower`.
     
     The bases are identified by a `BasisKey`, stored here and changed only by `_append_basis`, `_rotate_basis` and `_reset_basis`, which store the change by `_update_basis` and inform the followers of the changed basis. Each basis is changed on its own; keeping several bases consistent is up to the subclass.
     
-    Subclasses call ``_FollowableBasis.__init__`` in their constructor and implement `_basis_changed` to update what they derive from the bases. A basis that is not stored on its own (e.g. the test basis of a Galerkin model, which is the trial basis) is read from the other basis in `_followed_basis` and skipped in `_update_basis`; its followers are informed nonetheless.
+    Subclasses call ``_FollowableBasisProvider.__init__`` in their constructor and implement `_basis_changed` to update what they derive from the bases. A basis that is not stored on its own (e.g. the test basis of a Galerkin model, which is the trial basis) is read from the other basis in `_basis` and skipped in `_update_basis`; its followers are informed nonetheless.
     """
     
     _bases: dict[BasisKey, Vector | AffineLinear[Mu, Vector] | None]
@@ -52,7 +52,7 @@ class _FollowableBasis(Generic[Mu]):
         r"""Update what is derived from the basis ``key`` after it was changed, without informing the followers."""
         ...
     
-    def _followed_basis(self, key: BasisKey) -> Vector | AffineLinear[Mu, Vector] | None:
+    def _basis(self, key: BasisKey) -> Vector | AffineLinear[Mu, Vector] | None:
         r"""The basis ``key``, ``None`` if empty."""
         return self._bases[key]
     
@@ -63,7 +63,7 @@ class _FollowableBasis(Generic[Mu]):
     
     def _append_basis(self, key: BasisKey, basis: Vector | AffineLinear[Mu, Vector]):
         r"""Append the columns ``basis`` to the basis ``key``. If the basis or the new columns are affine, both need the same coefficient functions :math:`\theta_q(\mu)`, i.e. the same objects or equal constants, as the columns are appended term by term."""
-        current = self._followed_basis(key)
+        current = self._basis(key)
         if current is not None and (isinstance(current, AffineLinear) or isinstance(basis, AffineLinear)):
             current_theta, new_theta = wrap_affinelinear(current).theta, wrap_affinelinear(basis).theta
             if len(current_theta) != len(new_theta) or not all(
@@ -106,8 +106,8 @@ class _FollowableBasis(Generic[Mu]):
         if follower._follows is not None:
             raise ValueError(f"{follower.__class__.__name__} already follows another basis.")
         follower.reset_basis()
-        if self._followed_basis(key) is not None:
-            follower.add_basis(self._followed_basis(key))
+        if self._basis(key) is not None:
+            follower.add_basis(self._basis(key))
         follower._follows = self
         self._followers[key].append(follower)
     
@@ -120,14 +120,14 @@ class _FollowableBasis(Generic[Mu]):
 
 class _BasisFollower(Generic[Mu]):
     r"""
-    Base class for objects whose data depends on a basis :math:`W` given from outside, usually a basis of a reduced-order model they follow, see `_FollowableBasis._add_follower`.
+    Base class for objects whose data depends on a basis :math:`W` given from outside, usually a basis of a reduced-order model they follow, see `_FollowableBasisProvider._add_follower`.
     
     The basis is changed via :meth:`add_basis`, :meth:`rotate_basis` and :meth:`reset_basis`. The changes are only recorded and merged into a single extension of the basis followed by a single rotation. The (expensive) computations are done by :meth:`assemble`.
     
     Subclasses implement the computations in ``_reset_basis``, ``_add_basis`` and ``_rotate_basis``.
     """
     
-    _follows: _FollowableBasis[Mu] | None = None
+    _follows: _FollowableBasisProvider[Mu] | None = None
     r"""The object whose basis is followed, ``None`` if the basis is set by hand."""
     
     def __init__(self):

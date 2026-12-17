@@ -2,7 +2,7 @@
 
 All estimators are checked via `EstimatorContract` on Galerkin and Petrov-Galerkin operators with
 analytically known constants (`tests.problems.StationaryProblem`). The affine terms of these problems are
-positive semi-definite with positive coefficients, which is the assumption of the Min-Theta estimators.
+positive semi-definite with positive coefficients, which is the assumption of the Min/Max-Theta estimators.
 """
 
 import numpy as np
@@ -11,7 +11,7 @@ from scipy.linalg import block_diag
 from scipy.optimize import OptimizeResult
 
 from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
-from ulmRBM.rom.estimators import StabilityEstimator, ContinuityEstimator, EfficientConstantEstimator, ExactStability, ExactContinuity, ThetaStability, ThetaContinuity, SCMStability, SCMContinuity, greedy_constant_estimator
+from ulmRBM.rom.estimators import StabilityEstimator, ContinuityEstimator, TwoSidedConstantEstimator, ExactStability, ExactContinuity, MinThetaStability, MaxThetaContinuity, SCMStability, SCMContinuity, greedy_constant_estimator
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import EuclideanInnerProduct
 from tests.problems import StationaryProblem, parameter_grid, THETA
@@ -54,12 +54,12 @@ def nonsymmetric_operator(coercive: bool):
 
 
 class RequiresCoerciveGalerkin:
-    """Min-Theta estimators are not applicable to the ``'galerkin-inf-sup'`` operators."""
+    """Min/Max-Theta estimators are not applicable to the ``'galerkin-inf-sup'`` operators."""
 
     @pytest.fixture
     def operator(self, operator):
         if isinstance(operator, ParametricGalerkinOperator) and not operator.coercive:
-            pytest.skip("Min-Theta requires coercive Galerkin operators.")
+            pytest.skip("Min/Max-Theta requires coercive Galerkin operators.")
         return operator
 
 
@@ -108,7 +108,7 @@ class EstimatorContract:
                 assert estimator(mu) == estimator.upper_bound(mu)
 
     def test_efficient_bounds_enclose_constant(self, estimator, problem):
-        assert isinstance(estimator, EfficientConstantEstimator)
+        assert isinstance(estimator, TwoSidedConstantEstimator)
         for mu in TEST:
             lb, ub, exact = estimator.lower_bound(mu), estimator.upper_bound(mu), self.exact(problem, mu)
             assert lb <= exact * (1 + RTOL) and exact <= ub * (1 + RTOL)
@@ -180,7 +180,7 @@ class TestThetaStability(RequiresCoerciveGalerkin, OfflineEstimatorContract):
     constant = 'stability'
 
     def make(self, operator):
-        return ThetaStability(operator)
+        return MinThetaStability(operator)
 
     def test_exact_for_single_affine_term(self):
         r"""For :math:`B(\mu) = \theta(\mu) B_1`, the constant scales exactly with :math:`\theta(\mu)`."""
@@ -207,7 +207,7 @@ class TestThetaStability(RequiresCoerciveGalerkin, OfflineEstimatorContract):
 
     def test_coercivity_of_nonsymmetric_operator(self):
         op, problem = nonsymmetric_operator(coercive=True)
-        estimator = ThetaStability(op)
+        estimator = MinThetaStability(op)
         for mu in TRAIN[::6]:
             estimator.enrich(mu)
         for mu in TEST:
@@ -218,7 +218,7 @@ class TestThetaContinuity(TestThetaStability):
     constant = 'continuity'
 
     def make(self, operator):
-        return ThetaContinuity(operator)
+        return MaxThetaContinuity(operator)
 
     def test_rejects_non_coercive_galerkin(self):
         op, _ = nonsymmetric_operator(coercive=True)
@@ -346,7 +346,7 @@ def test_scm_branch(estimator_class, coercive, symmetric, expected):
 
 class TestGreedyConstantEstimator(RequiresCoerciveGalerkin):
 
-    @pytest.mark.parametrize("estimator_class", [ThetaStability, ThetaContinuity])
+    @pytest.mark.parametrize("estimator_class", [MinThetaStability, MaxThetaContinuity])
     def test_reaches_tolerance(self, operator, estimator_class):
         estimator = estimator_class(operator)
         tol = 0.5
@@ -357,19 +357,19 @@ class TestGreedyConstantEstimator(RequiresCoerciveGalerkin):
         assert len(set(idx)) == len(idx) == estimator.num_samples
 
     def test_maximum_number_of_updates(self, operator):
-        estimator = ThetaStability(operator)
+        estimator = MinThetaStability(operator)
         flag, err, idx = greedy_constant_estimator(estimator, TRAIN, N=2, tol=0.0)
         assert flag == 1
         assert estimator.num_samples == 2 and len(idx) == 2
         assert np.isnan(err[-1])
 
     def test_training_set_exhausted(self, operator):
-        estimator = ThetaStability(operator)
+        estimator = MinThetaStability(operator)
         flag, _, idx = greedy_constant_estimator(estimator, TRAIN[:3], N=10, tol=-1.0)
         assert flag == 2
         assert sorted(idx) == [0, 1, 2]
 
     def test_callback(self, operator):
         calls = []
-        greedy_constant_estimator(ThetaStability(operator), TRAIN, N=3, tol=0.0, callback=lambda est, mu: calls.append(mu))
+        greedy_constant_estimator(MinThetaStability(operator), TRAIN, N=3, tol=0.0, callback=lambda est, mu: calls.append(mu))
         assert len(calls) == 3
