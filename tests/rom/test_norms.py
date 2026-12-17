@@ -33,6 +33,9 @@ class TestNormEvaluator:
             norm = evaluator(problem.V.dual, problem.f, problem.B)
             M, g, A = problem.MV, problem.f_dense, problem.B_dense
         def exact(mu, W=None, x=None):
+            if isinstance(x, str):  # minimizer of the normal equations
+                AW = A(mu) @ W
+                x = np.linalg.lstsq(AW.T @ np.linalg.solve(M, AW), AW.T @ np.linalg.solve(M, g(mu)), rcond=None)[0]
             r = g(mu) if x is None else g(mu) - A(mu) @ (W @ x)
             return np.sqrt(r @ np.linalg.solve(M, r))
         return norm, exact, problem.n
@@ -76,6 +79,7 @@ class TestNormEvaluator:
             x = rng.standard_normal(W1.shape[1])
             np.testing.assert_allclose(norm(mu, x), exact(mu, mu[0] * W1 + W2, x), rtol=1e-6)
             np.testing.assert_allclose(norm(mu), exact(mu), rtol=1e-6)
+            np.testing.assert_allclose(norm(mu, 'min'), exact(mu, mu[0] * W1 + W2, 'min'), rtol=1e-6)
 
     def test_affine_basis_needs_same_coefficient_functions(self, setup, rng):
         """Columns with other coefficient functions than the basis cannot be added."""
@@ -85,6 +89,25 @@ class TestNormEvaluator:
         norm.add_basis(AffineLinear([lambda mu: mu[0]], [rng.standard_normal((n, 1))]))
         with pytest.raises(ValueError, match="other affine coefficient functions"):
             norm(TEST_MUS[0], np.ones(2))
+
+    def test_minimum(self, setup, rng):
+        """With ``x='min'``, the norm is the minimum over all x, also after basis changes, for a linearly dependent basis and for an empty basis."""
+        norm, exact, n = setup
+        for mu in TEST_MUS:
+            np.testing.assert_allclose(norm(mu, 'min'), exact(mu), rtol=1e-10)
+        W1, W2, Q = rng.standard_normal((n, 2)), rng.standard_normal((n, 1)), rng.standard_normal((3, 3))
+        norm.add_basis(W1)
+        norm.add_basis(W2)
+        norm.rotate_basis(Q)
+        norm.add_basis(W1[:, :1] + W2)  # linearly dependent
+        W = np.hstack([np.hstack([W1, W2]) @ Q, W1[:, :1] + W2])
+        for mu in TEST_MUS:
+            value = norm(mu, 'min')
+            np.testing.assert_allclose(value, exact(mu, W, 'min'), rtol=1e-6)
+            assert value < exact(mu)
+            assert value <= norm(mu, rng.standard_normal(4))
+        norm.reset_basis()
+        np.testing.assert_allclose(norm(TEST_MUS[0], 'min'), exact(TEST_MUS[0]), rtol=1e-10)
 
     def test_computes_only_when_needed(self, setup, rng, monkeypatch):
         """Basis changes are merged and computed once, by the first evaluation or by ``assemble``."""
@@ -178,3 +201,4 @@ class TestSeveralColumns:
             assert values.shape == (2,)
             np.testing.assert_allclose(values, [single[i](mu, x[:, i]) for i in range(2)], rtol=1e-10)
             np.testing.assert_allclose(both(mu), [single[i](mu) for i in range(2)], rtol=1e-10)
+            np.testing.assert_allclose(both(mu, 'min'), [single[i](mu, 'min') for i in range(2)], rtol=1e-8)

@@ -58,14 +58,43 @@ class _NormEvaluator(_BasisFollower[Mu]):
         r"""Affine decomposition of :math:`A(\mu)`."""
         super().__init__()
     
-    def __call__(self, mu: Mu, x: Vector | None = None) -> float:
-        r"""Evaluate :math:`\|g(\mu) - A(\mu) W(\mu) x\|`, or :math:`\|g(\mu)\|` if ``x`` is ``None``. A float if :math:`g(\mu)` is a vector, an array of the norms of all columns otherwise."""
+    def __call__(self, mu: Mu, x: Vector | str | None = None) -> float | np.ndarray:
+        r"""
+        Evaluate the norm :math:`\|g(\mu) - A(\mu) W(\mu) x\|`.
+        
+        Args:
+            mu:
+                Parameter value at which to evaluate the norm.
+            x:
+                Coefficients :math:`x` of shape ``(N,)``, or ``(N, p)`` for the :math:`p` columns of :math:`g(\mu)`. ``None`` for :math:`x = 0` and ``'min'`` for the :math:`x` that minimizes the norm.
+        
+        Returns:
+            The norm, or an array of shape ``(p,)`` of the norms of the columns.
+        """
         self.assemble()
+        if isinstance(x, str):
+            if x != 'min':
+                raise ValueError(f"Invalid value x={x!r}, expected 'min', None or an array of coefficients.")
+            x = self._minimizer(mu) if self._basis_size else None
         return self._norm(mu, x)
     
     @abstractmethod
-    def _norm(self, mu: Mu, x: Vector | None) -> float:
+    def _norm(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
         r"""Evaluate the norm with the current data, without :meth:`assemble`."""
+        ...
+    
+    @abstractmethod
+    def _minimizer(self, mu: Mu) -> Vector:
+        r"""
+        Minimizer :math:`\operatorname{arg\,min}_x \|g(\mu) - A(\mu) W(\mu) x\|` for a non-empty basis, with the current data.
+        
+        Args:
+            mu:
+                Parameter value at which to minimize.
+        
+        Returns:
+            Minimizer :math:`x` of shape ``(N,)``, or ``(N, p)`` for the :math:`p` columns of :math:`g(\mu)`.
+        """
         ...
 
 
@@ -89,6 +118,12 @@ class _FullNormEvaluator(_NormEvaluator[Mu]):
         if x is not None:
             r = r - self._A(mu) @ (self._W(mu) @ x)
         return self._ip.norm(mu, r)
+    
+    def _minimizer(self, mu: Mu) -> Vector:
+        AW = self._A(mu) @ self._W(mu)
+        riesz = self._ip.riesz(mu, AW)
+        G = AW.T @ riesz
+        return np.linalg.lstsq(0.5 * (G + G.T), riesz.T @ self._g(mu), rcond=None)[0]
 
 
 class _AffineNormEvaluator(_NormEvaluator[Mu]):
@@ -161,9 +196,7 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
         theta_g = np.array([theta(mu) for theta in self._g.theta]).reshape(-1)
         p = self._columns or 1
         if x is not None:
-            theta_AW = np.array([theta(mu) for theta in self._A.theta]).reshape(-1)
-            if self._W_theta is not None:
-                theta_AW = np.kron(theta_AW, np.array([theta(mu) for theta in self._W_theta]).reshape(-1))
+            theta_AW = self._theta_AW(mu)
             x = np.reshape(x, (len(x), -1))
         norms = np.empty(p)
         for i in range(p):
@@ -174,6 +207,33 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
                 theta = np.concatenate((theta_g, np.outer(-x[:, min(i, x.shape[1] - 1)], theta_AW).reshape(-1)))
             norms[i] = np.sqrt(abs(theta @ self._R[np.ix_(idx, idx)] @ theta))
         return norms if self._columns else norms[0]
+    
+    def _minimizer(self, mu: Mu) -> Vector:
+        # with K = I_N (x) theta_AW, the coefficients of the basis terms are -K x, so the normal equations read K^T R_AA K x = K^T R_Ag theta_g
+        theta_g = np.array([theta(mu) for theta in self._g.theta]).reshape(-1)
+        p = self._columns or 1
+        Qg = self._Qg * p
+        K = np.kron(np.eye(self._basis_size), self._theta_AW(mu)[:, None])
+        G = K.T @ self._R[Qg:, Qg:] @ K
+        b = K.T @ self._R[Qg:, :Qg] @ np.kron(theta_g[:, None], np.eye(p))  # column i of g has the rows q*p + i
+        x = np.linalg.lstsq(G, b, rcond=None)[0]
+        return x if self._columns else x[:, 0]
+    
+    def _theta_AW(self, mu: Mu) -> np.ndarray:
+        r"""
+        Coefficients of :math:`A(\mu) W(\mu) = \sum_{q,r} \theta^A_q(\mu)\, \theta^W_r(\mu)\, A_q W_r`.
+        
+        Args:
+            mu:
+                Parameter value at which to evaluate the coefficients.
+        
+        Returns:
+            :math:`\theta^A(\mu) \otimes \theta^W(\mu)`, or :math:`\theta^A(\mu)` for an empty basis.
+        """
+        theta_A = np.array([theta(mu) for theta in self._A.theta]).reshape(-1)
+        if self._W_theta is None:
+            return theta_A
+        return np.kron(theta_A, np.array([theta(mu) for theta in self._W_theta]).reshape(-1))
 
 
 def _hstack(left: Matrix, right: Matrix) -> Matrix:

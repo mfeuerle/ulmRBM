@@ -142,7 +142,7 @@ class TestResidualOutputEstimator:
 
     @pytest.mark.parametrize("kind", ['stability', 'exact'])
     def test_basis(self, problem, rom, kind, rng):
-        """With a basis W, the bound is the norm of l - B^* W v, also after basis changes."""
+        """With a basis W, the bound is the norm of l - B^* W v, also after basis changes; with v='min', its minimum over v."""
         fom = rom.fom
         dual_error = StabilityDualError(ExactStability(fom)) if kind == 'stability' else ExactDualError(fom)
         W1, W2, Q = rng.standard_normal((problem.n, 2)), rng.standard_normal((problem.n, 1)), rng.standard_normal((3, 3))
@@ -159,6 +159,17 @@ class TestResidualOutputEstimator:
                 z = np.linalg.solve(problem.B_dense(mu).T, g)
                 expected = np.sqrt(z @ problem.MV @ z)
             np.testing.assert_allclose(dual_error(mu, v), expected, rtol=1e-6)
+            z = np.linalg.solve(problem.B_dense(mu).T, problem.l_dense(mu))
+            if kind == 'stability':  # min_v ||B^T (z - W v)||_{U'} / beta
+                BW, Bz = problem.B_dense(mu).T @ W, problem.B_dense(mu).T @ z
+                v_min = np.linalg.solve(BW.T @ np.linalg.solve(problem.MU, BW), BW.T @ np.linalg.solve(problem.MU, Bz))
+                e = Bz - BW @ v_min
+                expected_min = np.sqrt(e @ np.linalg.solve(problem.MU, e)) / problem.stability(mu)
+            else:  # min_v ||z - W v||_V
+                e = z - W @ np.linalg.solve(W.T @ problem.MV @ W, W.T @ problem.MV @ z)
+                expected_min = np.sqrt(e @ problem.MV @ e)
+            np.testing.assert_allclose(dual_error(mu, 'min'), expected_min, rtol=1e-6)
+            assert dual_error(mu, 'min') <= dual_error(mu, v)
         dual_error.reset_basis()
         np.testing.assert_allclose(dual_error(TEST_MUS[0], 0), ExactDualError(fom)(TEST_MUS[0], 0) if kind == 'exact' else StabilityDualError(ExactStability(fom))(TEST_MUS[0], 0), rtol=1e-10)
         with pytest.raises(ValueError, match="coefficients"):
@@ -169,7 +180,7 @@ class TestResidualOutputEstimator:
         with pytest.raises(ValueError, match="coefficients"):
             dual_error(TEST_MUS[0], np.ones(3))   # W is empty
         with pytest.raises(ValueError, match="Invalid value"):
-            dual_error(TEST_MUS[0], 'min')
+            dual_error(TEST_MUS[0], 'max')
         with pytest.raises(TypeError):
             dual_error(TEST_MUS[0])   # v is mandatory
         other = self.make_fom(problem)
