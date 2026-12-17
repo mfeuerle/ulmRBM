@@ -20,6 +20,13 @@ from ulmRBM.core import Mu, Vector, TrivialParametric
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
 
+def _same_coefficient_functions(theta: list, other: list) -> bool:
+    r"""Whether the coefficient functions ``theta`` and ``other`` of two affine expressions are the same, i.e. the same objects or equal constants, in the same order."""
+    return len(theta) == len(other) and all(
+        a is b or (isinstance(a, TrivialParametric) and isinstance(b, TrivialParametric) and a.data == b.data)
+        for a, b in zip(theta, other))
+
+
 def _append_columns(basis: Vector | AffineLinear[Mu, Vector] | None, columns: Vector | AffineLinear[Mu, Vector]) -> Vector | AffineLinear[Mu, Vector]:
     r"""
     The basis ``basis`` (``None`` if empty) with the columns ``columns`` appended.
@@ -31,9 +38,7 @@ def _append_columns(basis: Vector | AffineLinear[Mu, Vector] | None, columns: Ve
     if not (isinstance(basis, AffineLinear) or isinstance(columns, AffineLinear)):
         return np.hstack([basis, columns])
     basis, columns = wrap_affinelinear(basis), wrap_affinelinear(columns)
-    if len(basis.theta) != len(columns.theta) or not all(
-            a is b or (isinstance(a, TrivialParametric) and isinstance(b, TrivialParametric) and a.data == b.data)
-            for a, b in zip(basis.theta, columns.theta)):
+    if not _same_coefficient_functions(basis.theta, columns.theta):
         raise ValueError("The new columns have other affine coefficient functions than the basis.")
     return AffineLinear(basis.theta, [np.hstack([b, c]) for b, c in zip(basis.data, columns.data)])
 

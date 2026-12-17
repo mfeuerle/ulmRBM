@@ -17,7 +17,7 @@ from ulmRBM.core import NO_MU, Matrix, Mu, Vector
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.products import InnerProduct
 
-from .._following import _BasisFollower
+from .._following import _BasisFollower, _append_columns, _same_coefficient_functions
 
 if TYPE_CHECKING:
     from ulmRBM.fom import StationaryTimeSteppingGalerkinFOM
@@ -28,9 +28,9 @@ class _NormEvaluator(_BasisFollower[Mu]):
     Base class for evaluating norms of affine expressions
     
     .. math::
-        \|g(\mu) - A(\mu) W x\|,
+        \|g(\mu) - A(\mu) W(\mu) x\|,
     
-    with :math:`g` and :math:`A` affine in :math:`\mu`, a basis :math:`W` and coefficients :math:`x`, e.g. the dual norm :math:`\|f(\mu) - B(\mu) U_N u_N\|_{V'}` of the residual of a `ROM`.
+    with :math:`g`, :math:`A` and the basis :math:`W` affine in :math:`\mu` (a constant basis is the case of one constant term) and coefficients :math:`x`, e.g. the dual norm :math:`\|f(\mu) - B(\mu) U_N u_N\|_{V'}` of the residual of a `ROM`.
     
     If :math:`g(\mu)` has :math:`p` columns (e.g. several outputs), the norm is evaluated for each column, with the corresponding column of :math:`x`.
     
@@ -59,7 +59,7 @@ class _NormEvaluator(_BasisFollower[Mu]):
         super().__init__()
     
     def __call__(self, mu: Mu, x: Vector | None = None) -> float:
-        r"""Evaluate :math:`\|g(\mu) - A(\mu) W x\|`, or :math:`\|g(\mu)\|` if ``x`` is ``None``. A float if :math:`g(\mu)` is a vector, an array of the norms of all columns otherwise."""
+        r"""Evaluate :math:`\|g(\mu) - A(\mu) W(\mu) x\|`, or :math:`\|g(\mu)\|` if ``x`` is ``None``. A float if :math:`g(\mu)` is a vector, an array of the norms of all columns otherwise."""
         self.assemble()
         return self._norm(mu, x)
     
@@ -75,11 +75,11 @@ class _FullNormEvaluator(_NormEvaluator[Mu]):
     online_efficient = False
     
     def _reset_basis(self):
-        self._W: Vector | None = None
-        r"""The basis :math:`W`, ``None`` if empty."""
+        self._W: AffineLinear[Mu, Vector] | None = None
+        r"""The basis :math:`W(\mu)`, ``None`` if empty."""
     
-    def _add_basis(self, basis: Vector):
-        self._W = basis if self._W is None else np.hstack([self._W, basis])
+    def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
+        self._W = wrap_affinelinear(_append_columns(self._W, basis))
     
     def _rotate_basis(self, rotation: np.ndarray):
         self._W = self._W @ rotation
@@ -87,7 +87,7 @@ class _FullNormEvaluator(_NormEvaluator[Mu]):
     def _norm(self, mu: Mu, x: Vector | None) -> float:
         r = self._g(mu)
         if x is not None:
-            r = r - self._A(mu) @ (self._W @ x)
+            r = r - self._A(mu) @ (self._W(mu) @ x)
         return self._ip.norm(mu, r)
 
 
@@ -97,13 +97,16 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
     online_efficient = True
     
     _c: Vector
-    r"""Affine terms :math:`g_q` and :math:`A_q w_j`, as columns."""
+    r"""Affine terms :math:`g_q` and :math:`A_q w_{j,r}` of :math:`W(\mu) = \sum_r \theta^W_r(\mu) W_r`, as columns: for each column :math:`j` of the basis, the terms ordered by :math:`(q, r)`."""
     
     _r: Vector
     r"""Riesz representatives of the columns of :attr:`_c`."""
     
     _R: np.ndarray
     r"""Gram matrix of the affine terms."""
+    
+    _W_theta: list | None
+    r"""Coefficient functions :math:`\theta^W_r` of the basis, ``None`` if the basis is empty."""
     
     def __init__(self, ip: InnerProduct[Mu], g: AffineLinear[Mu, Vector], A: AffineLinear[Mu, Matrix]):
         if ip.is_parametric:
@@ -122,11 +125,18 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
         self._r = self._ip.riesz(NO_MU, self._c)
         R = self._c.T @ self._r
         self._R = 0.5 * (R + R.T)
+        self._W_theta = None
     
-    def _add_basis(self, basis: Vector):
-        c_new = np.empty((self._c.shape[0], basis.shape[1], self._QA))
-        for q, (_, Aq_basis) in enumerate(self._A @ basis):
-            c_new[:,:,q] = Aq_basis
+    def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
+        basis = wrap_affinelinear(basis)
+        if self._W_theta is None:
+            self._W_theta = basis.theta
+        elif not _same_coefficient_functions(self._W_theta, basis.theta):
+            raise ValueError("The new columns have other affine coefficient functions than the basis.")
+        AW = self._A @ basis  # terms A_q W_r, ordered by (q, r)
+        c_new = np.empty((self._c.shape[0], basis.shape[1], len(AW)))
+        for t, (_, AW_t) in enumerate(AW):
+            c_new[:,:,t] = AW_t
         c_new = c_new.reshape((c_new.shape[0], -1))
         r_new = self._ip.riesz(NO_MU, c_new)
         
@@ -140,7 +150,7 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
                             [R_old_new.T, R_new_new]])
     
     def _rotate_basis(self, rotation: np.ndarray):
-        rotation = np.kron(rotation, np.eye(self._QA))
+        rotation = np.kron(rotation, np.eye(self._QA * (1 if self._W_theta is None else len(self._W_theta))))
         Qg = self._Qg * (self._columns or 1)
         self._c[:,Qg:] = self._c[:,Qg:] @ rotation
         self._r[:,Qg:] = self._r[:,Qg:] @ rotation
@@ -151,7 +161,9 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
         theta_g = np.array([theta(mu) for theta in self._g.theta]).reshape(-1)
         p = self._columns or 1
         if x is not None:
-            theta_A = np.array([theta(mu) for theta in self._A.theta]).reshape(-1)
+            theta_AW = np.array([theta(mu) for theta in self._A.theta]).reshape(-1)
+            if self._W_theta is not None:
+                theta_AW = np.kron(theta_AW, np.array([theta(mu) for theta in self._W_theta]).reshape(-1))
             x = np.reshape(x, (len(x), -1))
         norms = np.empty(p)
         for i in range(p):
@@ -159,7 +171,7 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
             theta = theta_g
             if x is not None:
                 idx = np.concatenate((idx, np.arange(self._Qg * p, self._R.shape[0])))
-                theta = np.concatenate((theta_g, np.outer(-x[:, min(i, x.shape[1] - 1)], theta_A).reshape(-1)))
+                theta = np.concatenate((theta_g, np.outer(-x[:, min(i, x.shape[1] - 1)], theta_AW).reshape(-1)))
             norms[i] = np.sqrt(abs(theta @ self._R[np.ix_(idx, idx)] @ theta))
         return norms if self._columns else norms[0]
 

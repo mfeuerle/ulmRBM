@@ -58,6 +58,34 @@ class TestNormEvaluator:
                     np.testing.assert_allclose(norm(mu, x), exact(mu, W, x), rtol=1e-6)
                     np.testing.assert_allclose(norm(mu), exact(mu), rtol=1e-6)
 
+    def test_affine_basis(self, setup, rng):
+        r"""The norm is correct for a basis :math:`W(\mu) = \mu_0 W_1 + W_2` affine in :math:`\mu`, after adding and rotating columns."""
+        norm, exact, n = setup
+        theta = lambda mu: mu[0]
+        W1, W2 = np.zeros((n, 0)), np.zeros((n, 0))
+        for change, N in [('add', 2), ('rotate', 2), ('add', 1)]:
+            if change == 'add':
+                new1, new2 = rng.standard_normal((n, N)), rng.standard_normal((n, N))
+                norm.add_basis(AffineLinear([theta, 1.0], [new1, new2]))
+                W1, W2 = np.hstack([W1, new1]), np.hstack([W2, new2])
+            else:
+                Q = rng.standard_normal((N, N))
+                norm.rotate_basis(Q)
+                W1, W2 = W1 @ Q, W2 @ Q
+        for mu in TEST_MUS:
+            x = rng.standard_normal(W1.shape[1])
+            np.testing.assert_allclose(norm(mu, x), exact(mu, mu[0] * W1 + W2, x), rtol=1e-6)
+            np.testing.assert_allclose(norm(mu), exact(mu), rtol=1e-6)
+
+    def test_affine_basis_needs_same_coefficient_functions(self, setup, rng):
+        """Columns with other coefficient functions than the basis cannot be added."""
+        norm, _, n = setup
+        norm.add_basis(AffineLinear([lambda mu: mu[0]], [rng.standard_normal((n, 1))]))
+        norm(TEST_MUS[0], np.ones(1))
+        norm.add_basis(AffineLinear([lambda mu: mu[0]], [rng.standard_normal((n, 1))]))
+        with pytest.raises(ValueError, match="other affine coefficient functions"):
+            norm(TEST_MUS[0], np.ones(2))
+
     def test_computes_only_when_needed(self, setup, rng, monkeypatch):
         """Basis changes are merged and computed once, by the first evaluation or by ``assemble``."""
         norm, _, n = setup

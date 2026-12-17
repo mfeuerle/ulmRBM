@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ulmRBM.core import Mu, Vector
+from ulmRBM.affine import AffineLinear
 from ulmRBM.products import OperatorInnerProduct
 
 from .._following import _BasisFollower
@@ -118,7 +119,7 @@ class StabilityDualError(DualErrorEstimator[Mu]):
     def _reset_basis(self):
         self._norm.reset_basis()
     
-    def _add_basis(self, basis: Vector):
+    def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
         self._norm.add_basis(basis)
     
     def _rotate_basis(self, rotation: np.ndarray):
@@ -151,7 +152,7 @@ class ExactDualError(DualErrorEstimator[Mu]):
     def _reset_basis(self):
         self._norm.reset_basis()
     
-    def _add_basis(self, basis: Vector):
+    def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
         self._norm.add_basis(basis)
     
     def _rotate_basis(self, rotation: np.ndarray):
