@@ -47,38 +47,38 @@ def greedy_rbm(
     """
     Construct a reduced basis model using a greedy algorithm.
 
-    Args:
-        rom: 
-            The reduced order model to enrich.
-        mu_train: 
-            Training set of parameter values.
-        N: 
-            Maximum number of iterations / of basis vectors to add (not maximum size of the reduced model, which is  ``rom.shape[1] + N``).
-        tol: 
-            Error tolerance for stopping criterion.
-        strong: 
-            If True, use the true error (and thus compute the fom solutions for all parameters) (strong greedy). If False, use the online-efficient error bound (weak greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``strong[i]`` should be the fom solution for ``mu_train[i]``.
-        use_output:
-            Use output error (estimate) instead of state error (estimate).
-        ortho: 
-            If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
-        enrich_state:
-            Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
-        enrich_output:
-            Whether to enrich the output estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. Estimators of constants shared with the state estimator are enriched only once.
-        display:
-            Whether to print information during the greedy procedure.
-        callback: 
-            Optional callback function invoked after each enrichment with signature ``(rom, mu, u_mu)``, where ``rom`` is the reduced model after enrichment, ``mu`` the parameter value of the last enrichment, and ``u_mu`` the corresponding FOM solution.
+    Parameters
+    ----------
+    rom
+        The reduced order model to enrich.
+    mu_train
+        Training set of parameter values.
+    N
+        Maximum number of iterations / of basis vectors to add (not maximum size of the reduced model, which is  ``rom.shape[1] + N``).
+    tol
+        Error tolerance for stopping criterion.
+    strong
+        If True, use the true error (and thus compute the fom solutions for all parameters) (strong greedy). If False, use the online-efficient error bound (weak greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``strong[i]`` should be the fom solution for ``mu_train[i]``.
+    use_output
+        Use output error (estimate) instead of state error (estimate).
+    ortho
+        If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product.
+    enrich_state
+        Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
+    enrich_output
+        Whether to enrich the output estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. Estimators of constants shared with the state estimator are enriched only once.
+    display
+        Whether to print information during the greedy procedure.
+    callback
+        Optional, callback function invoked after each enrichment with signature ``(rom, mu, u_mu)``, where ``rom`` is the reduced model after enrichment, ``mu`` the parameter value of the last enrichment, and ``u_mu`` the corresponding FOM solution.
 
     Returns
-    ---------
-    flag:
-        0 if tolerance reached, 1 if N reached, 2 if training set exhausted.
-    err:
-        ``err[i]`` is the maximum error over the training set at iteration ``i``. Note that the last entry might be ``np.nan``, if the error of the last iteration was not computed (e.g. if ``N`` is reached).
-    idx: 
-        Array of selected parameter indices, i.e. ``mu_train[idx]`` gives the selected parameter values.
+    -------
+    Tuple ``(flag, err, idx)`` with
+    
+    - ``flag``: 0 if tolerance reached, 1 if N reached, 2 if training set exhausted,
+    - ``err``: ``err[i]`` is the maximum error over the training set at iteration ``i``. Note that the last entry might be ``np.nan``, if the error of the last iteration was not computed (e.g. if ``N`` is reached),
+    - ``idx``: Array of selected parameter indices, i.e. ``mu_train[idx]`` gives the selected parameter values.
     """
     
     ########################
@@ -222,30 +222,30 @@ def pod_rbm(
     """
     Construct a reduced basis model using the proper orthogonal decomposition (POD).
 
-    Args:
-        rom: 
-            The reduced order model to enrich.
-        mu_train: 
-            Training set of parameter values.
-        N: 
-            Maximum number of basis vectors to add (not maximum size of the reduced model, which is  ``rom.shape[1] + N``).
-        tol: 
-            Error tolerance for stopping criterion.
-        snapshots:
-            If True, interpret the entries of ``mu_train`` as snapshots, i.e. a list of FOM solutions, rather than parameter values for which to compute solutions.
-        U:
-            Inner product to use for correlation matrix in the POD. If None, use ``rom.fom.U`` if it is parameter-independent, otherwise use the Euclidean inner product.
-        display:
-            Whether to print information.
+    Parameters
+    ----------
+    rom
+        The reduced order model to enrich.
+    mu_train
+        Training set of parameter values.
+    N
+        Maximum number of basis vectors to add (not maximum size of the reduced model, which is  ``rom.shape[1] + N``).
+    tol
+        Error tolerance for stopping criterion.
+    snapshots
+        If True, interpret the entries of ``mu_train`` as snapshots, i.e. a list of FOM solutions, rather than parameter values for which to compute solutions.
+    U
+        Optional, inner product to use for correlation matrix in the POD. If None, use ``rom.fom.U`` if it is parameter-independent, otherwise use the Euclidean inner product.
+    display
+        Whether to print information.
 
     Returns
-    ---------
-    flag:
-        0 if tolerance reached, 1 if N reached (or the tolerance can not be reached, e.g. for ``tol <= 0``).
-    err:
-        ``err[i-1]`` is the average error over the training set of the POD-ROM using ``i`` basis vectors, with i ranging from 1 to the number of basis vectors added.
-    err_full:
-        Same as ``err``, but ranging from 1 to ``len(mu_train)``, i.e. the error of the POD-ROM, if more basis vectors would be used.
+    -------
+    Tuple ``(flag, err, err_full)`` with
+    
+    - ``flag``: 0 if tolerance reached, 1 if N reached (or the tolerance can not be reached, e.g. for ``tol <= 0``),
+    - ``err``: ``err[i-1]`` is the average error over the training set of the POD-ROM using ``i`` basis vectors, with i ranging from 1 to the number of basis vectors added,
+    - ``err_full``: Same as ``err``, but ranging from 1 to ``len(mu_train)``, i.e. the error of the POD-ROM, if more basis vectors would be used.
     """
     
     ########################
@@ -324,40 +324,40 @@ def pod_greedy_rbm(
 ) -> tuple[int, np.ndarray, np.ndarray]:
     r"""Construct a reduced basis model for time-stepping problems using a POD-greedy algorithm.
     
-    Args:
-        rom: 
-            The reduced order model to enrich.
-        mu_train: 
-            Training set of parameter values.
-        N: 
-            Maximum number of basis vectors to add (not maximum size of the reduced model, which is  ``rom.n + N``).
-        tol: 
-            Error tolerance for stopping criterion.
-        Npod: 
-            The number of POD modes added in each iteration.
-        strong: 
-            If True, use the true error (and thus compute the fom solutions for all parameters) (strong POD-greedy). If False, use the online-efficient error bound (weak POD-greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``strong[i]`` should be the fom solution for ``mu_train[i]``.
-        ortho: 
-            If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `StationaryTimeSteppingGalerkinROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
-        enrich_state:
-            Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `StationaryTimeSteppingGalerkinROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
-        W:
-            Inner product used for the POD. If None, uses ``rom.fom.W`` if it is parameter-independent, otherwise the Euclidean inner product.
-        display:
-            Whether to print information during the greedy procedure.
-        eig:
-            The method for solving the eigenvalue problem in the POD. Can be either ``'direct'`` for a direct solver, or ``'iterative'`` for an iterative solver. As ``Npod`` is usually small, the iterative solver can be more efficient, especially for large full-order models.
-        callback: 
-            Optional callback function invoked after each enrichment with signature ``(rom, mu, u_mu)``, where ``rom`` is the reduced model after enrichment, ``mu`` the parameter value of the last enrichment, and ``u_mu`` the corresponding FOM solution.
+    Parameters
+    ----------
+    rom
+        The reduced order model to enrich.
+    mu_train
+        Training set of parameter values.
+    N
+        Maximum number of basis vectors to add (not maximum size of the reduced model, which is  ``rom.n + N``).
+    tol
+        Error tolerance for stopping criterion.
+    Npod
+        The number of POD modes added in each iteration.
+    strong
+        If True, use the true error (and thus compute the fom solutions for all parameters) (strong POD-greedy). If False, use the online-efficient error bound (weak POD-greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``strong[i]`` should be the fom solution for ``mu_train[i]``.
+    ortho
+        If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `StationaryTimeSteppingGalerkinROM.orthonormalize`, to orthonormalize the basis with respect to that product.
+    enrich_state
+        Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `StationaryTimeSteppingGalerkinROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
+    W
+        Optional, inner product used for the POD. If None, uses ``rom.fom.W`` if it is parameter-independent, otherwise the Euclidean inner product.
+    display
+        Whether to print information during the greedy procedure.
+    eig
+        The method for solving the eigenvalue problem in the POD. Can be either ``'direct'`` for a direct solver, or ``'iterative'`` for an iterative solver. As ``Npod`` is usually small, the iterative solver can be more efficient, especially for large full-order models.
+    callback
+        Optional, callback function invoked after each enrichment with signature ``(rom, mu, u_mu)``, where ``rom`` is the reduced model after enrichment, ``mu`` the parameter value of the last enrichment, and ``u_mu`` the corresponding FOM solution.
 
     Returns
-    ---------
-    flag:
-        0 if tolerance reached, 1 if N reached.
-    err:
-        ``err[i]`` is the maximum error over the training set and time points at iteration ``i``. Note that the last entry might be ``np.nan``, if the error of the last iteration was not computed (e.g. if ``N`` is reached).
-    idx: 
-        Array of selected parameter indices, i.e. ``mu_train[idx]`` gives the selected parameter values.
+    -------
+    Tuple ``(flag, err, idx)`` with
+    
+    - ``flag``: 0 if tolerance reached, 1 if N reached,
+    - ``err``: ``err[i]`` is the maximum error over the training set and time points at iteration ``i``. Note that the last entry might be ``np.nan``, if the error of the last iteration was not computed (e.g. if ``N`` is reached),
+    - ``idx``: Array of selected parameter indices, i.e. ``mu_train[idx]`` gives the selected parameter values.
     """
     
     ########################
@@ -515,38 +515,38 @@ def primaldual_greedy_rbm(
     
     In each iteration, both the primal and the dual reduced model (``rom.dual``) are enriched. The algorithm stops if the (estimated) output error is below the tolerance.
 
-    Args:
-        rom: 
-            The primal-dual reduced order model to enrich, e.g. `PrimalDualROM` or `PrimalDualGalerkinROM`.
-        mu_train: 
-            Training set of parameter values.
-        N: 
-            Maximum number of iterations / of basis vectors to add (not maximum size of the reduced model, which is  ``rom.shape[1] + N``).
-        tol: 
-            Error tolerance of the output error for stopping criterion.
-        strong: 
-            If True, use the true error (and thus compute the primal and dual fom solutions for all parameters) (strong greedy). If False, use the online-efficient error bound (weak greedy). Alternatively, provide a tuple ``(u_fom, z_fom)`` of primal and dual fom solutions to perform a strong greedy, in this case ``u_fom[i]`` and ``z_fom[i]`` should be the primal and dual fom solution for ``mu_train[i]``. If ``z_fom`` is ``None``, the dual solutions are computed.
-        ortho: 
-            If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product. Default is True.
-        enrich_state:
-            Whether to enrich the state estimators of the primal and dual model in each iteration with their selected parameters, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
-        enrich_output:
-            Whether to enrich the output estimator in each iteration with the parameter selected for the primal model, see `ROM.enrich_estimators`. Estimators of constants shared with the state estimators are enriched only once.
-        mu_select_mode:
-            Mode for parameter selection in the greedy. 0 if parameters are to be chosen based on respective state error. 1 if primal and dual parameters are to be chosen based on output error.
-        display:
-            Whether to print information during the greedy procedure.
-        callback: 
-            Optional callback function invoked after each enrichment with signature ``(rom, mu, u_mu)``, where ``rom`` is the reduced model after enrichment, ``mu`` the parameter value of the last enrichment, and ``u_mu`` the corresponding FOM solution.
+    Parameters
+    ----------
+    rom
+        The primal-dual reduced order model to enrich, e.g. `PrimalDualROM` or `PrimalDualGalerkinROM`.
+    mu_train
+        Training set of parameter values.
+    N
+        Maximum number of iterations / of basis vectors to add (not maximum size of the reduced model, which is  ``rom.shape[1] + N``).
+    tol
+        Error tolerance of the output error for stopping criterion.
+    strong
+        If True, use the true error (and thus compute the primal and dual fom solutions for all parameters) (strong greedy). If False, use the online-efficient error bound (weak greedy). Alternatively, provide a tuple ``(u_fom, z_fom)`` of primal and dual fom solutions to perform a strong greedy, in this case ``u_fom[i]`` and ``z_fom[i]`` should be the primal and dual fom solution for ``mu_train[i]``. If ``z_fom`` is ``None``, the dual solutions are computed.
+    ortho
+        If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product.
+    enrich_state
+        Whether to enrich the state estimators of the primal and dual model in each iteration with their selected parameters, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
+    enrich_output
+        Whether to enrich the output estimator in each iteration with the parameter selected for the primal model, see `ROM.enrich_estimators`. Estimators of constants shared with the state estimators are enriched only once.
+    mu_select_mode
+        Mode for parameter selection in the greedy. 0 if parameters are to be chosen based on respective state error. 1 if primal and dual parameters are to be chosen based on output error.
+    display
+        Whether to print information during the greedy procedure.
+    callback
+        Optional, callback function invoked after each enrichment with signature ``(rom, mu, u_mu)``, where ``rom`` is the reduced model after enrichment, ``mu`` the parameter value of the last enrichment, and ``u_mu`` the corresponding FOM solution.
 
     Returns
-    ---------
-    flag:
-        0 if tolerance reached, 1 if N reached, 2 if training set exhausted.
-    err:
-        List ``[err_output, err_primal, err_dual]`` of arrays, where e.g. ``err_output[i]`` is the maximum output error over the training set at iteration ``i``. Note that the last entry of ``err_output`` might be ``np.nan``, if the error of the last iteration was not computed (e.g. if ``N`` is reached).
-    idx: 
-        Array of parameter indices with the maximum output error in each iteration, i.e. ``mu_train[idx]`` gives the corresponding parameter values.
+    -------
+    Tuple ``(flag, err, idx)`` with
+    
+    - ``flag``: 0 if tolerance reached, 1 if N reached, 2 if training set exhausted,
+    - ``err``: List ``[err_output, err_primal, err_dual]`` of arrays, where e.g. ``err_output[i]`` is the maximum output error over the training set at iteration ``i``. Note that the last entry of ``err_output`` might be ``np.nan``, if the error of the last iteration was not computed (e.g. if ``N`` is reached),
+    - ``idx``: Array of parameter indices with the maximum output error in each iteration, i.e. ``mu_train[idx]`` gives the corresponding parameter values.
     """
     
     ########################
