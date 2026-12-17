@@ -11,7 +11,7 @@ __all__ = [
 ]
 
 from collections.abc import Callable
-from typing import Generic, NamedTuple
+from typing import Generic, NamedTuple, override
 from warnings import warn
 
 import numpy as np
@@ -276,6 +276,7 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
     _symmetric: bool = False
     
     @property
+    @override
     def V(self) -> InnerProduct[Mu]:
         return self.U
     @V.setter
@@ -334,12 +335,14 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
         r"""Keyword arguments to create a Galerkin operator with the same flags (e.g. for :math:`B(\mu)^T`)."""
         return dict(coercive=self.coercive, symmetric=self.symmetric)
     
+    @override
     def _constant(self, mu: Mu, eigenvector: bool, constant: str, method, eigsh_options: dict, largest: bool):
         result = super()._constant(mu, eigenvector, constant, method, eigsh_options, largest)
         if self.coercive and constant == 'stability' and (result[0] if eigenvector else result) <= 0:
             warn("Operator is flagged as coercive, but its coercivity constant is not positive.", UserWarning)
         return result
     
+    @override
     def _get_eigenvalue_problem(self, mu: Mu, constant: str) -> _EigenProblem:
         r"""
         Eigenvalue problem defining ``constant``, depending on the flags:

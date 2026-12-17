@@ -9,6 +9,7 @@ __all__ = [
 ]
 
 from collections.abc import Callable
+from typing import override
 
 import numpy as np
 
@@ -45,6 +46,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
     _need_assemble: bool = True
      
     @property
+    @override
     def LI(self) -> ParametricGalerkinOperator[Mu, Matrix]:
         self.assemble()
         return self._LI
@@ -56,6 +58,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
             self._LI = None
         
     @property
+    @override
     def LE(self) -> ParametricGalerkinOperator[Mu, Matrix]:
         self.assemble()
         return self._LE
@@ -67,6 +70,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
             self._LE = None
         
     @property
+    @override
     def b(self) -> np.ndarray[AffineLinear[Mu, Vector]]:
         self.assemble()
         return self._b
@@ -75,6 +79,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         self._b = value
         
     @property
+    @override
     def u0(self) -> AffineLinear[Mu, Vector]:
         self.assemble()
         return self._u0
@@ -83,6 +88,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         self._u0 = value
         
     @property
+    @override
     def l(self) -> AffineLinear[Mu, Vector] | None:
         self.assemble()
         return self._l
@@ -94,10 +100,12 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
     def W_basis(self) -> Vector:
         return self._followed_basis(BasisKey.TRIAL)
     
+    @override
     def _basis_changed(self, key: BasisKey):
         self.W = None if self.W_basis is None else self.fom.W.restrict(self.W_basis)
         self._need_assemble = True
     
+    @override
     def _make_residual(self) -> _TimeSteppingResidual[Mu]:
         r"""Evaluator of the residuals of the time steps and of the error of the initial value, online-efficient unless the inner product of :math:`W` is parameter-dependent."""
         if self.fom.W.is_parametric:
@@ -106,6 +114,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         
     
     @property
+    @override
     def n(self):
         return 0 if self.W_basis is None else self.W_basis.shape[1]
 

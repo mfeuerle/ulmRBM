@@ -9,7 +9,7 @@ __all__ = [
 
 from abc import abstractmethod
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import numpy as np
 
@@ -128,12 +128,15 @@ class _GalerkinTrialTestBasis(_TrialTestBasis[Mu]):
     The map :math:`T(\mu)` is the identity. The test basis is not stored on its own: `_followed_basis` returns the trial basis for it, and `_update_basis` skips it. Followers of the test basis are informed of all changes nonetheless.
     """
     
+    @override
     def _trial2test(self, basis: Vector) -> Vector:
         return basis
     
+    @override
     def _followed_basis(self, key: BasisKey) -> Vector | None:
         return super()._followed_basis(BasisKey.TRIAL)  # the test basis is the trial basis
     
+    @override
     def _update_basis(self, key: BasisKey, change: Callable[[Vector | None], Vector | None]):
         if key == BasisKey.TRIAL: super()._update_basis(key, change)
         # the test basis is the trial basis, so it should not be updated to avoid double updates

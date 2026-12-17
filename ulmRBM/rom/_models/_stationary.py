@@ -12,6 +12,7 @@ __all__ = [
 ]
 
 from collections.abc import Callable
+from typing import override
 
 import numpy as np
 
@@ -92,16 +93,19 @@ class ROM(FOM[Mu], _TrialTestBasis[Mu], _ResidualProvider[Mu]):
     r"""Flag to indicate whether the reduced output functional needs to be reassembled."""
     
     @property
+    @override
     def B(self) -> AffineLinear[Mu, Matrix]:
         self._assemble_B()
         return self._B
         
     @property
+    @override
     def f(self) -> AffineLinear[Mu, Vector]:
         self._assemble_f()
         return self._f
         
     @property
+    @override
     def l(self) -> AffineLinear[Mu, Matrix] | None:
         self._assemble_l()
         return self._l
@@ -116,6 +120,7 @@ class ROM(FOM[Mu], _TrialTestBasis[Mu], _ResidualProvider[Mu]):
         return None if basis is None else wrap_affinelinear(basis)
     
     @property
+    @override
     def shape(self):
         return (0 if self.V_basis is None else self.V_basis.shape[1],
                 0 if self.U_basis is None else self.U_basis.shape[1],
@@ -155,12 +160,14 @@ class ROM(FOM[Mu], _TrialTestBasis[Mu], _ResidualProvider[Mu]):
         self._output = _connect_estimator(self, output, 'output', OutputEstimator)
         
     
+    @override
     def _make_residual(self) -> _NormEvaluator[Mu]:
         if self.fom.V.is_parametric:
             OnlineEfficiencyWarning.issue("The residual of the reduced-order model", "the test space inner product is parameter-dependent, so it is evaluated in the full dimension")
             return _FullNormEvaluator(self.fom.V.dual, self.fom.f, self.fom.B)
         return _AffineNormEvaluator(self.fom.V.dual, self.fom.f, self.fom.B)
     
+    @override
     def _trial2test(self, basis: Vector) -> Vector | AffineLinear[Mu, Vector]:
         if self._trial2test_operator is not None:
             test = self._trial2test_operator(basis)
@@ -170,6 +177,7 @@ class ROM(FOM[Mu], _TrialTestBasis[Mu], _ResidualProvider[Mu]):
             test = self.fom.supremizer(basis)
         return test
         
+    @override
     def _basis_changed(self, key: BasisKey):
         match key:
             case BasisKey.TRIAL:
@@ -374,10 +382,12 @@ class GalerkinROM(GalerkinFOM[Mu], _GalerkinTrialTestBasis[Mu], ROM[Mu]):
     """
     
     @property
+    @override
     def coercive(self) -> bool:
         return self.fom.coercive
     
     @property
+    @override
     def symmetric(self) -> bool:
         return self.fom.symmetric
     
@@ -462,11 +472,13 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         self._state = _connect_estimator(self, state, 'state', StateEstimator)
         self._output = _connect_estimator(self, output, 'output', PrimalDualOutputEstimator)
                 
+    @override
     def _mark_for_assembly(self):
         super()._mark_for_assembly()
         self._need_assemble_B_mixed = True
         self.dual._need_assemble_B_mixed = True
         
+    @override
     def assemble(self):
         super().assemble()
         super(PrimalDualROM, self.dual).assemble()
@@ -484,6 +496,7 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
                 self._B_mixed_private = None
                 self.dual._B_mixed_private = None
 
+    @override
     def output(self: PrimalDualROM[Mu], mu: Mu, u: Vector | None = None, z: Vector | None = None) -> Vector:
         r"""
         Primal-dual output :math:`s_N(\mu) = l(\mu)^T U_N u_N(\mu) - r(\mu)^T Z_N z_N(\mu)`, see `PrimalDualROM`.
@@ -506,6 +519,7 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
         return (self.l(mu).T @ u # Classical primal output
                 + super(PrimalDualROM, self.dual).output(mu, z) + z.T @ self._B_mixed(mu) @ u) # Primal dual correction (primal residual evaluated at dual solution)
     
+    @override
     def output_error_bound(self: PrimalDualROM[Mu], mu: Mu, u: Vector = None, z: Vector = None,
                            aub: bool = True, rub: bool = False, alb: bool = False, rlb: bool = False) -> float | np.ndarray | dict:
         r"""
