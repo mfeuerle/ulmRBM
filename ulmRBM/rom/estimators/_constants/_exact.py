@@ -27,9 +27,11 @@ class _ExactEstimator(TwoSidedConstantEstimator[Mu]):
     
     def __init__(self, B: ParametricOperator[Mu]):
         r"""
-        Args:
-            B:
-                Operator for which to estimate the constant.
+
+        Parameters
+        ----------
+        B
+            Operator for which to estimate the constant.
         """
         super().__init__(B)
         method = getattr(B, f'_{self._constant}_method')
@@ -51,9 +53,10 @@ class ExactStability(_ExactEstimator[Mu], StabilityEstimator[Mu]):
     r"""
     Uses the exact stability constant.
     
-    The stability constat estimator :math:`\hat\sigma(\mu)` is given by the exact stability constant of the full-order model.
+    The stability constant estimator :math:`\hat\sigma(\mu)` is given by the exact stability constant of the full-order model.
     
-    The estimator is online-efficient if the exact stability constant of the `ParametricOperator` can be evaluated fast via custom functions (e.g. if the constants are known analytically).
+    .. note::
+        The estimator is online-efficient if the exact stability constant of the `ParametricOperator` can be evaluated fast via custom functions (e.g. if the constants are known analytically).
     """
     
     _constant = 'stability'
@@ -65,9 +68,10 @@ class ExactContinuity(_ExactEstimator[Mu], ContinuityEstimator[Mu]):
     r"""
     Uses the exact continuity constant.
     
-    The continuity constat estimator :math:`\hat\sigma(\mu)` is given by the exact continuity constant of the full-order model.
+    The continuity constant estimator :math:`\hat\sigma(\mu)` is given by the exact continuity constant of the full-order model.
     
-    The estimator is online-efficient if the exact continuity constant of the `ParametricOperator` can be evaluated fast via custom functions (e.g. if the constants are known analytically).
+    .. note::
+        The estimator is online-efficient if the exact continuity constant of the `ParametricOperator` can be evaluated fast via custom functions (e.g. if the constants are known analytically).
     """
     
     _constant = 'continuity'

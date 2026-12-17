@@ -71,13 +71,14 @@ class _Model(ParametricOperator[Mu]):
         
         Call this constructor only from child classes that also call the constructor of `ParametricOperator` prior to this constructor.
         
-        Args:
-            f:
-                Affine decomposition of the right-hand side.
-            l:
-                Optional affine decomposition of the output(s) of interest functional.
-            solver:
-                Solver for the linear system. Defaults to `IterativeSolver`.
+        Parameters
+        ----------
+        f
+            Affine decomposition of the right-hand side.
+        l
+            Optional, affine decomposition of the output(s) of interest functional.
+        solver
+            Optional, solver for the linear system. Defaults to `IterativeSolver`.
         """
         if self.B.shape[0] != f.shape[0]:
             raise ValueError("B and f must have compatible dimensions.")
@@ -94,14 +95,16 @@ class _Model(ParametricOperator[Mu]):
         r"""
         Solve the parametric system :math:`B(\mu) u = f(\mu)` for the given parameter value.
         
-        Args:
-            mu:
-                Parameter value at which to solve the system.
-            u0:
-                Optional initial guess for iterative solvers.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to solve the system.
+        u0
+            Optional, initial guess for iterative solvers.
         
-        Returns:
-            State vector :math:`u(\mu) \in \mathbb{R}^n`.
+        Returns
+        -------
+        State vector :math:`u(\mu) \in \mathbb{R}^n`.
         """
         return self._solver(self.B(mu), self.f(mu), u0)
     
@@ -109,14 +112,16 @@ class _Model(ParametricOperator[Mu]):
         r"""
         Compute the output of interest :math:`s(\mu) = l(\mu)^T u(\mu)` at the given parameter value.
         
-        Args:
-            mu:
-                Parameter value at which to compute the output.
-            u:
-                Optional state vector to use instead of solving for :math:`u(\mu)`. If ``None``, the state is computed via :meth:`solve`.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to compute the output.
+        u
+            Optional, state vector to use instead of solving for :math:`u(\mu)`. If ``None``, the state is computed via :meth:`solve`.
         
-        Returns:
-            Output of interest :math:`s(\mu) \in \mathbb{R}^p`, a scalar for a single output.
+        Returns
+        -------
+        Output of interest :math:`s(\mu) \in \mathbb{R}^p`, a scalar for a single output.
         """
         if self.l is None:
             raise ValueError("No output functional defined for this model.")
@@ -151,23 +156,25 @@ class FOM(_Model[Mu], ParametricOperator[Mu]):
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
                  supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
         r"""
-        Args:
-            B:
-                Affine decomposition of the system matrix.
-            f:
-                Affine decomposition of the right-hand side.
-            U:
-                Inner product on the trial space.
-            V:
-                Inner product on the test space.
-            l:
-                Optional affine decomposition of the output(s) of interest functional.
-            stability, continuity:
-                See `ParametricOperator`.
-            solver:
-                Solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to `IterativeSolver`, or to the solver of ``B`` if ``B`` is a `ParametricOperator`.
-            supremizer:
-                See `ParametricOperator`.
+
+        Parameters
+        ----------
+        B
+            Affine decomposition of the system matrix.
+        f
+            Affine decomposition of the right-hand side.
+        U
+            Optional, inner product on the trial space.
+        V
+            Optional, inner product on the test space.
+        l
+            Optional, affine decomposition of the output(s) of interest functional.
+        stability, continuity
+            Optional, see `ParametricOperator`.
+        solver
+            Optional, solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to `IterativeSolver`, or to the solver of ``B`` if ``B`` is a `ParametricOperator`.
+        supremizer
+            Optional, see `ParametricOperator`.
         """
         
         if isinstance(B, ParametricOperator):
@@ -213,25 +220,27 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None,
                  supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
         r"""
-        Args:
-            B:
-                Affine decomposition of the system matrix.
-            f:
-                Affine decomposition of the right-hand side.
-            U:
-                Inner product on the trial and test space.
-            l:
-                Optional affine decomposition of the output(s) of interest functional.
-            stability, continuity:
-                See `ParametricGalerkinOperator`.
-            coercive:
-                Only for coercive operators: coercivity- instead of inf-sup based constants and error bounds, see `ParametricGalerkinOperator`. Defaults to ``False``, or to the flag of ``B`` if ``B`` is a `ParametricGalerkinOperator`.
-            symmetric:
-                See `ParametricGalerkinOperator`. Default to the values of ``B`` if ``B`` is a `ParametricGalerkinOperator`.
-            solver:
-                Solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to `IterativeSolver`, or to the solver of ``B`` if ``B`` is a `ParametricOperator`.
-            supremizer:
-                See `ParametricGalerkinOperator`.
+
+        Parameters
+        ----------
+        B
+            Affine decomposition of the system matrix.
+        f
+            Affine decomposition of the right-hand side.
+        U
+            Optional, inner product on the trial and test space.
+        l
+            Optional, affine decomposition of the output(s) of interest functional.
+        stability, continuity
+            Optional, see `ParametricGalerkinOperator`.
+        coercive
+            Optional, only for coercive operators: coercivity- instead of inf-sup based constants and error bounds, see `ParametricGalerkinOperator`. Defaults to ``False``, or to the flag of ``B`` if ``B`` is a `ParametricGalerkinOperator`.
+        symmetric
+            Optional, see `ParametricGalerkinOperator`. Default to the values of ``B`` if ``B`` is a `ParametricGalerkinOperator`.
+        solver
+            Optional, solver for the linear system (also used for the stability and continuity constants, see `ParametricOperator`). Defaults to `IterativeSolver`, or to the solver of ``B`` if ``B`` is a `ParametricOperator`.
+        supremizer
+            Optional, see `ParametricGalerkinOperator`.
         """
         
         if isinstance(B, ParametricOperator):
@@ -271,9 +280,10 @@ class _PrimalDualModel(_Model[Mu]):
         
         Call this constructor only from child classes that setup ``self`` and ``dual``. This constructor only establishes the link between the primal and dual model and copies the stability and continuity constants from the primal to the dual model as they coincide.
         
-        Args:
-            dual:
-                Dual model.
+        Parameters
+        ----------
+        dual
+            Dual model.
         """
         self.dual = dual
         self.dual.stability = self.stability
@@ -302,19 +312,21 @@ class PrimalDualFOM(FOM[Mu], _PrimalDualModel[Mu]):
                  primal_supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
                  dual_supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
         r"""
-        Args:
-            B,f,U,V,l:
-                See `FOM`. The output functional ``l`` is required, as it defines the right-hand side of the dual model.
-            stability:
-                Stability constant used for primal and dual model (as they coincide). See also `FOM`.
-            continuity:
-                Continuity constant used for primal and dual model (as they coincide). See also `FOM`.
-            solver:
-                List of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `FOM`.
-            primal_supremizer:
-                Supremizer function for the primal model. See also `FOM`.
-            dual_supremizer:
-                Supremizer function for the dual model. See also `FOM`.
+
+        Parameters
+        ----------
+        B,f,U,V,l
+            See `FOM`. The output functional ``l`` is required, as it defines the right-hand side of the dual model.
+        stability
+            Optional, stability constant used for primal and dual model (as they coincide). See also `FOM`.
+        continuity
+            Optional, continuity constant used for primal and dual model (as they coincide). See also `FOM`.
+        solver
+            List of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `FOM`.
+        primal_supremizer
+            Optional, supremizer function for the primal model. See also `FOM`.
+        dual_supremizer
+            Optional, supremizer function for the dual model. See also `FOM`.
         """
         
         if l is None:
@@ -357,21 +369,23 @@ class PrimalDualGalerkinFOM(GalerkinFOM[Mu], PrimalDualFOM[Mu]):
                  primal_supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
                  dual_supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None):
         r"""
-        Args:
-            B,f,U,l:
-                See `GalerkinFOM`. The output functional ``l`` is required, as it defines the right-hand side of the dual model.
-            stability:
-                Stability constant used for primal and dual model (as they coincide). See also `GalerkinFOM`.
-            continuity:
-                Continuity constant used for primal and dual model (as they coincide). See also `GalerkinFOM`.
-            solver:
-                List of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `GalerkinFOM`.
-            primal_supremizer:
-                Supremizer function for the primal model. See also `GalerkinFOM`.
-            dual_supremizer:
-                Supremizer function for the dual model. See also `GalerkinFOM`.
-            coercive, symmetric:
-                Used for primal and dual model (:math:`B(\mu)^T` shares symmetry and coercivity with :math:`B(\mu)`). See `GalerkinFOM`.
+
+        Parameters
+        ----------
+        B,f,U,l
+            See `GalerkinFOM`. The output functional ``l`` is required, as it defines the right-hand side of the dual model.
+        stability
+            Optional, stability constant used for primal and dual model (as they coincide). See also `GalerkinFOM`.
+        continuity
+            Optional, continuity constant used for primal and dual model (as they coincide). See also `GalerkinFOM`.
+        solver
+            List of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `GalerkinFOM`.
+        primal_supremizer
+            Optional, supremizer function for the primal model. See also `GalerkinFOM`.
+        dual_supremizer
+            Optional, supremizer function for the dual model. See also `GalerkinFOM`.
+        coercive, symmetric
+            Optional, used for primal and dual model (:math:`B(\mu)^T` shares symmetry and coercivity with :math:`B(\mu)`). See `GalerkinFOM`.
         """
         
         if l is None:

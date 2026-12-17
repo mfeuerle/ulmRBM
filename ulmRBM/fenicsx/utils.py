@@ -58,20 +58,22 @@ __all__ = [
 def create_measure(integral_type: str, domain: mesh.Mesh, tdim: int, entities: list, tags = None) -> ufl.Measure:
     r""" Create a measure for the given entities and tags.
     
-    Args:
-        integral_type:
-            Type of the integral, e.g. ``"dx"``, ``"ds"``, ``"dS"``,
-        domain:
-            The mesh on which the measure is defined.
-        tdim:
-            Topological dimension of the entities, e.g. 2 for facets in a 3D mesh.
-        entities:
-            List of arrays of entity indices on which the measure is defined, e.g. ``entities[i]`` can be a list of entities as created by `dolfinx.mesh.locate_entities`.
-        tags:
-            List of tags corresponding to the entities, e.g. ``tags[i]`` is the tag for ``entities[i]``. If tags is ``None``, the tags are set to ``0, 1, ..., len(entities)-1``. 
+    Parameters
+    ----------
+    integral_type
+        Type of the integral, e.g. ``"dx"``, ``"ds"``, ``"dS"``,
+    domain
+        The mesh on which the measure is defined.
+    tdim
+        Topological dimension of the entities, e.g. 2 for facets in a 3D mesh.
+    entities
+        List of arrays of entity indices on which the measure is defined, e.g. ``entities[i]`` can be a list of entities as created by `dolfinx.mesh.locate_entities`.
+    tags
+        Optional, list of tags corresponding to the entities, e.g. ``tags[i]`` is the tag for ``entities[i]``. If tags is ``None``, the tags are set to ``0, 1, ..., len(entities)-1``. 
         
-    Returns:
-        Measure with subdomain_data corresponding to the given entities and tags, i.e. ``out[i]`` returns the integral meassure over all entities with tag ``i``.
+    Returns
+    -------
+    Measure with subdomain_data corresponding to the given entities and tags, i.e. ``out[i]`` returns the integral meassure over all entities with tag ``i``.
     """
     if tags is None: tags = np.arange(len(entities))
     assert len(entities) == len(tags)
@@ -93,11 +95,16 @@ def interpolate_function(space: fem.FunctionSpace, func: np.ndarray | sp.sparse.
     
     As FEniCSx has one heck of a mess of different objects which makes it very difficult to work in a unified syntax, this function tries to extend the functionality of FEniCSx to interpolate a wide range of different objects into a FEniCSx function space by a coherent function call and thus provide one function to rule them all.
     
-    Args:
-        space:
-            FEniCSx function space into which to interpolate.
-        func:
-            The function to interpolate. This can be a scalar or a discrete vector, a FEniCSx Constant or Function or any object that can be cast into `dolfinx.fem.Expression` or can be interpolated using `dolfinx.fem.Function.interpolate`.
+    Parameters
+    ----------
+    space
+        FEniCSx function space into which to interpolate.
+    func
+        The function to interpolate. This can be a scalar or a discrete vector, a FEniCSx Constant or Function or any object that can be cast into `dolfinx.fem.Expression` or can be interpolated using `dolfinx.fem.Function.interpolate`.
+    
+    Returns
+    -------
+    The interpolated function, a `dolfinx.fem.Constant` for a scalar ``func`` or a constant, otherwise a `dolfinx.fem.Function`.
     """
     
     if sp.sparse.issparse(func): func = func.toarray()
@@ -155,16 +162,18 @@ def dirichletbc(space: fem.FunctionSpace, u, dofs: np.ndarray[int]) -> fem.Diric
     
     Again, the main problem are the many different objects in FEniCSx and one would need to handle each of them separately, e.g. to create a boundary condition from a `dolfinx.fem.Constant`, one needs to call ``dolfinx.fem.dirichletbc(u, dofs, space)``, while for a `dolfinx.fem.Function`, one needs to call ``dolfinx.fem.dirichletbc(u, dofs)``. This functions aimes at providing a unified interface.
     
-    Args:
-        space:
-            FEniCSx function space on which the boundary condition is defined.
-        u:
-            The boundary values of the Dirichlet boundary condition. This can be any object supported by `interpolate_function`.
-        dofs:
-            List of dofs on which the boundary condition is applied as one would pass to `dolfinx.fem.dirichletbc`.
+    Parameters
+    ----------
+    space
+        FEniCSx function space on which the boundary condition is defined.
+    u
+        The boundary values of the Dirichlet boundary condition. This can be any object supported by `interpolate_function`.
+    dofs
+        List of dofs on which the boundary condition is applied as one would pass to `dolfinx.fem.dirichletbc`.
             
-    Returns:
-        A FEniCSx DirichletBC object representing the given boundary condition.
+    Returns
+    -------
+    A FEniCSx DirichletBC object representing the given boundary condition.
     """
     # if isinstance(u, fem.Function):
     #     if u.function_space != space:
@@ -181,20 +190,22 @@ def change_element(space: fem.FunctionSpace, shape: int =None, degree: int = Non
     
     This is a helper function to create a new function space with a modified element, e.g. to increase the degree of the element by 1 or to change the shape of the element from scalar to vectorial.
     
-    Args:
-        space:
-            The original function space.
-        shape:
-            The shape of the new element, e.g. ``(gdim,)`` for a vectorial element. If None, the shape of the original element is used.
-        degree:
-            The degree of the new element. If None, the degree of the original element is used.
-        add_degree:
-            Increase the degree of the original element by this value. This is added to the degree given by the ``degree`` argument, i.e. the degree of the new element is ``degree + add_degree`` if ``degree`` is not None and ``original_degree + add_degree`` if ``degree`` is None.
-        discontinuous:
-            Whether the new element should be discontinuous. If None, the same discontinuity as the original element is used, except that if the original element is continuous and the new degree is 0, the new element is set to be discontinuous, as there is no continuous element of degree 0.
+    Parameters
+    ----------
+    space
+        The original function space.
+    shape
+        Optional, the shape of the new element, e.g. ``(gdim,)`` for a vectorial element. If None, the shape of the original element is used.
+    degree
+        Optional, the degree of the new element. If None, the degree of the original element is used.
+    add_degree
+        Increase the degree of the original element by this value. This is added to the degree given by the ``degree`` argument, i.e. the degree of the new element is ``degree + add_degree`` if ``degree`` is not None and ``original_degree + add_degree`` if ``degree`` is None.
+    discontinuous
+        Optional, whether the new element should be discontinuous. If None, the same discontinuity as the original element is used, except that if the original element is continuous and the new degree is 0, the new element is set to be discontinuous, as there is no continuous element of degree 0.
         
-    Returns:
-        A new FEniCSx function space with the modified element.
+    Returns
+    -------
+    A new FEniCSx function space with the modified element.
     """
     el = space.ufl_element().basix_element
     if shape is None:
@@ -266,18 +277,20 @@ def plot_pyvista(u: np.ndarray, space: fem.FunctionSpace, name: str, plotter: pv
 def isclose(x: np.ndarray, reference_points: np.ndarray, *args, **kwargs) -> np.ndarray[bool]:
     r"""Check which points in x are numerically close to at least on target point in at least one coordinate.
     
-    Args:
-        x : 
-            Coordinate values to test. Expected shape ``(n_dims, n_points)``
-            or ``(n_points,)`` if ``n_dims = 1``.
-        reference_points : 
-            Reference values to test against. Expected shape ``(n_refs, n_dims)``,
-            or ``(n_dims,)`` if ``n_refs = 1``, or scalar if ``n_dims = n_refs = 1``.
+    Parameters
+    ----------
+    x
+        Coordinate values to test. Expected shape ``(n_dims, n_points)``
+        or ``(n_points,)`` if ``n_dims = 1``.
+    reference_points
+        Reference values to test against. Expected shape ``(n_refs, n_dims)``,
+        or ``(n_dims,)`` if ``n_refs = 1``, or scalar if ``n_dims = n_refs = 1``.
         \*args, \*\*kwargs :
-            Additional arguments passed to `numpy.isclose` for the actual closeness check (e.g. ``rtol``, ``atol``).
+        Additional arguments passed to `numpy.isclose` for the actual closeness check (e.g. ``rtol``, ``atol``).
         
-    Returns:
-        Array of shape ``(n_points,)``, where ``output[i]`` is ``True`` if ``x[j,i]`` is close to ``reference_points[k,j]`` for at least on ``k``, i.e. if the point is close to at least one reference point in at least one dimension.
+    Returns
+    -------
+    Array of shape ``(n_points,)``, where ``output[i]`` is ``True`` if ``x[j,i]`` is close to ``reference_points[k,j]`` for at least on ``k``, i.e. if the point is close to at least one reference point in at least one dimension.
     """
     
     x = np.asarray(x)
@@ -303,6 +316,15 @@ def get_interpolation_points(U: fem.FunctionSpace) -> np.ndarray:
     r"""Get the interpolation points of a FEniCSx function space.
     
     When using `dolfinx.fem.Function.interpolate`, the interpolated function is evaluated at several interpolation points that depend on the underlying function space. This function returns the interpolation points of a given FEniCSx function space.
+    
+    Parameters
+    ----------
+    U
+        FEniCSx function space.
+    
+    Returns
+    -------
+    The interpolation points of ``U``.
     """
     y = [None]
     def __get_points(x):
@@ -316,12 +338,14 @@ def get_interpolation_points(U: fem.FunctionSpace) -> np.ndarray:
 def assemble_matrix(B: ufl.Form | AffineObject[Mu, ufl.Form]) -> csr_array | AffineLinear[Mu, csr_array]:
     r"""Assemble the matrix of a (parametric) bilinear form.
     
-    Args:
-        B:
-            (Parametric) bilinear form.
+    Parameters
+    ----------
+    B
+        (Parametric) bilinear form.
             
-    Returns:
-        Assembled matrix representation as a (parametric) sparse array.
+    Returns
+    -------
+    Assembled matrix representation as a (parametric) sparse array.
     """
     
     def assemble(B):
@@ -339,12 +363,14 @@ def assemble_matrix(B: ufl.Form | AffineObject[Mu, ufl.Form]) -> csr_array | Aff
 def assemble_vector(l: ufl.Form | AffineObject[Mu, ufl.Form]) -> np.ndarray | AffineLinear[Mu,np.ndarray]:
     r"""Assemble the vector of a (parametric) linear form.
     
-    Args:
-        l:
-            (Parametric) linear form.
+    Parameters
+    ----------
+    l
+        (Parametric) linear form.
             
-    Returns:
-        Assembled vector representation as a (parametric) numpy array.
+    Returns
+    -------
+    Assembled vector representation as a (parametric) numpy array.
     """
     
     def assemble(l):
@@ -366,14 +392,16 @@ def _make_points_3d(msh: ufl.Mesh, points: np.ndarray):
 def point_cells(msh: ufl.Mesh, points: np.ndarray) -> list[np.int32]:
     r"""Return cells that contain the coordinates in points.
 
-    Args:
-        msh:
-            Mesh containing all cells.
-        points:
-            (3D) coordinates of points of interest.
+    Parameters
+    ----------
+    msh
+        Mesh containing all cells.
+    points
+        (3D) coordinates of points of interest.
    
-    Returns:
-        List of cells that contain the coordinates in points.
+    Returns
+    -------
+    List of cells that contain the coordinates in points.
     """
 
     points = _make_points_3d(msh, points)
@@ -396,16 +424,18 @@ def point_cells(msh: ufl.Mesh, points: np.ndarray) -> list[np.int32]:
 def point_evaluation(func: fem.Function, points: np.ndarray[np.float64], cells: list[np.int32] = None) -> np.ndarray:
     r"""Point evaluate a function.
 
-    Args:
-        func:
-            Function to be evaluated.
-        points:
-            (3D) coordinates of points of interest.
-        cells:
-            The cells contaning the coordinates in points.
+    Parameters
+    ----------
+    func
+        Function to be evaluated.
+    points
+        (3D) coordinates of points of interest.
+    cells
+        Optional, the cells contaning the coordinates in points.
    
-    Returns:
-        Array of function values at the coordinates in points.
+    Returns
+    -------
+    Array of function values at the coordinates in points.
     """
 
     points = np.asarray(points)
@@ -418,16 +448,18 @@ def point_evaluation(func: fem.Function, points: np.ndarray[np.float64], cells: 
 def point_functional(space: fem.FunctionSpace, points: np.ndarray[np.float64], cells: list[np.int32] = None) -> np.ndarray:
     r"""Compute linear functional for the point evaluation of a function.
     
-    Args:
-        func:
-            Function to be evaluated.
-        points:
-            (3D) coordinates of points of interest.
-        cells:
-            The cells contaning the coordinates in points.
+    Parameters
+    ----------
+    func
+        Function to be evaluated.
+    points
+        (3D) coordinates of points of interest.
+    cells
+        Optional, the cells contaning the coordinates in points.
 
-    Returns:
-        Linear operator as 2D array.
+    Returns
+    -------
+    Linear operator as 2D array.
     """
 
     points = _make_points_3d(space.mesh, points)
@@ -458,20 +490,21 @@ def projection_matrices(U1: fem.FunctionSpace, U2: fem.FunctionSpace, both: bool
     
     This function is in particular usefull, if you want to embedd a coarse function space into a fine function space, as it is the case e.g. in context of gemetric multigrid methods. In this case,  :math:`U_1` should be the coarse function space and :math:`U_2` the fine function space.
     
-    Args:
-        U1:
-            First function space (coarse).
-        U2:
-            Second function space (fine).
-        both:
-            If True, also compute :math:`P_{21}`. If False, compute only :math:`P_{12}`.
+    Parameters
+    ----------
+    U1
+        First function space (coarse).
+    U2
+        Second function space (fine).
+    both
+        If True, also compute :math:`P_{21}`. If False, compute only :math:`P_{12}`.
 
     Returns
     -------
-    P_12
-        Projection matrix from :math:`U_1` to :math:`U_2`.
-    P_21
-        Projection matrix from :math:`U_2` to :math:`U_1`. (only if ``both=True``)
+    Tuple ``(P_12, P_21)`` with
+
+    - ``P_12``: Projection matrix from :math:`U_1` to :math:`U_2`,
+    - ``P_21``: Projection matrix from :math:`U_2` to :math:`U_1`. (only if ``both=True``).
     """
     
     u_from = fem.Function(U1)

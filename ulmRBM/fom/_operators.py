@@ -98,26 +98,28 @@ class ParametricOperator(Generic[Mu]):
                  supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None):
         r"""
-        Args:
-            B:
-                Affine decomposition of the operator matrix.
-            U:
-                Inner product on the trial space.
-            V:
-                Inner product on the test space.
-            stability:
-                Parameter how the stability constant is computed. Might take the values ``'iterative'`` (default), ``'direct'``, ``'estimate'``, a scalar number ``s`` or a custom callable with signature ``s,x = stability(mu, op)`` or ``s = stability(mu, op)``.  Defaults to ``'iterative'``.
-                
-                If set to ``'iterative'``, the stability constant is computed via the iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``op._eigsh_options_stability``). If set to ``'direct'``, the stability constant is computed via the dense solver `scipy.linalg.eigh`. If set to ``'estimate'``, the stability  constant is estimated by the lower bound :math:`\sqrt{1/\|A^{-1}M\|_1}` using `scipy.sparse.linalg.onenormest`.
-                
-                Explanation to the values ``s`` and ``x``:
-                Consider the generalized eigenvalue problem :math:`A x = \lambda M x`, with :math:`A := B(\mu)^T V(\mu)^{-1} B(\mu)` and :math:`M := U(\mu)`, with the operator matrix :math:`B(\mu)` and the inner product matrices :math:`U(\mu)` and :math:`V(\mu)` on trial and test space respectively. The stability constant is then given by squareroot of the smallest eigenvalue. Thus, ``s`` is :math:`\sqrt{\lambda_{\text{min}}}` and ``x`` the corresponding eigenvector.
-            continuity:
-                See the description of the ``stability`` parameter, with the only difference, that the continuity constant is given by the squareroot of the largest eigenvalue instead of the smallest. Thus, if ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\sqrt{\|M^{-1}A\|_1}`.  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
-            supremizer:
-                Custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`.
-            solver:
-                Solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
+
+        Parameters
+        ----------
+        B
+            Affine decomposition of the operator matrix.
+        U
+            Inner product on the trial space.
+        V
+            Inner product on the test space.
+        stability
+            Optional, parameter how the stability constant is computed. Might take the values ``'iterative'`` (default), ``'direct'``, ``'estimate'``, a scalar number ``s`` or a custom callable with signature ``s,x = stability(mu, op)`` or ``s = stability(mu, op)``.  Defaults to ``'iterative'``.
+
+            If set to ``'iterative'``, the stability constant is computed via the iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``op._eigsh_options_stability``). If set to ``'direct'``, the stability constant is computed via the dense solver `scipy.linalg.eigh`. If set to ``'estimate'``, the stability  constant is estimated by the lower bound :math:`\sqrt{1/\|A^{-1}M\|_1}` using `scipy.sparse.linalg.onenormest`.
+
+            Explanation to the values ``s`` and ``x``:
+            Consider the generalized eigenvalue problem :math:`A x = \lambda M x`, with :math:`A := B(\mu)^T V(\mu)^{-1} B(\mu)` and :math:`M := U(\mu)`, with the operator matrix :math:`B(\mu)` and the inner product matrices :math:`U(\mu)` and :math:`V(\mu)` on trial and test space respectively. The stability constant is then given by squareroot of the smallest eigenvalue. Thus, ``s`` is :math:`\sqrt{\lambda_{\text{min}}}` and ``x`` the corresponding eigenvector.
+        continuity
+            Optional, see the description of the ``stability`` parameter, with the only difference, that the continuity constant is given by the squareroot of the largest eigenvalue instead of the smallest. Thus, if ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\sqrt{\|M^{-1}A\|_1}`.  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
+        supremizer
+            Optional, custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`.
+        solver
+            Optional, solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
         """
         
         if B.shape[1] != U.shape[0]:
@@ -153,16 +155,18 @@ class ParametricOperator(Generic[Mu]):
         
         For Galerkin operators, see `ParametricGalerkinOperator.stability`.
         
-        Args:
-            mu:
-                Parameter value at which to compute the stability constant.
-            eigenvector:
-                Whether to return the corresponding eigenvector of the underlying eigenvalue problem defining the stability constant.
-            v0:
-                Optional start vector for the iterative eigenvalue solver, e.g. the eigenvector of a nearby parameter. Ignored if a start vector is set in ``op._eigsh_options_stability`` or if the constant is not computed iteratively.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to compute the stability constant.
+        eigenvector
+            Whether to return the corresponding eigenvector of the underlying eigenvalue problem defining the stability constant.
+        v0
+            Optional, start vector for the iterative eigenvalue solver, e.g. the eigenvector of a nearby parameter. Ignored if a start vector is set in ``op._eigsh_options_stability`` or if the constant is not computed iteratively.
                 
-        Returns:
-            Stability constant :math:`\beta(\mu) > 0`.
+        Returns
+        -------
+        Stability constant :math:`\beta(\mu) > 0`.
         """
         options = _set_start_vector(self._eigsh_options_stability, v0)
         return self._constant(mu, eigenvector, 'stability', self._stability_method, options, largest=False)
@@ -176,22 +180,45 @@ class ParametricOperator(Generic[Mu]):
         
         The constant is equivalent to the operator norm of :math:`\|B(\mu)\|_{L(U,V')}`.
         
-        Args:
-            mu:
-                Parameter value at which to compute the continuity constant.
-            eigenvector:
-                Whether to also return the corresponding eigenvector of the underlying eigenvalue problem defining the continuity constant.
-            v0:
-                Optional start vector for the iterative eigenvalue solver, e.g. the eigenvector of a nearby parameter. Ignored if a start vector is set in ``op._eigsh_options_continuity`` or if the constant is not computed iteratively.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to compute the continuity constant.
+        eigenvector
+            Whether to also return the corresponding eigenvector of the underlying eigenvalue problem defining the continuity constant.
+        v0
+            Optional, start vector for the iterative eigenvalue solver, e.g. the eigenvector of a nearby parameter. Ignored if a start vector is set in ``op._eigsh_options_continuity`` or if the constant is not computed iteratively.
                 
-        Returns:
-            Continuity constant :math:`\gamma(\mu) < \infty`.
+        Returns
+        -------
+        Continuity constant :math:`\gamma(\mu) < \infty`.
         """
         options = _set_start_vector(self._eigsh_options_continuity, v0)
         return self._constant(mu, eigenvector, 'continuity', self._continuity_method, options, largest=True)
     
     def _constant(self, mu: Mu, eigenvector: bool, constant: str, method, eigsh_options: dict, largest: bool):
-        r"""Evaluate ``constant`` (``'stability'`` or ``'continuity'``), given by the smallest (``largest=False``) or largest eigenvalue of its eigenvalue problem, according to ``method`` (see the ``stability`` argument of `__init__`)."""
+        r"""
+        Evaluate a constant, given by the smallest or largest eigenvalue of its eigenvalue problem.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        eigenvector
+            Whether to also return the eigenvector.
+        constant
+            ``'stability'`` or ``'continuity'``.
+        method
+            How to compute the constant, see the ``stability`` argument of `__init__`.
+        eigsh_options
+            Options for `scipy.sparse.linalg.eigsh`.
+        largest
+            Whether the constant is given by the largest (``True``) or smallest (``False``) eigenvalue.
+        
+        Returns
+        -------
+        The constant, and the eigenvector if ``eigenvector`` is ``True``.
+        """
         if isinstance(method, str):
             P = self._get_eigenvalue_problem(mu, constant)
             if method == 'estimate':
@@ -221,7 +248,19 @@ class ParametricOperator(Generic[Mu]):
             return val
     
     def _get_eigenvalue_problem(self, mu: Mu, constant: str) -> _EigenProblem:
-        r"""Eigenvalue problem defining ``constant`` (smallest eigenvalue for the stability, largest for the continuity constant): :math:`B(\mu)^T V(\mu)^{-1} B(\mu) x = \lambda U(\mu) x`."""
+        r"""Eigenvalue problem defining ``constant`` (smallest eigenvalue for the stability, largest for the continuity constant): :math:`B(\mu)^T V(\mu)^{-1} B(\mu) x = \lambda U(\mu) x`.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        constant
+            ``'stability'`` or ``'continuity'``.
+        
+        Returns
+        -------
+        The eigenvalue problem.
+        """
         M = self.U(mu)
         Minv = self.U.dual(mu)
         if self.B.shape[0] == self.B.shape[1]:
@@ -242,11 +281,14 @@ class ParametricOperator(Generic[Mu]):
         
         If a custom supremizer function was provided during initialization, it is used. Otherwise, the supremizer is constructed from the system matrix and test space inner product. Thereby, if the test space inner product is parameter-independent, the supremizer :math:`S(\mu)` is affine with respect to :math:`\mu` and the result is an `AffineLinear`. Otherweise, a parameter-dependend function with no additional structure is returned.
         
-        Args:
-            u:
-                Trial vector(s) :math:`(N,)` or :math:`(N, k)` to which the supremizer is applied.
-        Returns:
-            Supremizer applied to :math:`u`, i.e. :math:`S(\mu) u` as a function of :math:`\mu`.
+        Parameters
+        ----------
+        u
+            Trial vector(s) :math:`(N,)` or :math:`(N, k)` to which the supremizer is applied.
+
+        Returns
+        -------
+        Supremizer applied to :math:`u`, i.e. :math:`S(\mu) u` as a function of :math:`\mu`.
         """
         if self._supremizer_func is not None:
             return self._supremizer_func(u, self)
@@ -304,35 +346,43 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
                  supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None):
         r"""
-        Args:
-            B:
-                Affine decomposition of the operator matrix.
-            U:
-                Inner product on the trial space.
-            coercive:
-                Only for coercive operators: use the coercivity instead of the inf-sup constant as stability constant (see `ParametricGalerkinOperator`). Defaults to ``False``.
-            symmetric:
-                Whether the operator is symmetric. If ``None``, this is detected once from the affine terms of ``B`` (falls back to ``False`` with a warning for matrix-free terms).
-            stability:
-                Parameter how the stability constant is computed. Might take the values ``'iterative'`` (default), ``'direct'``, ``'estimate'``, a scalar number ``s`` or a custom callable with signature ``s,x = stability(mu, op)`` or ``s = stability(mu, op)``. Defaults to ``'iterative'``.
-                
-                If set to ``'iterative'``, the stability constant is computed via the iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``op._eigsh_options_stability``). If set to ``'direct'``, the stability constant is computed via the dense solver `scipy.linalg.eigh`. If set to ``'estimate'``, the stability constant is estimated by the lower bound :math:`1/\|A^{-1}M\|_1` (with square root in the non-symmetric, non-coercive case) using `scipy.sparse.linalg.onenormest`.
-                
-                Explanation to the values ``s`` and ``x``:
-                Consider the generalized eigenvalue problem :math:`A x = \lambda M x` with :math:`M := U(\mu)`. If ``coercive``, :math:`A := 0.5 (B(\mu)^T + B(\mu))` and ``s`` is :math:`\lambda_{\text{min}}`. Otherwise, if ``symmetric``, :math:`A := B(\mu)` and ``s`` is the smallest :math:`|\lambda|`, else :math:`A := B(\mu)^T U(\mu)^{-1} B(\mu)` and ``s`` is :math:`\sqrt{\lambda_{\text{min}}}` (see `ParametricOperator`). In all cases, ``x`` is the corresponding eigenvector.
-            continuity:
-                See the description of the ``stability`` parameter, with the difference, that the continuity constant :math:`\|B(\mu)\|` is given by the largest (absolute) eigenvalue instead of the smallest, and ``coercive`` is ignored. If ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\|AM^{-1}\|_1` (with square root in the non-symmetric case).  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
-            supremizer:
-                Custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`. For Galerkin models, the supremizer is normally not needed.
-            solver:
-                Solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
+
+        Parameters
+        ----------
+        B
+            Affine decomposition of the operator matrix.
+        U
+            Inner product on the trial space.
+        coercive
+            Only for coercive operators: use the coercivity instead of the inf-sup constant as stability constant (see `ParametricGalerkinOperator`). Defaults to ``False``.
+        symmetric
+            Optional, whether the operator is symmetric. If ``None``, this is detected once from the affine terms of ``B`` (falls back to ``False`` with a warning for matrix-free terms).
+        stability
+            Optional, parameter how the stability constant is computed. Might take the values ``'iterative'`` (default), ``'direct'``, ``'estimate'``, a scalar number ``s`` or a custom callable with signature ``s,x = stability(mu, op)`` or ``s = stability(mu, op)``. Defaults to ``'iterative'``.
+
+            If set to ``'iterative'``, the stability constant is computed via the iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``op._eigsh_options_stability``). If set to ``'direct'``, the stability constant is computed via the dense solver `scipy.linalg.eigh`. If set to ``'estimate'``, the stability constant is estimated by the lower bound :math:`1/\|A^{-1}M\|_1` (with square root in the non-symmetric, non-coercive case) using `scipy.sparse.linalg.onenormest`.
+
+            Explanation to the values ``s`` and ``x``:
+            Consider the generalized eigenvalue problem :math:`A x = \lambda M x` with :math:`M := U(\mu)`. If ``coercive``, :math:`A := 0.5 (B(\mu)^T + B(\mu))` and ``s`` is :math:`\lambda_{\text{min}}`. Otherwise, if ``symmetric``, :math:`A := B(\mu)` and ``s`` is the smallest :math:`|\lambda|`, else :math:`A := B(\mu)^T U(\mu)^{-1} B(\mu)` and ``s`` is :math:`\sqrt{\lambda_{\text{min}}}` (see `ParametricOperator`). In all cases, ``x`` is the corresponding eigenvector.
+        continuity
+            Optional, see the description of the ``stability`` parameter, with the difference, that the continuity constant :math:`\|B(\mu)\|` is given by the largest (absolute) eigenvalue instead of the smallest, and ``coercive`` is ignored. If ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\|AM^{-1}\|_1` (with square root in the non-symmetric case).  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
+        supremizer
+            Optional, custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`. For Galerkin models, the supremizer is normally not needed.
+        solver
+            Optional, solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
         """
         super().__init__(B, U, U, stability, continuity, supremizer, solver)
         self._coercive = bool(coercive)
         self._symmetric = _detect_symmetry(self.B) if symmetric is None else bool(symmetric)
     
     def _flags(self) -> dict:
-        r"""Keyword arguments to create a Galerkin operator with the same flags (e.g. for :math:`B(\mu)^T`)."""
+        r"""
+        Keyword arguments to create a Galerkin operator with the same flags (e.g. for :math:`B(\mu)^T`).
+        
+        Returns
+        -------
+        Dictionary with ``coercive`` and ``symmetric``.
+        """
         return dict(coercive=self.coercive, symmetric=self.symmetric)
     
     @override
@@ -350,6 +400,17 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
         - stability constant of ``coercive`` operators (coercivity constant): :math:`\frac12 (B(\mu)^T + B(\mu)) x = \lambda U(\mu) x`,
         - other constants of ``symmetric`` operators: :math:`B(\mu) x = \lambda U(\mu) x` (smallest/largest :math:`|\lambda|`),
         - otherwise: see `ParametricOperator`.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        constant
+            ``'stability'`` or ``'continuity'``.
+        
+        Returns
+        -------
+        The eigenvalue problem.
         """
         B = self.B(mu)
         if constant == 'stability' and self.coercive:
@@ -364,7 +425,20 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
 
 
 def _wrap_constant_option(option, name: str):
-    r"""Validate and wrap the ``stability`` or ``continuity`` argument of a `ParametricOperator`."""
+    r"""
+    Validate and wrap the ``stability`` or ``continuity`` argument of a `ParametricOperator`.
+    
+    Parameters
+    ----------
+    option
+        The argument, ``None`` for ``'iterative'``.
+    name
+        ``'stability'`` or ``'continuity'``, for the error message.
+    
+    Returns
+    -------
+    The method name, or the constant wrapped as a parametric object.
+    """
     if option is None:
         return 'iterative'
     if isinstance(option, str):
@@ -375,7 +449,20 @@ def _wrap_constant_option(option, name: str):
 
 
 def _set_start_vector(eigsh_options: dict, v0: Vector | None) -> dict:
-    r"""Return ``eigsh_options`` with the start vector ``v0``, unless they already contain one."""
+    r"""
+    Add a start vector to the options of the iterative eigenvalue solver, unless they already contain one.
+    
+    Parameters
+    ----------
+    eigsh_options
+        Options for `scipy.sparse.linalg.eigsh`.
+    v0
+        Optional, start vector.
+    
+    Returns
+    -------
+    The options with the start vector.
+    """
     if v0 is None or eigsh_options.get('v0') is not None:
         return eigsh_options
     return eigsh_options | {'v0': v0}
@@ -449,7 +536,18 @@ def _eig_estimate(P: _EigenProblem, largest: bool):
 
 
 def _is_symmetric(A) -> bool | None:
-    r"""Check whether ``A`` is symmetric. Returns ``None`` if this can not be decided."""
+    r"""
+    Check whether a matrix is symmetric.
+    
+    Parameters
+    ----------
+    A
+        Matrix, dense, sparse or a Kronecker product.
+    
+    Returns
+    -------
+    Whether ``A`` is symmetric, ``None`` if this can not be decided.
+    """
     if KRON_AVAILABLE:
         import kron
         if kron.iskron(A):
@@ -466,7 +564,18 @@ def _is_symmetric(A) -> bool | None:
     return None
 
 def _detect_symmetry(B: AffineLinear) -> bool:
-    r"""Check whether all terms of the affine decomposition ``B`` are symmetric. Warns if this can not be decided."""
+    r"""
+    Check whether all terms of an affine decomposition are symmetric. Warns if this can not be decided.
+    
+    Parameters
+    ----------
+    B
+        The affine decomposition.
+    
+    Returns
+    -------
+    ``True`` if all terms are symmetric.
+    """
     results = [_is_symmetric(Bq) for Bq in B.data]
     if all(r is True for r in results):
         return True

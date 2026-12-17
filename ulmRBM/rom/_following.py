@@ -21,7 +21,18 @@ from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
 
 def _same_coefficient_functions(theta: list, other: list) -> bool:
-    r"""Whether the coefficient functions ``theta`` and ``other`` of two affine expressions are the same, i.e. the same objects or equal constants, in the same order."""
+    r"""
+    Whether the coefficient functions of two affine expressions are the same, i.e. the same objects or equal constants, in the same order.
+    
+    Parameters
+    ----------
+    theta, other
+        Lists of coefficient functions :math:`\theta_q`.
+    
+    Returns
+    -------
+    ``True`` if they are the same.
+    """
     return len(theta) == len(other) and all(
         a is b or (isinstance(a, TrivialParametric) and isinstance(b, TrivialParametric) and a.data == b.data)
         for a, b in zip(theta, other))
@@ -29,9 +40,20 @@ def _same_coefficient_functions(theta: list, other: list) -> bool:
 
 def _append_columns(basis: Vector | AffineLinear[Mu, Vector] | None, columns: Vector | AffineLinear[Mu, Vector]) -> Vector | AffineLinear[Mu, Vector]:
     r"""
-    The basis ``basis`` (``None`` if empty) with the columns ``columns`` appended.
+    Append columns to a basis.
     
-    If one of them is affine, the columns are appended term by term, so both need the same coefficient functions :math:`\theta_q(\mu)`, i.e. the same objects or equal constants; otherwise a ``ValueError`` is raised.
+    If one of them is affine, the columns are appended term by term, so both need the same coefficient functions :math:`\theta_q(\mu)`, i.e. the same objects or equal constants.
+    
+    Parameters
+    ----------
+    basis
+        The basis of shape ``(n, N)``, ``None`` if empty.
+    columns
+        The columns of shape ``(n, k)`` to append.
+    
+    Returns
+    -------
+    The basis of shape ``(n, N + k)``, affine if one of them is affine.
     """
     if basis is None:
         return columns
@@ -73,41 +95,100 @@ class _FollowableBasisProvider(Generic[Mu]):
     
     @abstractmethod
     def _basis_changed(self, key: BasisKey):
-        r"""Update what is derived from the basis ``key`` after it was changed, without informing the followers."""
+        r"""
+        Update what is derived from a basis after it was changed, without informing the followers.
+        
+        Parameters
+        ----------
+        key
+            The changed basis.
+        """
         ...
     
     def _basis(self, key: BasisKey) -> Vector | AffineLinear[Mu, Vector] | None:
-        r"""The basis ``key``, ``None`` if empty."""
+        r"""
+        A stored basis.
+        
+        Parameters
+        ----------
+        key
+            The basis.
+        
+        Returns
+        -------
+        The basis, ``None`` if empty.
+        """
         return self._bases[key]
     
     def _update_basis(self, key: BasisKey, change: Callable[[Vector | AffineLinear[Mu, Vector] | None], Vector | AffineLinear[Mu, Vector] | None]):
-        r"""Store the basis ``key`` changed by ``change``, which maps the current basis to the new one."""
+        r"""
+        Store a changed basis.
+        
+        Parameters
+        ----------
+        key
+            The basis to change.
+        change
+            Function mapping the current basis to the new one.
+        """
         self._bases[key] = change(self._bases[key])
         self._basis_changed(key)
     
     def _append_basis(self, key: BasisKey, basis: Vector | AffineLinear[Mu, Vector]):
-        r"""Append the columns ``basis`` to the basis ``key``, see `_append_columns`."""
+        r"""
+        Append columns to a basis, i.e. :math:`W \mapsto [W, W_{new}]`.
+        
+        If one of them is affine, the columns are appended term by term, so both need the same coefficient functions :math:`\theta_q(\mu)`, i.e. the same objects or equal constants.
+        
+        Parameters
+        ----------
+        key
+            The basis to extend.
+        basis
+            The columns :math:`W_{new}` to append.
+        """
         self._update_basis(key, lambda old: _append_columns(old, basis))
         for follower in self._followers[key]:
             follower.add_basis(basis)
     
     def _rotate_basis(self, key: BasisKey, rotation: np.ndarray):
-        r"""Replace the basis :math:`W` of ``key`` by :math:`W \cdot \text{rotation}`."""
+        r"""
+        Replace a basis :math:`W` by :math:`W \cdot \text{rotation}`.
+        
+        Parameters
+        ----------
+        key
+            The basis to rotate.
+        rotation
+            Matrix of shape ``(N, N')`` for a basis with :math:`N` columns.
+        """
         self._update_basis(key, lambda old: old @ rotation)
         for follower in self._followers[key]:
             follower.rotate_basis(rotation)
     
     def _reset_basis(self, key: BasisKey):
-        r"""Remove all columns of the basis ``key``."""
+        r"""
+        Remove all columns of a basis.
+        
+        Parameters
+        ----------
+        key
+            The basis to reset.
+        """
         self._update_basis(key, lambda old: None)
         for follower in self._followers[key]:
             follower.reset_basis()
     
     def _add_follower(self, follower: _BasisFollower[Mu], key: BasisKey):
         r"""
-        Let ``follower`` follow the basis ``key``: it gets the current basis at once and all later changes, and it is assembled by `_assemble_followers`.
+        Let ``follower`` follow the basis ``key``: it gets the current basis at once and all later changes, and it is assembled by `_assemble_followers`. Doing so again does nothing.
         
-        Doing so again does nothing; a follower of another basis raises a ``ValueError``.
+        Parameters
+        ----------
+        follower
+            The object to follow the basis.
+        key
+            The basis to follow.
         """
         if any(follower is other for other in self._followers[key]):
             return
@@ -142,12 +223,28 @@ class _BasisFollower(Generic[Mu]):
         self.reset_basis()
     
     def add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
-        r"""Append new columns to the basis :math:`W`, constant or affine in :math:`\mu`, see `_append_columns`."""
+        r"""
+        Append new columns to the basis, i.e. :math:`W \mapsto [W, W_{new}]`.
+        
+        If one of them is affine, the columns are appended term by term, so both need the same coefficient functions :math:`\theta_q(\mu)`, i.e. the same objects or equal constants.
+        
+        Parameters
+        ----------
+        basis
+            The new columns :math:`W_{new}` of shape ``(n, k)``, constant or affine in :math:`\mu`.
+        """
         self._pending_columns.append(basis)
         self._pending_rotation = block_diag(self._pending_rotation, np.eye(basis.shape[1]))
     
     def rotate_basis(self, rotation: np.ndarray):
-        r"""Replace the basis :math:`W` by :math:`W \cdot \text{rotation}`."""
+        r"""
+        Replace the basis :math:`W` by :math:`W \cdot \text{rotation}`.
+        
+        Parameters
+        ----------
+        rotation
+            Matrix of shape ``(N, N')`` for a basis with :math:`N` columns.
+        """
         self._pending_rotation = self._pending_rotation @ rotation
         self._needs_rotation = True
     
@@ -187,10 +284,24 @@ class _BasisFollower(Generic[Mu]):
     
     @abstractmethod
     def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
-        r"""Extend the data by the new columns ``basis``."""
+        r"""
+        Extend the data by new columns of the basis.
+        
+        Parameters
+        ----------
+        basis
+            The new columns of shape ``(n, k)``, constant or affine in :math:`\mu`.
+        """
         ...
     
     @abstractmethod
     def _rotate_basis(self, rotation: np.ndarray):
-        r"""Transform the data for the basis :math:`W \cdot \text{rotation}`."""
+        r"""
+        Transform the data for the basis :math:`W \cdot \text{rotation}`.
+        
+        Parameters
+        ----------
+        rotation
+            Matrix of shape ``(N, N')`` for a basis with :math:`N` columns.
+        """
         ...

@@ -87,12 +87,14 @@ class ParametricObject(ABC, Generic[Mu, Data]):
         r"""
         Evaluate the parametric object at the given parameter value.
         
-        Args:
-            mu :
-                Single parameter value at which to evaluate the object.
+        Parameters
+        ----------
+        mu
+            Single parameter value at which to evaluate the object.
             
-        Returns:
-            The value of the parametric object. The type matches the type ``Data``.
+        Returns
+        -------
+        The value of the parametric object. The type matches the type ``Data``.
         """
         ...
         
@@ -143,7 +145,15 @@ def wrap_linear(v: Matrix | Vector | any) -> TrivialParametric[Mu, Matrix | Vect
     """
     Wrap static linear object (e.g. a matrix or a vector) as :class:`TrivialParametric`. 
     
-    Only checks if ``v`` is a Vector or Matrix instance and wraps it. All other inputs are returned unchanged."""
+    Parameters
+    ----------
+    v
+        The object to wrap.
+    
+    Returns
+    -------
+    ``v`` as :class:`TrivialParametric` if it is a Vector or Matrix instance, otherwise ``v`` unchanged.
+    """
     if isinstance(v, Matrix | Vector):
         v = TrivialParametric(v)
     return v
@@ -152,7 +162,14 @@ def wrap_scalar(c: Number | any) -> TrivialParametric[Mu, Number] | any:
     """
     Wrap a static scalar as a :class:`TrivialParametric` if it is a number. 
     
-    Only checks if ``c`` is a number and wraps it. All other inputs are returned unchanged. 
+    Parameters
+    ----------
+    c
+        The object to wrap.
+    
+    Returns
+    -------
+    ``c`` as :class:`TrivialParametric` if it is a number, otherwise ``c`` unchanged.
     """
     if isinstance(c, Number):
         c = TrivialParametric(c)
@@ -162,6 +179,13 @@ def unwrap(obj):
     """
     Unwrap :class:`TrivialParametric` to get the underlying data. 
     
-    Only checks if ``obj`` is a :class:`TrivialParametric` and returns :attr:`~TrivialParametric.data`. All other inputs are returned unchanged.
+    Parameters
+    ----------
+    obj
+        The object to unwrap.
+    
+    Returns
+    -------
+    :attr:`~TrivialParametric.data` if ``obj`` is a :class:`TrivialParametric`, otherwise ``obj`` unchanged.
     """
     return obj.data if isinstance(obj, TrivialParametric) else obj

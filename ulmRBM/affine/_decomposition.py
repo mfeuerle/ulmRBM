@@ -39,7 +39,18 @@ class _ScaledScalar(ParametricObject[Mu, float]):
     
 def multiply_theta(scalar1: ParametricObject[Mu, float] | TrivialParametric[Mu, float] | _ScaledScalar[Mu] | float,
                      scalar2: ParametricObject[Mu, float] | TrivialParametric[Mu, float] | _ScaledScalar[Mu] | float) -> ParametricObject[Mu, float] | TrivialParametric[Mu, float] | _ScaledScalar[Mu]:
-    r"""Multiply two scalar valued parametric functions, with optimizations for trivial parameter dependencies."""
+    r"""
+    Multiply two scalar valued parametric functions, with optimizations for trivial parameter dependencies.
+    
+    Parameters
+    ----------
+    scalar1, scalar2
+        Scalar valued parametric functions or numbers.
+    
+    Returns
+    -------
+    The product :math:`\mu \mapsto \text{scalar1}(\mu)\, \text{scalar2}(\mu)`.
+    """
     
     scalar1 = unwrap(scalar1)
     scalar2 = unwrap(scalar2)
@@ -105,12 +116,14 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
     
     def __init__(self, theta: list[ParametricObject[Mu, float]] | AffineObject[Mu, Data] | Iterable[tuple[ParametricObject[Mu, float], any]] = [], data: list = None):
         r"""
-        Args:
-            theta :
-                List of parameter-dependent coefficient functions. Each function should accept a 
-                parameter value and return a scalar coefficient. Alternatively, an `AffineObject` can be provided, in which case its ``theta`` and ``data`` attributes are used, or a iterable of ``(theta, data)`` tuples, e.g. ``[(theta1,data1), (theta2,data2)]``.
-            data :
-                List of parameter-independent data terms, or empty if ``theta`` is an `AffineObject` or iterable.
+
+        Parameters
+        ----------
+        theta
+            List of parameter-dependent coefficient functions. Each function should accept a 
+            parameter value and return a scalar coefficient. Alternatively, an `AffineObject` can be provided, in which case its ``theta`` and ``data`` attributes are used, or a iterable of ``(theta, data)`` tuples, e.g. ``[(theta1,data1), (theta2,data2)]``.
+        data
+            Optional, list of parameter-independent data terms, or empty if ``theta`` is an `AffineObject` or iterable.
         """
         
         if data is None:
@@ -136,11 +149,14 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
         r"""
         Evaluate the affine decomposition at a parameter value.
         
-        Computes :math:`\sum_{q=1}^{Q} \theta_q(\mu) \cdot \text{data}_q`.
+        Parameters
+        ----------
+        mu
+            Single parameter value at which to evaluate the coefficient functions.
         
-        Args:
-            mu :
-                Single parameter value at which to evaluate the coefficient functions.
+        Returns
+        -------
+        :math:`\sum_{q=1}^{Q} \theta_q(\mu) \cdot \text{data}_q`.
             
         Examples
         --------
@@ -159,7 +175,22 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
         return val
         
     def _construct_new(self, theta, data, type: _ConstructNew = _ConstructNew.SAME) -> AffineObject[Mu,Data]:
-        """Fine controll construction of new AffineObject objects for operations."""
+        """
+        Fine control of the construction of new AffineObject objects for operations.
+        
+        Parameters
+        ----------
+        theta
+            Coefficient functions of the new object.
+        data
+            Data terms of the new object.
+        type
+            Kind of operation the object results from.
+        
+        Returns
+        -------
+        The new object.
+        """
         return self.__class__(theta, data)
         
         
@@ -167,13 +198,15 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
         r"""
         Get item(s) by index or slice.
         
-        Args:
-            key :
-                Index or slice to retrieve.
+        Parameters
+        ----------
+        key
+            Index or slice to retrieve.
             
-        Returns:
-            If ``key`` is an integer, returns a tuple ``(theta[key], data[key])``.
-            If ``key`` is a slice, returns a new ``AffineObject`` with the sliced terms.
+        Returns
+        -------
+        If ``key`` is an integer, returns a tuple ``(theta[key], data[key])``.
+        If ``key`` is a slice, returns a new ``AffineObject`` with the sliced terms.
             
         Examples
         --------
@@ -194,12 +227,13 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
         r"""
         Set item(s) by index or slice.
         
-        Args:
-            key :
-                Index or slice to set.
-            value :
-                For integer index: a tuple ``(theta, data)``, a list ``[(theta, data)]`` or an ``AffineObject``of length 1. 
-                For slice: an ``AffineObject`` or a list of ``(theta, data)`` tuples.
+        Parameters
+        ----------
+        key
+            Index or slice to set.
+        value
+            For integer index: a tuple ``(theta, data)``, a list ``[(theta, data)]`` or an ``AffineObject``of length 1. 
+            For slice: an ``AffineObject`` or a list of ``(theta, data)`` tuples.
             
         Examples
         --------
@@ -234,9 +268,10 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
         r"""
         Delete item(s) by index or slice.
         
-        Args:
-            key :
-                Index or slice to delete.
+        Parameters
+        ----------
+        key
+            Index or slice to delete.
             
         Examples
         --------
@@ -254,8 +289,9 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
         r"""
         Return the number of terms in the affine list.
         
-        Returns:
-            Number of terms :math:`Q` in the list.
+        Returns
+        -------
+        Number of terms :math:`Q` in the list.
             
         Examples
         --------
@@ -291,11 +327,12 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
         r"""
         Insert a new term at a given position.
         
-        Args:
-            index :
-                Position at which to insert the new term.
-            value :
-                A tuple ``(theta, data)`` representing the term to insert.
+        Parameters
+        ----------
+        index
+            Position at which to insert the new term.
+        value
+            A tuple ``(theta, data)`` representing the term to insert.
             
         Examples
         --------
@@ -322,12 +359,14 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
             \sum_{q=1}^{Q_2} \tilde{\theta}_q(\mu) \cdot \tilde{\text{data}}_q
         
         
-        Args:
-            other :
-                Either another `AffineObject` or a iterable of ``(theta,data)`` tuples.
+        Parameters
+        ----------
+        other
+            Either another `AffineObject` or a iterable of ``(theta,data)`` tuples.
         
-        Returns:
-            A new `AffineObject` with the combined terms.
+        Returns
+        -------
+        A new `AffineObject` with the combined terms.
             
         Examples
         --------
@@ -393,8 +432,9 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
         in which case it returns a single term with zero coefficient, 
         to avoid returning an empty decomposition.
         
-        Returns:
-            A new `AffineObject` with constant terms merged.
+        Returns
+        -------
+        A new `AffineObject` with constant terms merged.
             
         Examples
         --------
@@ -441,12 +481,14 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
         Apply a function to each data term in the decomposition and return
         a new affine object with the transformed data but same theta.
         
-        Args:
-            func :
-                Function to apply to each data term.
+        Parameters
+        ----------
+        func
+            Function to apply to each data term.
         
-        Returns:
-            A new `AffineObject` with the transformed data terms.
+        Returns
+        -------
+        A new `AffineObject` with the transformed data terms.
             
         Examples
         --------
@@ -465,12 +507,14 @@ class AffineObject(ParametricObject[Mu, Data], MutableSequence):
         Apply a function to each theta term in the decomposition and return
         a new affine object with the transformed theta but same data.
         
-        Args:
-            func :
-                Function to apply to each theta term.
+        Parameters
+        ----------
+        func
+            Function to apply to each theta term.
         
-        Returns:
-            A new `AffineObject` with the transformed theta terms.
+        Returns
+        -------
+        A new `AffineObject` with the transformed theta terms.
         """
         new_theta = [func(t) for t in self.theta]
         return self._construct_new(new_theta, self.data, _ConstructNew.SAME)   
@@ -497,12 +541,14 @@ class AffineLinear(AffineObject[Mu, Data], ParametricLinear[Mu, Data]):
     
     def __init__(self, theta: list[ParametricObject[Mu, float]] | AffineObject[Mu, Data] | Iterable = [], data: list = None):
         r"""
-        Args:
-            theta :
-                List of parameter-dependent coefficient functions. Each function should accept a 
-                parameter value and return a scalar coefficient. Alternatively, an `AffineObject` can be provided, in which case its ``theta`` and ``data`` attributes are used. Alternatively, an iterable of alternating ``(theta, data)`` entries can be provided, e.g. ``[(theta1,data1), (theta2,data2)]``.
-            data :
-                List of parameter-independent data terms. Or empty if ``theta`` is an `AffineObject` or iterable. Do not have to be of the same type, but, if added up, must return an object of type ``Data``. Should support ``*``- and ``@``-multiplication for element-wise- and matrix-multiplication, as well as the ``.T`` attribute for the transposed.
+
+        Parameters
+        ----------
+        theta
+            List of parameter-dependent coefficient functions. Each function should accept a 
+            parameter value and return a scalar coefficient. Alternatively, an `AffineObject` can be provided, in which case its ``theta`` and ``data`` attributes are used. Alternatively, an iterable of alternating ``(theta, data)`` entries can be provided, e.g. ``[(theta1,data1), (theta2,data2)]``.
+        data
+            Optional, list of parameter-independent data terms. Or empty if ``theta`` is an `AffineObject` or iterable. Do not have to be of the same type, but, if added up, must return an object of type ``Data``. Should support ``*``- and ``@``-multiplication for element-wise- and matrix-multiplication, as well as the ``.T`` attribute for the transposed.
         """
         super().__init__(theta, data)
         if len(self) != 0:
@@ -572,13 +618,15 @@ class AffineLinear(AffineObject[Mu, Data], ParametricLinear[Mu, Data]):
         .. math::
             \sum_{q=1}^{Q} \theta_q(\mu) \cdot (\text{data}_q * \text{other})
         
-        Args:
-            other :
-                Either another :class:`AffineLinear` or a compatible
-                data object for ``*``-multiplication.
+        Parameters
+        ----------
+        other
+            Either another :class:`AffineLinear` or a compatible
+            data object for ``*``-multiplication.
         
-        Returns:
-            A new :class:`AffineLinear` with the multiplied terms. Thereby, the type ``Data3`` is the result type of the ``*``-multiplication between ``Data`` and ``Data2``.
+        Returns
+        -------
+        A new :class:`AffineLinear` with the multiplied terms. Thereby, the type ``Data3`` is the result type of the ``*``-multiplication between ``Data`` and ``Data2``.
             
         Examples
         --------
@@ -611,12 +659,14 @@ class AffineLinear(AffineObject[Mu, Data], ParametricLinear[Mu, Data]):
         .. math::
             \sum_{q=1}^{Q} \theta_q(\mu) \cdot (\text{other} * \text{data}_q)
         
-        Args:
-            other :
-                A compatible data object for ``*``-multiplication.
+        Parameters
+        ----------
+        other
+            A compatible data object for ``*``-multiplication.
         
-        Returns:
-            A new :class:`AffineLinear` with the multiplied terms. Thereby, the type ``Data3`` is the result type of the ``*``-multiplication between ``Data`` and ``Data2``.
+        Returns
+        -------
+        A new :class:`AffineLinear` with the multiplied terms. Thereby, the type ``Data3`` is the result type of the ``*``-multiplication between ``Data`` and ``Data2``.
         """
         new_data = [other * d for d in self.data]
         return self._construct_new(self.theta, new_data, _ConstructNew.MUL)
@@ -643,13 +693,15 @@ class AffineLinear(AffineObject[Mu, Data], ParametricLinear[Mu, Data]):
         .. math::
             \sum_{q=1}^{Q} \theta_q(\mu) \cdot (\text{data}_q @ \text{other})
         
-        Args:
-            other :
-                Either another :class:`AffineLinear` or a compatible
-                data object for ``@``-multiplication.
+        Parameters
+        ----------
+        other
+            Either another :class:`AffineLinear` or a compatible
+            data object for ``@``-multiplication.
         
-        Returns:
-            A new :class:`AffineLinear` with the multiplied terms. Thereby, the type ``Data3`` is the result type of the ``@``-multiplication between ``Data`` and ``Data2``.
+        Returns
+        -------
+        A new :class:`AffineLinear` with the multiplied terms. Thereby, the type ``Data3`` is the result type of the ``@``-multiplication between ``Data`` and ``Data2``.
             
         Examples
         --------
@@ -683,12 +735,14 @@ class AffineLinear(AffineObject[Mu, Data], ParametricLinear[Mu, Data]):
         .. math::
             \sum_{q=1}^{Q} \theta_q(\mu) \cdot (\text{other} @ \text{data}_q)
         
-        Args:
-            other :
-                A compatible data object for ``@``-multiplication.
+        Parameters
+        ----------
+        other
+            A compatible data object for ``@``-multiplication.
         
-        Returns:
-            A new :class:`AffineLinear` with the multiplied terms. Thereby, the type ``Data3`` is the result type of the ``@``-multiplication between ``Data`` and ``Data2``.
+        Returns
+        -------
+        A new :class:`AffineLinear` with the multiplied terms. Thereby, the type ``Data3`` is the result type of the ``@``-multiplication between ``Data`` and ``Data2``.
         """
         new_data = [other @ d for d in self.data]
         return self._construct_new(self.theta, new_data, _ConstructNew.MATMUL)
@@ -735,13 +789,18 @@ def affine_kron(A: Matrix | AffineLinear[Mu, Matrix], B: Matrix | AffineLinear[M
         .. math::
             A_i \otimes B_k = \begin{pmatrix} A_i[0,0] B_k & \cdots & A_i[0,n-1] B_k \\ \vdots & \ddots & \vdots \\ A_i[m-1,0] B_k & \cdots & A_i[m-1,n-1] B_k \end{pmatrix}.
             
-    Args:
-        A:
-            First matrix
-        B:
-            Second matrix
-        format:
-            Format of the resulting Kronecker product. Can be one of ``'implicit'`` (implicitly store the Kronecker product using the `kron` package), ``'sparse'`` (assembeling the full matrix as a sparse matrix) or ``'dense'`` (assembeling the full matrix as a dense matrix). If None, the format will be chosen automatically, with ``'implicit'`` being the default if the `kron` package is available, otherwise ``'sparse'`` if at least one of the input matrices is sparse.
+    Parameters
+    ----------
+    A
+        First matrix
+    B
+        Second matrix
+    format
+        Optional, format of the resulting Kronecker product. Can be one of ``'implicit'`` (implicitly store the Kronecker product using the `kron` package), ``'sparse'`` (assembeling the full matrix as a sparse matrix) or ``'dense'`` (assembeling the full matrix as a dense matrix). If None, the format will be chosen automatically, with ``'implicit'`` being the default if the `kron` package is available, otherwise ``'sparse'`` if at least one of the input matrices is sparse.
+    
+    Returns
+    -------
+    The Kronecker product :math:`A \otimes B` of shape ``(mp, nq)``.
     """
     A = wrap_affinelinear(A)
     B = wrap_affinelinear(B)
@@ -787,12 +846,14 @@ def wrap_affinelinear(data: Data | AffineLinear[Mu, Data]) -> AffineLinear[Mu, D
     
     If the input is already an :class:`AffineLinear`, it is returned unchanged.
     
-    Args:
-        data :
-            A data object or an :class:`AffineLinear`.
+    Parameters
+    ----------
+    data
+        A data object or an :class:`AffineLinear`.
     
-    Returns:
-        An :class:`AffineLinear` representing the input data.
+    Returns
+    -------
+    An :class:`AffineLinear` representing the input data.
         
     Examples
     --------
@@ -816,12 +877,14 @@ def unwrap_affinelinear(aff: AffineLinear[Mu, Data]) -> Data | AffineLinear[Mu, 
     
     If the input is (convertable to) an :class:`AffineLinear` with a single constant term, it returns the underlying data object.
     
-    Args:
-        aff :
-            An :class:`AffineLinear`.
+    Parameters
+    ----------
+    aff
+        An :class:`AffineLinear`.
     
-    Returns:
-        The underlying data object if the affine linear has a single constant term, otherwise the input affine linear.
+    Returns
+    -------
+    The underlying data object if the affine linear has a single constant term, otherwise the input affine linear.
         
     Examples
     --------

@@ -6,7 +6,7 @@ __all__ = [
 ]
 
 def patch_priority(classes, priority_name, replaced_operators):
-    """Patch new prioritys..
+    """Patch new priorities.
     
     This is necessary to use ``__r*__`` methods like ``__rmatmul__`` from custom classes
     instead of ``__*__`` methods like ``__matmul__`` from the given classes if they never return :const:`NotImplemented`.
@@ -19,6 +19,15 @@ def patch_priority(classes, priority_name, replaced_operators):
 
     This workaround is based on:
     https://github.com/scipy/scipy/issues/4819#issuecomment-920722279
+    
+    Parameters
+    ----------
+    classes
+        Classes whose operators are patched.
+    priority_name
+        Name of the priority attribute, e.g. ``'__sparse_priority__'``.
+    replaced_operators
+        Names of the operators to patch, e.g. ``'__matmul__'``.
     """
     
     def teach_priority(operator):
@@ -59,6 +68,7 @@ def patch_MatrixLinearOperator_matmat():
         
     
 def apply_patches():
+    """Apply all patches: the ``@`` operation of ``MatrixLinearOperator`` and the operator priorities of SciPy's sparse arrays and linear operators."""
     
     patch_MatrixLinearOperator_matmat()
 

@@ -35,9 +35,10 @@ class _Enrichable(Generic[Mu]):
         r"""
         Enrich with the offline sample :math:`\mu`. Does nothing if :math:`\mu` was already used.
         
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
         """
         if self._has_sample(mu):
             return
@@ -52,7 +53,18 @@ class _Enrichable(Generic[Mu]):
             raise
     
     def _has_sample(self, mu: Mu) -> bool:
-        r"""Whether :math:`\mu` was already used by :meth:`enrich`."""
+        r"""
+        Whether :math:`\mu` was already used by :meth:`enrich`.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        
+        Returns
+        -------
+        ``True`` if :math:`\mu` was already used.
+        """
         for other in self._samples or []:
             if other is mu:
                 return True
@@ -65,5 +77,12 @@ class _Enrichable(Generic[Mu]):
         pass
     
     def _enrich(self, mu: Mu):
-        r"""Enrich with the new offline sample :math:`\mu`. Does nothing by default."""
+        r"""
+        Enrich with the new offline sample :math:`\mu`. Does nothing by default.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        """
         pass

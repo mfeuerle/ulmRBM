@@ -25,9 +25,26 @@ from ..estimators import ErrorEstimator, TwoSidedErrorEstimator
 def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., float], args: tuple,
             aub: bool, rub: bool, alb: bool, rlb: bool) -> float | np.ndarray | dict:
     r"""
-    The requested bounds of the ``name`` estimator for the reduced solution ``args`` (passed on as ``estimator.upper_bound(*args)``), each computed only once and only if needed.
+    The requested bounds of an estimator, each computed only once and only if needed.
     
-    ``norm(*args)`` evaluates the norm :math:`\|w_N(\mu)\|` of the reduced quantity. The relative bounds are :math:`\Delta(\mu) / (\|w_N(\mu)\| - \Delta(\mu))` (infinite if :math:`\Delta(\mu) \geq \|w_N(\mu)\|`) and :math:`\delta(\mu) / (\|w_N(\mu)\| + \Delta(\mu))`.
+    The relative bounds are :math:`\Delta(\mu) / (\|w_N(\mu)\| - \Delta(\mu))` (infinite if :math:`\Delta(\mu) \geq \|w_N(\mu)\|`) and :math:`\delta(\mu) / (\|w_N(\mu)\| + \Delta(\mu))`, with the upper and lower bound :math:`\Delta(\mu)` and :math:`\delta(\mu)` of the estimator and the norm :math:`\|w_N(\mu)\|` of the reduced quantity.
+    
+    Parameters
+    ----------
+    estimator
+        The estimator.
+    name
+        Name of the estimator for error messages, e.g. ``'state'``.
+    norm
+        Function evaluating :math:`\|w_N(\mu)\|` as ``norm(*args)``.
+    args
+        Arguments of ``estimator.upper_bound(*args)``, i.e. the parameter value and the reduced solution(s).
+    aub, rub, alb, rlb
+        Request the absolute upper, relative upper, absolute lower and relative lower bound.
+    
+    Returns
+    -------
+    The requested bound, or a dictionary with the keys ``'aub'``, ``'rub'``, ``'alb'`` and ``'rlb'`` if several bounds are requested.
     """
     if estimator is None:
         raise ValueError(f"No {name} estimator was given to the reduced-order model.")
@@ -47,7 +64,24 @@ def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., flo
 
 
 def _connect_estimator(model: _ResidualProvider[Mu], estimator: ErrorEstimator[Mu] | None, name: str, kind: type) -> ErrorEstimator[Mu] | None:
-    r"""Connect ``estimator`` to ``model`` after checking that it is of the given ``kind``, see `ErrorEstimator.rom`. Returns the estimator, ``None`` if it is ``None``."""
+    r"""
+    Connect an estimator to a model, see `ErrorEstimator.rom`.
+    
+    Parameters
+    ----------
+    model
+        The reduced-order model.
+    estimator
+        Optional, the estimator to connect.
+    name
+        Name of the estimator for error messages, e.g. ``'state'``.
+    kind
+        Required class of the estimator.
+    
+    Returns
+    -------
+    The estimator, ``None`` if it is ``None``.
+    """
     if estimator is None:
         return None
     if not isinstance(estimator, kind):
@@ -70,11 +104,13 @@ class _TrialTestBases(_FollowableBasisProvider[Mu]):
     
     def __init__(self, trial_space_product: InnerProduct[Mu], test_space_product: InnerProduct[Mu]):
         r"""
-        Args:
-            trial_space_product:
-                Inner product of the full-order trial space.
-            test_space_product:
-                Inner product of the full-order test space.
+
+        Parameters
+        ----------
+        trial_space_product
+            Inner product of the full-order trial space.
+        test_space_product
+            Inner product of the full-order test space.
         """
         _FollowableBasisProvider.__init__(self)
         self._trial_space_product = trial_space_product
@@ -82,15 +118,27 @@ class _TrialTestBases(_FollowableBasisProvider[Mu]):
     
     @abstractmethod
     def _trial2test(self, basis: Vector) -> Vector | AffineLinear[Mu, Vector]:
-        r"""The test basis vectors :math:`T(\mu)` ``basis`` for the new trial basis vectors ``basis``. Raises a ``ValueError`` for invalid ones, before any basis is changed."""
+        r"""
+        The test basis vectors :math:`T(\mu)` ``basis`` for new trial basis vectors.
+        
+        Parameters
+        ----------
+        basis
+            New trial basis vectors of shape ``(n, k)``.
+        
+        Returns
+        -------
+        The test basis vectors of shape ``(m, k)``, constant or affine in :math:`\mu`.
+        """
         ...
     
     def add_basis(self, basis: Vector):
         r"""Add new trial basis vectors and the corresponding test basis vectors.
         
-        Args:
-            basis:
-                New trial basis vectors :math:`(n, k)` to append.
+        Parameters
+        ----------
+        basis
+            New trial basis vectors :math:`(n, k)` to append.
         """
         if basis.ndim == 1: basis = basis.reshape(-1,1)
         if basis.shape[0] != self._trial_space_product.shape[0]:
@@ -107,9 +155,10 @@ class _TrialTestBases(_FollowableBasisProvider[Mu]):
         
         This improves numerical stability and ensures well-conditioned reduced system matrices.
         
-        Args:
-            U:
-                Parameter-independent inner product for the orthonormalization. If ``None``, the inner product of the trial space if it is parameter-independent, otherwise the Euclidean inner product.
+        Parameters
+        ----------
+        U
+            Optional, parameter-independent inner product for the orthonormalization. If ``None``, the inner product of the trial space if it is parameter-independent, otherwise the Euclidean inner product.
         """
         if U is None:
             if self._trial_space_product.is_parametric:
@@ -154,7 +203,13 @@ class _ResidualProvider(_FollowableBasisProvider[Mu]):
     
     @abstractmethod
     def _make_residual(self) -> _BasisFollower[Mu]:
-        r"""Build the evaluator of the dual norm of the residual."""
+        r"""
+        Build the evaluator of the dual norm of the residual.
+        
+        Returns
+        -------
+        The evaluator.
+        """
         ...
     
     def _require_residual(self):

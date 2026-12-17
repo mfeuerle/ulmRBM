@@ -43,13 +43,18 @@ def l2(U: FEniCSxSpaceWithDirichletBCs,
     .. math::
         (u,v)_{L^2(\Omega)} = \int_\Omega u\,v\,dx.
 
-    Args:
-        U :
-            Function space including Dirichlet boundary conditions.
-        solver :
-            Optional solver used by ``MatrixInnerProduct`` for dual operations.
-        bcs :
-            If ``True``, the inner product is restricted to the free dofs ``U.dofs``.
+    Parameters
+    ----------
+    U
+        Function space including Dirichlet boundary conditions.
+    solver
+        Optional, solver used by ``MatrixInnerProduct`` for dual operations.
+    bcs
+        If ``True``, the inner product is restricted to the free dofs ``U.dofs``.
+    
+    Returns
+    -------
+    The inner product :math:`(\cdot,\cdot)_{L^2(\Omega)}`.
     """
     if not isinstance(U, FEniCSxSpaceWithDirichletBCs):
         if bcs: raise ValueError("bcs=True is only valid for FEniCSxSpaceWithDirichletBCs.")
@@ -71,13 +76,18 @@ def h10(U: FEniCSxSpaceWithDirichletBCs,
     .. math::
         (u,v)_{H^1_0(\Omega)} = \int_\Omega \nabla u \cdot \nabla v\,dx.
 
-    Args:
-        U :
-            Function space including Dirichlet boundary conditions.
-        solver :
-            Optional solver used by ``MatrixInnerProduct`` for dual operations.
-        bcs :
-            If ``True``, the inner product is restricted to the free dofs ``U.dofs``.
+    Parameters
+    ----------
+    U
+        Function space including Dirichlet boundary conditions.
+    solver
+        Optional, solver used by ``MatrixInnerProduct`` for dual operations.
+    bcs
+        If ``True``, the inner product is restricted to the free dofs ``U.dofs``.
+    
+    Returns
+    -------
+    The inner product :math:`(\cdot,\cdot)_{H^1_0(\Omega)}`.
     """
     
     
@@ -105,13 +115,18 @@ def h1(U: FEniCSxSpaceWithDirichletBCs,
     .. math::
         (u,v)_{H^1(\Omega)} = \int_\Omega u\,v\,dx + \int_\Omega \nabla u \cdot \nabla v\,dx.
 
-    Args:
-        U :
-            Function space including Dirichlet boundary conditions.
-        solver :
-            Optional solver used by ``MatrixInnerProduct`` for dual operations.
-        bcs :
-            If ``True``, the inner product is restricted to the free dofs ``U.dofs``.
+    Parameters
+    ----------
+    U
+        Function space including Dirichlet boundary conditions.
+    solver
+        Optional, solver used by ``MatrixInnerProduct`` for dual operations.
+    bcs
+        If ``True``, the inner product is restricted to the free dofs ``U.dofs``.
+    
+    Returns
+    -------
+    The inner product :math:`(\cdot,\cdot)_{H^1(\Omega)}`.
     """
     
     if not isinstance(U, FEniCSxSpaceWithDirichletBCs):
@@ -138,15 +153,16 @@ def space_time(U: SpaceTimeFEniCSxSpaceWithDirichletBCs, norm: list[dict[SpaceTi
     .. math::
         V_{SPACE \otimes TIME} = \sum_{i=1}^N V_i^{SPACE} \otimes V_i^{TIME}.
         
-    Args:
-        U :
-            Space-time function space
-        norm :
-            List of dictionaries specifying the space and time inner product matrices, with ``norm[i][KEY]`` being one of the norms provided in this module, such as``'l2'``, ``'h10'``, or ``'h1'``, and ``KEY`` being a `SpaceTimeKey`. In addition, the suffix ``'dual'`` can be used to indicate that the dual inner product matrix should be used, e.g., ``'h10 dual'``.
-        solver :
-            Optional solver used by ``MatrixInnerProduct`` for dual inner product of :math:`V_{SPACE \otimes TIME}`.
-        bcs :
-            If ``True``, the inner product is restricted to the free dofs of ``U``.
+    Parameters
+    ----------
+    U
+        Space-time function space
+    norm
+        List of dictionaries specifying the space and time inner product matrices, with ``norm[i][KEY]`` being one of the norms provided in this module, such as``'l2'``, ``'h10'``, or ``'h1'``, and ``KEY`` being a `SpaceTimeKey`. In addition, the suffix ``'dual'`` can be used to indicate that the dual inner product matrix should be used, e.g., ``'h10 dual'``.
+    solver
+        Optional, solver used by ``MatrixInnerProduct`` for dual inner product of :math:`V_{SPACE \otimes TIME}`.
+    bcs
+        If ``True``, the inner product is restricted to the free dofs of ``U``.
     """
     
     M = []

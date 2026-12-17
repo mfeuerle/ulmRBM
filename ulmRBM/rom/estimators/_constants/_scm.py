@@ -25,7 +25,20 @@ from ._interface import StabilityEstimator, ContinuityEstimator, TwoSidedConstan
 
 
 def _euclidean_distance(mu: Mu, mus: list[Mu]) -> np.ndarray:
-    r"""Euclidean distance between ``mu`` and each ``mus[i]``."""
+    r"""
+    Euclidean distance between ``mu`` and each ``mus[i]``.
+    
+    Parameters
+    ----------
+    mu
+        Parameter value.
+    mus
+        Parameter values to compare with.
+    
+    Returns
+    -------
+    Array of shape ``(len(mus),)`` with the distances.
+    """
     mu = np.asarray(mu)
     mus = np.asarray(mus)
     if mu.ndim == 0:
@@ -35,14 +48,48 @@ def _euclidean_distance(mu: Mu, mus: list[Mu]) -> np.ndarray:
 
 
 def _nearest_neighbors(mu: Mu, mus: list[Mu], M: int, dist: Callable[[Mu, list[Mu]], np.ndarray]) -> np.ndarray:
-    r"""Indices of the ``M`` parameters in ``mus`` nearest to ``mu`` (all if there are less than ``M``)."""
+    r"""
+    Indices of the ``M`` parameters in ``mus`` nearest to ``mu``.
+    
+    Parameters
+    ----------
+    mu
+        Parameter value.
+    mus
+        Parameter values to select from.
+    M
+        Number of parameters to select.
+    dist
+        Distance function, ``dist(mu, mus)[i]`` is the distance between ``mu`` and ``mus[i]``.
+    
+    Returns
+    -------
+    Array with the indices, all indices if there are less than ``M`` parameters.
+    """
     if M == 0: return []
     if M >= len(mus): return np.arange(len(mus))
     return np.argsort(dist(mu, mus))[:M]
 
 
 def _start_vector(mu: Mu, mus: list[Mu], W: np.ndarray, dist: Callable[[Mu, list[Mu]], np.ndarray]) -> np.ndarray | None:
-    r"""Start vector for an iterative eigenvalue solver at ``mu``: the eigenvector ``W[:,i]`` of the nearest parameter ``mus[i]`` (``None`` if there are none)."""
+    r"""
+    Start vector for an iterative eigenvalue solver at ``mu``.
+    
+    Parameters
+    ----------
+    mu
+        Parameter value.
+    mus
+        Parameter values with known eigenvectors.
+    W
+        Eigenvectors, ``W[:,i]`` belongs to ``mus[i]``.
+    dist
+        Distance function as in `_nearest_neighbors`.
+    
+    Returns
+    -------
+    The eigenvector ``W[:,i]`` of the parameter ``mus[i]`` nearest to ``mu``, ``None`` if there are no parameters.
+    """
     if len(mus) == 0: return None
     return W[:, _nearest_neighbors(mu, mus, 1, dist)[0]]
 
@@ -50,22 +97,24 @@ def _start_vector(mu: Mu, mus: list[Mu], W: np.ndarray, dist: Callable[[Mu, list
 def _extreme_eigenpairs(A: Matrix | LinearOperator, M: Matrix | LinearOperator, Minv: Matrix | LinearOperator, method: str, eigsh_options: dict, semidefinite: bool = False) -> tuple[np.ndarray, np.ndarray]:
     r"""Smallest and largest eigenvalue of :math:`Av = \lambda Mv` and the corresponding eigenvectors.
     
-    Args:
-        A:
-            Symmetric matrix or linear operator.
-        M:
-            Symmetric positive definite matrix or linear operator.
-        Minv:
-            Inverse of ``M``, only used for ``'iterative'``.
-        method:
-            ``'direct'`` (dense `scipy.linalg.eigh`) or ``'iterative'`` (`scipy.sparse.linalg.eigsh`).
-        eigsh_options:
-            Options for `scipy.sparse.linalg.eigsh`.
-        semidefinite:
-            Whether ``A`` is known to be positive semi-definite, which makes solving easier for ``'iterative'``.
+    Parameters
+    ----------
+    A
+        Symmetric matrix or linear operator.
+    M
+        Symmetric positive definite matrix or linear operator.
+    Minv
+        Inverse of ``M``, only used for ``'iterative'``.
+    method
+        ``'direct'`` (dense `scipy.linalg.eigh`) or ``'iterative'`` (`scipy.sparse.linalg.eigsh`).
+    eigsh_options
+        Options for `scipy.sparse.linalg.eigsh`.
+    semidefinite
+        Whether ``A`` is known to be positive semi-definite, which makes solving easier for ``'iterative'``.
     
-    Returns:
-        Array of the two eigenvalues and matrix with the eigenvectors as columns. If the iterative solver fails for the smallest eigenvalue of a semi-definite ``A``, it is replaced by its lower bound zero and its eigenvector is missing.
+    Returns
+    -------
+    Array of the two eigenvalues and matrix with the eigenvectors as columns. If the iterative solver fails for the smallest eigenvalue of a semi-definite ``A``, it is replaced by its lower bound zero and its eigenvector is missing.
     """
     if method == 'direct':
         I = np.eye(A.shape[0])
@@ -90,7 +139,22 @@ def _extreme_eigenpairs(A: Matrix | LinearOperator, M: Matrix | LinearOperator, 
 
 
 def _solve_lp(c: np.ndarray, A_ub: np.ndarray, b_ub: np.ndarray, bounds: np.ndarray) -> float | None:
-    r"""Minimum of :math:`c \cdot y` subject to :math:`A_{ub}\, y \leq b_{ub}` and ``bounds``. If the solver fails, a warning is issued and ``None`` is returned."""
+    r"""
+    Minimum of :math:`c \cdot y` subject to :math:`A_{ub}\, y \leq b_{ub}` and ``bounds``.
+    
+    Parameters
+    ----------
+    c
+        Coefficients of the objective, of shape ``(k,)``.
+    A_ub, b_ub
+        Inequality constraints, of shape ``(m, k)`` and ``(m,)``.
+    bounds
+        Lower and upper bounds of :math:`y`, of shape ``(k, 2)``.
+    
+    Returns
+    -------
+    The minimum, ``None`` with a warning if the solver fails.
+    """
     res = linprog(c, A_ub, b_ub, bounds=bounds)
     if res.status != 0:
         warn(f"The linear program of the SCM could not be solved, using a trivial bound instead: {res.message}", RuntimeWarning)
@@ -121,22 +185,22 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
                  dist: Callable[[Mu, list[Mu]], np.ndarray[float]] = None,
                  eigenvalues: Callable[[int | tuple[int,int], ParametricOperator[Mu]], tuple[float, float]] | str = 'iterative'):
         r"""
-        Args:
-            B:
-                Parametric operator for which to estimate the constant.
-            mus:
-                Parameter set from which to select the ``Mp`` in the online linear optimization problem. Selecting these parameters is done online for each new parameter value. Thus, the SCM online-phase scales with the length of ``mus``. On the other hand, being able to select parameters form ``mus`` that are close to the parameter for which the bounds are evaluated online might enhance the quality of the bounds.
-            Me:
-                Number of constraints added to the online linear optimization problem based on the exact constants :math:`\sigma(\tilde\mu)`, where the parameters :math:`\tilde\mu` are the ``Me`` nearest neighbors selected from the parameter set that was created using :meth:`enrich`.
-            Mp:
-                Number of constraints added to the online linear optimization problem based on approximations :math:`\hat\sigma(\tilde\mu)`, where the parameters :math:`\tilde\mu` are the ``Mp`` nearest neighbors selected from the parameter set ``mus``.
-                
-                for the ``Mp`` nearest neighbors :math:`\tilde\mu \in \mathcal{P}_p`.
-            dist:
-                Distance function used to select the ``Me`` and ``Mp`` nearest parameters :math:`\tilde\mu`. The default uses the Euclidean distance, provided that the parameters are convertible to numpy arrays. If a custom function is proved, ``dist(mu, mus)[i]`` should return the distance between ``mu`` and ``mus[i]``.
-            eigenvalues:
-                The online linear optimization problem contains some box constraints on the unknowns. These bounds are given by the largest and smallest eigenvalue of several generalized eigenvalue problems :math:`Ax = \lambda Ux`, where :math:`U` is the inner product matrix on the trial space. Denoting the affine decomposition of the parametric operator by :math:`B(\mu) = \sum_{q=1}^Q \theta_q(\mu) B_q`. For coercive Galerkin problems (for the continuity constant only if additionally symmetric) it holds :math:`A_q := 0.5 (B_q + B_q^T)`, :math:`q=1,\ldots,Q`. Otherwise (with :math:`V = U` for Galerkin problems), it holds :math:`A_{qq} := B_q^T V^{-1} B_q` for :math:`q=1,\ldots,Q` and :math:`A_{pq} := B_p^T V^{-1} B_q + B_q^T V^{-1} B_p` for :math:`p,q=1,\ldots,Q` with :math:`p<q`, where :math:`V^{-1}` is the inverse of the inner product matrix on the test space (or the inner product of the dual space).                
-                The ``eigenvalues`` parameter defines how these eigenvalues are computed. If ``eigenvalues`` is set to ``'direct'``, the eigenvalues are computed via the dense solver `scipy.linalg.eigvals`. If ``eigenvalues`` is set to ``'iterative'``, the eigenvalues are computed via iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``estimator._eigsh_options``). If ``eigenvalues`` is set to ``'estimate'``, the eigenvalues are estimated by :math:`\|U^{-1}A\|_1` and :math:`-\|U^{-1}A\|_1` using `scipy.sparse.linalg.onenormest`, exept for :math:`A_{qq}`, where the smallest eigenvalue is estimated by zero. Alternatively, a custom function can be provided that returns bounds for the eigenvalues and is called with ``eigenvalues((q,), B)`` in the coercive Galerkin case and ``eigenvalues((p, q), B)`` otherwise.
+
+        Parameters
+        ----------
+        B
+            Parametric operator for which to estimate the constant.
+        mus
+            Parameter set from which to select the ``Mp`` in the online linear optimization problem. Selecting these parameters is done online for each new parameter value. Thus, the SCM online-phase scales with the length of ``mus``. On the other hand, being able to select parameters from ``mus`` that are close to the parameter for which the bounds are evaluated online might enhance the quality of the bounds.
+        Me
+            Number of constraints added to the online linear optimization problem based on the exact constants :math:`\sigma(\tilde\mu)`, where the parameters :math:`\tilde\mu` are the ``Me`` nearest neighbors selected from the parameter set that was created using :meth:`enrich`.
+        Mp
+            Number of constraints added to the online linear optimization problem based on approximations :math:`\hat\sigma(\tilde\mu)`, where the parameters :math:`\tilde\mu` are the ``Mp`` nearest neighbors selected from the parameter set ``mus``.
+        dist
+            Optional, distance function used to select the ``Me`` and ``Mp`` nearest parameters :math:`\tilde\mu`, ``dist(mu, mus)[i]`` is the distance between ``mu`` and ``mus[i]``. Defaults to the Euclidean distance, provided that the parameters are convertible to numpy arrays.
+        eigenvalues
+            The online linear optimization problem contains some box constraints on the unknowns. These bounds are given by the largest and smallest eigenvalue of several generalized eigenvalue problems :math:`Ax = \lambda Ux`, where :math:`U` is the inner product matrix on the trial space. Denoting the affine decomposition of the parametric operator by :math:`B(\mu) = \sum_{q=1}^Q \theta_q(\mu) B_q`. For coercive Galerkin problems (for the continuity constant only if additionally symmetric) it holds :math:`A_q := 0.5 (B_q + B_q^T)`, :math:`q=1,\ldots,Q`. Otherwise (with :math:`V = U` for Galerkin problems), it holds :math:`A_{qq} := B_q^T V^{-1} B_q` for :math:`q=1,\ldots,Q` and :math:`A_{pq} := B_p^T V^{-1} B_q + B_q^T V^{-1} B_p` for :math:`p,q=1,\ldots,Q` with :math:`p<q`, where :math:`V^{-1}` is the inverse of the inner product matrix on the test space (or the inner product of the dual space).                
+            The ``eigenvalues`` parameter defines how these eigenvalues are computed. If ``eigenvalues`` is set to ``'direct'``, the eigenvalues are computed via the dense solver `scipy.linalg.eigvals`. If ``eigenvalues`` is set to ``'iterative'``, the eigenvalues are computed via iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``estimator._eigsh_options``). If ``eigenvalues`` is set to ``'estimate'``, the eigenvalues are estimated by :math:`\|U^{-1}A\|_1` and :math:`-\|U^{-1}A\|_1` using `scipy.sparse.linalg.onenormest`, except for :math:`A_{qq}`, where the smallest eigenvalue is estimated by zero. Alternatively, a custom function can be provided that returns bounds for the eigenvalues and is called with ``eigenvalues((q,), B)`` in the coercive Galerkin case and ``eigenvalues((p, q), B)`` otherwise.
         """
         super().__init__(B)
         
@@ -231,7 +295,18 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
             
         
     def _eval_y(self, W: np.ndarray) -> np.ndarray:
-        r"""Evaluate the unknowns :math:`y(w)` of the linear program for each column :math:`w` of ``W``, returned as rows."""
+        r"""
+        Evaluate the unknowns :math:`y(w)` of the linear program.
+        
+        Parameters
+        ----------
+        W
+            Vectors :math:`w` as columns, of shape ``(n, k)``.
+        
+        Returns
+        -------
+        Array with the unknowns :math:`y(w)` of each column as rows.
+        """
         Y = np.zeros((W.shape[1], self._thetas_LB.shape[1]))
         for i in range(W.shape[1]):
             w = W[:,[i]]
@@ -246,7 +321,13 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
     
     
     def _get_box(self) -> tuple[np.ndarray, np.ndarray]:
-        r"""Box constraints of the linear program and the corresponding eigenvectors (as columns, as far as available)."""
+        r"""
+        Box constraints of the linear program.
+        
+        Returns
+        -------
+        Array with the lower and upper bound of each unknown as rows, and the corresponding eigenvectors as columns, as far as available.
+        """
         vectors = [np.zeros((self.B.U.shape[0], 0))]
         if self._coercive_branch:
             lower = np.zeros((len(self.B.B),))
@@ -276,13 +357,18 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
         
         
     def _eigenpairs(self, A: Matrix | LinearOperator, pq: tuple[int, ...]) -> tuple[np.ndarray, np.ndarray]:
-        r"""Solves the eigenvalue problem :math:`Av = \lambda Uv` and returns the smallest and largest eigenvalue and the corresponding eigenvectors (as columns). There are no eigenvectors if the eigenvalues are only estimated or given by a custom function.
+        r"""Solves the eigenvalue problem :math:`Av = \lambda Uv` for the smallest and largest eigenvalue.
         
-        Args:
-            A:
-                Symmetric matrix or linear operator defining the eigenvalue problem.
-            pq:
-                Tuple ``(q,)`` (Galerkin) and ``(p,q)`` (Petrov-Galerkin). Used to check if ``p==q``, as only in this case it is known, that the spectrum is either positive or negative (including zero), which makes solving easier.
+        Parameters
+        ----------
+        A
+            Symmetric matrix or linear operator defining the eigenvalue problem.
+        pq
+            Tuple ``(q,)`` (Galerkin) and ``(p,q)`` (Petrov-Galerkin). Used to check if ``p==q``, as only in this case it is known, that the spectrum is either positive or negative (including zero), which makes solving easier.
+        
+        Returns
+        -------
+        Array of the two eigenvalues and matrix with the corresponding eigenvectors as columns. There are no eigenvectors if the eigenvalues are only estimated or given by a custom function.
         """
         semidefinite = len(pq) == 2 and pq[0] == pq[1]
         
@@ -306,7 +392,7 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
     
 class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
     r"""
-    SCM estimator the stability constant.
+    SCM estimator of the stability constant.
     
     The lower bound is calculated via a small linear optimization problem.
     
@@ -342,7 +428,7 @@ class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
     
 class SCMContinuity(_SCMBase[Mu], ContinuityEstimator[Mu]):
     r"""
-    SCM estimator the continuity constant.
+    SCM estimator of the continuity constant.
     
     The upper bound is calculated via a small linear optimization problem.
     

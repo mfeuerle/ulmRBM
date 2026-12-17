@@ -64,33 +64,32 @@ def simple_wave(K:int=10,
         s_\mu(u_\mu(t, x)) = \int_\Omega u(T, x) \, \text{d}x
 
     Parameters
-    -----------
-    K: 
+    ----------
+    K
         Number of mesh cells in the time direction.
-    nx: 
+    nx
         Number of mesh cells in each spatial direction, where ``len(nx)`` is the spatial dimension :math:`d`.
-    f:
+    f
         (Parametric) right-hand side. Any object compatible with `utils.interpolate_function`, or an affine decomposition compatible with `utils.interpolate_function`.
-    g:
+    g
         (Parametric) Dirichlet boundary condition on :math:`I\times\partial\Omega`. Any object compatible with `utils.interpolate_function`, or an affine decomposition compatible with `utils.interpolate_function`.
-    u0:
+    u0
         (Parametric) Initial condition for :math:`u(0)`. Any object compatible with `utils.interpolate_function`, or an affine decomposition compatible with `utils.interpolate_function`.
-    u1:
+    u1
         (Parametric) Initial velocity for :math:`u_t(0)`. Any object compatible with `utils.interpolate_function`, or an affine decomposition compatible with `utils.interpolate_function`.
-    exact_sol:
-        Exact solution of the problem, which can be parameter-dependent. If given, :math:`f,u0,u1,g` are ignored and calculated from the exact solution instead. Compatible with `utils.interpolate_function`.
-    exact_mu:
+    exact_sol
+        Optional, exact solution of the problem, which can be parameter-dependent. If given, :math:`f,u0,u1,g` are ignored and calculated from the exact solution instead. Compatible with `utils.interpolate_function`.
+    exact_mu
         Parameter value at which the exact solution is given.
-    output_mode:
+    output_mode
         Choose output. 0 for no output. 1 for integral over the state at the terminal time point.
-    
+
     Returns
     -------
     See `weak_problem` for details on the return values.
-    l :
-        Output functional for :py:attr:`ulmRBM.fom.FOM.l`.
-    s0 :
-        Contribution of the Dirichlet boundaries to the output.
+
+    - ``l``: Output functional for :py:attr:`ulmRBM.fom.FOM.l`,
+    - ``s0``: Contribution of the Dirichlet boundaries to the output.
     """
     
     if np.isscalar(nx): nx = [nx]
@@ -206,30 +205,29 @@ def wave_equation_structured(msh: dict[SpaceTimeKey, mesh.Mesh],
     .. note::
         This discretization needs to satisfy a CFL type condition, i.e. the linear system might not be solvable for arbitrary space-time meshes.
     
-    Args:
-        msh:
-            Dictionary containing the spatial and temporal mesh.
-        A:
-            List of three affine objects ``(A_,b_,c_)`` corresponding to :math:`\underline{A}_\mu,\underline{b}_\mu,\underline{c}_\mu`. Each of these affine objects should be compatible with `utils.interpolate_function`.
-        f:
-            (Parametric) right-hand side. A scalar or an (affine) function with signature ``f(t,x)`` or ``f(mu)(t,x)``.
-        g:
-            (Parametric) Dirichlet boundary condition. A scalar or an (affine) function with signature ``g(t,x)`` or ``g(mu)(t,x)``.
-        u0:
-            (Parametric) Initial condition. A scalar or an (affine) function with signature ``u0(x)`` or ``u0(mu)(x)``.
-        u1:
-            (Parametric) Initial velocity. A scalar or an (affine) function with signature ``u1(x)`` or ``u1(mu)(x)``.
+    Parameters
+    ----------
+    msh
+        Dictionary containing the spatial and temporal mesh.
+    A
+        List of three affine objects ``(A_,b_,c_)`` corresponding to :math:`\underline{A}_\mu,\underline{b}_\mu,\underline{c}_\mu`. Each of these affine objects should be compatible with `utils.interpolate_function`.
+    f
+        (Parametric) right-hand side. A scalar or an (affine) function with signature ``f(t,x)`` or ``f(mu)(t,x)``.
+    g
+        (Parametric) Dirichlet boundary condition. A scalar or an (affine) function with signature ``g(t,x)`` or ``g(mu)(t,x)``.
+    u0
+        (Parametric) Initial condition. A scalar or an (affine) function with signature ``u0(x)`` or ``u0(mu)(x)``.
+    u1
+        (Parametric) Initial velocity. A scalar or an (affine) function with signature ``u1(x)`` or ``u1(mu)(x)``.
             
     Returns
     -------
-    B :
-        Discretization of the bilinear form :math:`b_\mu` as an affine matrix.
-    f :
-        Discretization of the linear form :math:`f_\mu` as an affine vector.
-    U :
-        Function space :math:`U := H^1_{0,}(I;L^2(\Omega)) \cap L^2(I;H^1_0(\Omega))` containing the initial condition :math:`u0_\mu` and Dirichlet boundary condition :math:`g_\mu`.
-    V :
-        Function space :math:`V := H^1_{,0}(I;L^2(\Omega)) \cap L^2(I;H^1_0(\Omega))`.
+    Tuple ``(B, f, U, V)`` with
+
+    - ``B``: Discretization of the bilinear form :math:`b_\mu` as an affine matrix,
+    - ``f``: Discretization of the linear form :math:`f_\mu` as an affine vector,
+    - ``U``: Function space :math:`U := H^1_{0,}(I;L^2(\Omega)) \cap L^2(I;H^1_0(\Omega))` containing the initial condition :math:`u0_\mu` and Dirichlet boundary condition :math:`g_\mu`,
+    - ``V``: Function space :math:`V := H^1_{,0}(I;L^2(\Omega)) \cap L^2(I;H^1_0(\Omega))`.
     """
     
     gdim = {KEY: msh[KEY].geometry.dim for KEY in SpaceTimeKey}
@@ -348,6 +346,19 @@ def simple_wave_structured(K: int = 10,
     r"""Simple parametric wave equation with a structured tensor product discretization.
     
     See `wave_equation_structured`, with :math:`I=(0,1)`, :math:`\Omega=(0,1)^d`, :math:`A_\mu(x) = -\mu \Delta_x` and :math:`\underline{b}_\mu(x) = 0`, :math:`\underline{c}_\mu(x) = 0`
+    
+    Parameters
+    ----------
+    K
+        Number of mesh cells in the time direction.
+    nx
+        Number of mesh cells in each spatial direction, where ``len(nx)`` is the spatial dimension :math:`d`.
+    f, g, u0, u1
+        See `wave_equation_structured`.
+    
+    Returns
+    -------
+    See `wave_equation_structured`.
     """
     
     if np.isscalar(nx) or len(nx) == 1:
@@ -416,30 +427,31 @@ def wave_equation_hilbert(msh: dict[SpaceTimeKey, mesh.Mesh],
     .. note::
         Including the Hilbert transformation, this leads to a Galerkin formulation of the wave equation. (Altough still treating it as a Petrov-Galerkin formulation seems to give more stable results in practice.)
     
-    Args:
-        msh:
-            Dictionary containing the spatial and temporal mesh.
-        A:
-            List of three affine objects ``(A_,b_,c_)`` corresponding to :math:`\underline{A}_\mu,\underline{b}_\mu,\underline{c}_\mu`. Each of these affine objects should be compatible with `utils.interpolate_function`.
-        f:
-            (Parametric) right-hand side. A scalar or an (affine) function with signature ``f(t,x)`` or ``f(mu)(t,x)``.
-        g:
-            (Parametric) Dirichlet boundary condition. A scalar or an (affine) function with signature ``g(t,x)`` or ``g(mu)(t,x)``.
-        u0:
-            (Parametric) Initial condition. A scalar or an (affine) function with signature ``u0(x)`` or ``u0(mu)(x)``.
-        u1:
-            (Parametric) Initial velocity. A scalar or an (affine) function with signature ``u1(x)`` or ``u1(mu)(x)``.
+    Parameters
+    ----------
+    msh
+        Dictionary containing the spatial and temporal mesh.
+    A
+        List of three affine objects ``(A_,b_,c_)`` corresponding to :math:`\underline{A}_\mu,\underline{b}_\mu,\underline{c}_\mu`. Each of these affine objects should be compatible with `utils.interpolate_function`.
+    f
+        (Parametric) right-hand side. A scalar or an (affine) function with signature ``f(t,x)`` or ``f(mu)(t,x)``.
+    g
+        (Parametric) Dirichlet boundary condition. A scalar or an (affine) function with signature ``g(t,x)`` or ``g(mu)(t,x)``.
+    u0
+        (Parametric) Initial condition. A scalar or an (affine) function with signature ``u0(x)`` or ``u0(mu)(x)``.
+    u1
+        (Parametric) Initial velocity. A scalar or an (affine) function with signature ``u1(x)`` or ``u1(mu)(x)``.
+    dbdry
+        Optional, function that takes as input points on the spatial domain boundary and returns a boolean array indicating which of these points are on the spatial part of the Dirichlet boundary, on which the Dirichlet boundary condition ``g`` is applied. If None, the Dirichlet boundary condition will be applied on the entire spatial boundary :math:`\partial\Omega`.
             
     Returns
     -------
-    B :
-        Discretization of the bilinear form :math:`b_\mu` as an affine matrix.
-    f :
-        Discretization of the linear form :math:`f_\mu` as an affine vector.
-    U :
-        Function space :math:`U := H^1_{0,}(I;L^2(\Omega)) \cap L^2(I;H^1_0(\Omega))` containing the initial condition :math:`u0_\mu` and Dirichlet boundary condition :math:`g_\mu`.
-    V :
-        Function space :math:`\tilde{V} := H^1_{0,}(I;L^2(\Omega)) \cap L^2(I;H^1_0(\Omega))`, such that :math:`V = \mathcal{H}_T \tilde{V}`.
+    Tuple ``(B, f, U, V)`` with
+
+    - ``B``: Discretization of the bilinear form :math:`b_\mu` as an affine matrix,
+    - ``f``: Discretization of the linear form :math:`f_\mu` as an affine vector,
+    - ``U``: Function space :math:`U := H^1_{0,}(I;L^2(\Omega)) \cap L^2(I;H^1_0(\Omega))` containing the initial condition :math:`u0_\mu` and Dirichlet boundary condition :math:`g_\mu`,
+    - ``V``: Function space :math:`\tilde{V} := H^1_{0,}(I;L^2(\Omega)) \cap L^2(I;H^1_0(\Omega))`, such that :math:`V = \mathcal{H}_T \tilde{V}`.
     """
     
     gdim = {KEY: msh[KEY].geometry.dim for KEY in SpaceTimeKey}
@@ -566,6 +578,19 @@ def simple_wave_hilbert(K: int = 10,
     r"""Simple parametric wave equation with structured tensor product discretization using the modified hilbert transformation in time.
     
     See `wave_equation_hilbert`, with :math:`I=(0,1)`, :math:`\Omega=(0,1)^d`, :math:`A_\mu(x) = -\mu \Delta_x` and :math:`\underline{b}_\mu(x) = 0`, :math:`\underline{c}_\mu(x) = 0`
+    
+    Parameters
+    ----------
+    K
+        Number of mesh cells in the time direction.
+    nx
+        Number of mesh cells in each spatial direction, where ``len(nx)`` is the spatial dimension :math:`d`.
+    f, g, u0, u1
+        See `wave_equation_hilbert`.
+    
+    Returns
+    -------
+    See `wave_equation_hilbert`.
     """
     
     if np.isscalar(nx) or len(nx) == 1:

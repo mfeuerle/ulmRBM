@@ -32,8 +32,6 @@ class _NormEvaluator(_BasisFollower[Mu]):
     
     with :math:`g`, :math:`A` and the basis :math:`W` affine in :math:`\mu` (a constant basis is the case of one constant term) and coefficients :math:`x`, e.g. the dual norm :math:`\|f(\mu) - B(\mu) U_N u_N\|_{V'}` of the residual of a `ROM`.
     
-    If :math:`g(\mu)` has :math:`p` columns (e.g. several outputs), the norm is evaluated for each column, with the corresponding column of :math:`x`.
-    
     The basis is handled as described in `_BasisFollower`; the first evaluation after a change of the basis calls :meth:`assemble`.
     """
     
@@ -42,13 +40,15 @@ class _NormEvaluator(_BasisFollower[Mu]):
     
     def __init__(self, ip: InnerProduct[Mu], g: AffineLinear[Mu, Vector], A: AffineLinear[Mu, Matrix]):
         r"""
-        Args:
-            ip:
-                Inner product defining the norm.
-            g:
-                Affine decomposition of :math:`g(\mu)` of shape ``(n,)`` or ``(n, p)``.
-            A:
-                Affine decomposition of :math:`A(\mu)` of shape ``(n, m)``.
+
+        Parameters
+        ----------
+        ip
+            Inner product defining the norm.
+        g
+            Affine decomposition of :math:`g(\mu)` of shape ``(n,)`` or ``(n, p)``.
+        A
+            Affine decomposition of :math:`A(\mu)` of shape ``(n, m)``.
         """
         self._ip: InnerProduct[Mu] = ip
         r"""Inner product defining the norm."""
@@ -62,14 +62,16 @@ class _NormEvaluator(_BasisFollower[Mu]):
         r"""
         Evaluate the norms :math:`\|g_i(\mu) - A(\mu) W(\mu) x_i\|`, :math:`i = 1, \ldots, p`, with the basis :math:`W(\mu)` of shape ``(m, N)``.
         
-        Args:
-            mu:
-                Parameter value at which to evaluate the norms.
-            x:
-                Coefficients of shape ``(N,)`` if :math:`g(\mu)` is of shape ``(n,)``, or ``(N, p)`` if it is of shape ``(n, p)``. ``None`` for :math:`x = 0` and ``'min'`` for the :math:`x_i` that minimizes the norm.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate the norms.
+        x
+            Coefficients of shape ``(N,)`` if :math:`g(\mu)` is of shape ``(n,)``, or ``(N, p)`` if it is of shape ``(n, p)``. ``None`` for :math:`x = 0` and ``'min'`` for the :math:`x_i` that minimizes the norm.
         
-        Returns:
-            The norm, scalar if :math:`g(\mu)` is of shape ``(n,)``, otherwise an array of shape ``(p,)``.
+        Returns
+        -------
+        The norm, scalar if :math:`g(\mu)` is of shape ``(n,)``, otherwise an array of shape ``(p,)``.
         """
         self.assemble()
         if isinstance(x, str):
@@ -80,7 +82,20 @@ class _NormEvaluator(_BasisFollower[Mu]):
     
     @abstractmethod
     def _norm(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
-        r"""Evaluate the norm with the current data, without :meth:`assemble`."""
+        r"""
+        Evaluate the norms of `__call__` with the current data, without :meth:`assemble`.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        x
+            Coefficients as in `__call__`, ``None`` for :math:`x = 0`.
+        
+        Returns
+        -------
+        The norms as in `__call__`.
+        """
         ...
     
     @abstractmethod
@@ -88,12 +103,14 @@ class _NormEvaluator(_BasisFollower[Mu]):
         r"""
         Minimizer of the norms of `__call__` over :math:`x`, for a non-empty basis.
         
-        Args:
-            mu:
-                Parameter value at which to minimize.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to minimize.
         
-        Returns:
-            Minimizer :math:`x`, of the shape of ``x`` in `__call__`.
+        Returns
+        -------
+        Minimizer :math:`x`, of the shape of ``x`` in `__call__`.
         """
         ...
 
@@ -223,12 +240,14 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
         r"""
         Coefficients of :math:`A(\mu) W(\mu) = \sum_{q,r} \theta^A_q(\mu)\, \theta^W_r(\mu)\, A_q W_r`.
         
-        Args:
-            mu:
-                Parameter value at which to evaluate the coefficients.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate the coefficients.
         
-        Returns:
-            :math:`\theta^A(\mu) \otimes \theta^W(\mu)`, or :math:`\theta^A(\mu)` for an empty basis.
+        Returns
+        -------
+        :math:`\theta^A(\mu) \otimes \theta^W(\mu)`, or :math:`\theta^A(\mu)` for an empty basis.
         """
         theta_A = np.array([theta(mu) for theta in self._A.theta]).reshape(-1)
         if self._W_theta is None:
@@ -237,7 +256,18 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
 
 
 def _hstack(left: Matrix, right: Matrix) -> Matrix:
-    r"""Horizontal concatenation of two matrices, sparse if one of them is sparse."""
+    r"""
+    Horizontal concatenation of two matrices, sparse if one of them is sparse.
+    
+    Parameters
+    ----------
+    left, right
+        Matrices of shape ``(n, k)`` and ``(n, l)``.
+    
+    Returns
+    -------
+    The matrix ``[left, right]`` of shape ``(n, k + l)``.
+    """
     if sp.issparse(left) or sp.issparse(right):
         return sp.hstack([left, right], format='csr')
     return np.hstack([left, right])
@@ -257,9 +287,11 @@ class _TimeSteppingNormEvaluator(_BasisFollower[Mu]):
     
     def __init__(self, fom: StationaryTimeSteppingGalerkinFOM[Mu]):
         r"""
-        Args:
-            fom:
-                Full-order time-stepping model.
+
+        Parameters
+        ----------
+        fom
+            Full-order time-stepping model.
         """
         evaluator = _FullNormEvaluator if fom.W.is_parametric else _AffineNormEvaluator
         LI, LE = fom.LI.B, fom.LE.B
@@ -300,11 +332,16 @@ class _TimeSteppingNormEvaluator(_BasisFollower[Mu]):
         r"""
         Dual norms :math:`\|r_k(\mu)\|_{W'}`, :math:`k = 0, \ldots, K-1`.
         
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            u:
-                Reduced coefficients :math:`(u_{N,0}, \ldots, u_{N,K})` of shape ``(N, K+1)``.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        u
+            Reduced coefficients :math:`(u_{N,0}, \ldots, u_{N,K})` of shape ``(N, K+1)``.
+        
+        Returns
+        -------
+        Array of shape ``(K,)`` with the dual norms.
         """
         self.assemble()
         if not self._upper:
@@ -316,7 +353,18 @@ class _TimeSteppingNormEvaluator(_BasisFollower[Mu]):
     
     def initial_error(self, mu: Mu, u: np.ndarray) -> float:
         r"""
-        Error :math:`\|u_0(\mu) - W u_{N,0}\|_W` of the initial value, for the reduced coefficients ``u`` of shape ``(N, K+1)``.
+        Error :math:`\|u_0(\mu) - W u_{N,0}\|_W` of the initial value.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        u
+            Reduced coefficients :math:`(u_{N,0}, \ldots, u_{N,K})` of shape ``(N, K+1)``.
+        
+        Returns
+        -------
+        The error.
         """
         self.assemble()
         return self._initial(mu, u[:, 0] if self._upper else None)

@@ -75,36 +75,33 @@ def heat_equation(msh: dict[SpaceTimeKey, mesh.Mesh],
 
     For :math:`d<3` the additional dimensions in the points are treated as zero.
     
-    Args:
-        msh:
-            Dictionary containing the spatial and temporal mesh.
-        A:
-            List of three affine objects ``(A_,b_,c_)`` corresponding to :math:`\uline{A}_\mu,\uline{b}_\mu,\uline{c}_\mu`. Each of these affine objects should be compatible with `utils.interpolate_function`.
-        f:
-            (Parametric) right-hand side. A scalar or an (affine) function with signature ``f(t,x)`` or ``f(mu)(t,x)``.
-        g:
-            (Parametric) Dirichlet boundary condition. A scalar or an (affine) function with signature ``g(t,x)`` or ``g(mu)(t,x)``.
-        u0:
-            (Parametric) Initial condition. A scalar or an (affine) function with signature ``u0(x)`` or ``u0(mu)(x)``.
-        dbdry:
-            Function that takes as input points on the spatial domain boundary and returns a boolean array indicating which of these points are on the spatial part of the Dirichlet boundary, on which the Dirichlet boundary condition ``g`` is applied. If None, the Dirichlet boundary condition will be applied on the entire spatial boundary :math:`\partial\Omega`.
-        output_mode:
-                Choose output (at terminal time). 0 for no output. 1 for flux over boundary. 2 for temperature difference beteen coordinates [0.25, 0.25, 0.25] and [0.75, 0.75, 0.75]
+    Parameters
+    ----------
+    msh
+        Dictionary containing the spatial and temporal mesh.
+    A
+        List of three affine objects ``(A_,b_,c_)`` corresponding to :math:`\uline{A}_\mu,\uline{b}_\mu,\uline{c}_\mu`. Each of these affine objects should be compatible with `utils.interpolate_function`.
+    f
+        (Parametric) right-hand side. A scalar or an (affine) function with signature ``f(t,x)`` or ``f(mu)(t,x)``.
+    g
+        (Parametric) Dirichlet boundary condition. A scalar or an (affine) function with signature ``g(t,x)`` or ``g(mu)(t,x)``.
+    u0
+        (Parametric) Initial condition. A scalar or an (affine) function with signature ``u0(x)`` or ``u0(mu)(x)``.
+    dbdry
+        Optional, function that takes as input points on the spatial domain boundary and returns a boolean array indicating which of these points are on the spatial part of the Dirichlet boundary, on which the Dirichlet boundary condition ``g`` is applied. If None, the Dirichlet boundary condition will be applied on the entire spatial boundary :math:`\partial\Omega`.
+    output_mode
+            Choose output (at terminal time). 0 for no output. 1 for flux over boundary. 2 for temperature difference beteen coordinates [0.25, 0.25, 0.25] and [0.75, 0.75, 0.75]
             
     Returns
     -------
-    B :
-        Discretization of the bilinear form :math:`b_\mu` as an affine matrix.
-    f :
-        Discretization of the linear form :math:`f_\mu` as an affine vector.
-    U :
-        Function space :math:`U := H^1_{0,}(I;L^2(\Omega)) \cap L^2(I;H^1_0(\Omega))` containing the initial condition :math:`u0_\mu` and Dirichlet boundary condition :math:`g_\mu`.
-    V :
-        Function space :math:`V := L^2(I;H^1_0(\Omega))`.
-    l :
-        Output functional for :py:attr:`ulmRBM.fom.FOM.l`.
-    s0 :
-        Contribution of the Dirichlet boundaries to the output.
+    Tuple ``(B, f, U, V, l, s0)`` with
+
+    - ``B``: Discretization of the bilinear form :math:`b_\mu` as an affine matrix,
+    - ``f``: Discretization of the linear form :math:`f_\mu` as an affine vector,
+    - ``U``: Function space :math:`U := H^1_{0,}(I;L^2(\Omega)) \cap L^2(I;H^1_0(\Omega))` containing the initial condition :math:`u0_\mu` and Dirichlet boundary condition :math:`g_\mu`,
+    - ``V``: Function space :math:`V := L^2(I;H^1_0(\Omega))`,
+    - ``l``: Output functional for :py:attr:`ulmRBM.fom.FOM.l`,
+    - ``s0``: Contribution of the Dirichlet boundaries to the output.
     """
     
     gdim = {KEY: msh[KEY].geometry.dim for KEY in SpaceTimeKey}
@@ -240,6 +237,19 @@ def simple_heat(K: int = 10,
     r"""Simple parametric heat problem operators.
     
     See `heat_equation`, with :math:`I=(0,1)`, :math:`\Omega=(0,1)^d`, :math:`A_\mu(x) = -\mu \Delta_x` and :math:`\uline{b}_\mu(x) = 0`, :math:`\uline{c}_\mu(x) = 0`
+    
+    Parameters
+    ----------
+    K
+        Number of mesh cells in the time direction.
+    nx
+        Number of mesh cells in each spatial direction, where ``len(nx)`` is the spatial dimension :math:`d`.
+    f, g, u0, output_mode
+        See `heat_equation`.
+    
+    Returns
+    -------
+    See `heat_equation`.
     """
     
     if np.isscalar(nx) or len(nx) == 1:
@@ -312,18 +322,30 @@ def heat_equation_timestepping(msh: mesh.Mesh,
 
     For :math:`d<3` the additional dimensions in the points are treated as zero.
         
+    Parameters
+    ----------
+    msh
+        Mesh of the spatial domain :math:`\Omega`.
+    A
+        List of three affine objects ``(A_,b_,c_)`` corresponding to :math:`\uline{A}_\mu,\uline{b}_\mu,\uline{c}_\mu`. Each of these affine objects should be compatible with `utils.interpolate_function`.
+    f
+        (Parametric) right-hand side. A scalar or an (affine) function with signature ``f(t,x)`` or ``f(mu)(t,x)``.
+    u0
+        (Parametric) Initial condition. A scalar or an (affine) function with signature ``u0(x)`` or ``u0(mu)(x)``.
+    output_mode
+        Choose output (at terminal time). 0 for no output. 1 for flux over boundary. 2 for temperature difference beteen coordinates [0.25, 0.25, 0.25] and [0.75, 0.75, 0.75]
+    
     Returns
     -------
-    A :
-        Stiffness matrix corresponding to the bilinear form :math:`a_\mu`.
-    M :
-        Mass matrix corresponding to the bilinear form :math:`m`.
-    f :
-        Parametric right-hand side vector corresponding to the linear form :math:`(f_\mu(t), w)_{L^2(\Omega)}`. Signature ``f(mu)(t)``.
-    u0 :
-        Discrete initial condition vector corresponding to :math:`u0_\mu`.
-    W :
-        Function space :math:`W := H^1_0(\Omega)`.
+    Tuple ``(A, M, f, u0, W)`` with
+
+    - ``A``: Stiffness matrix corresponding to the bilinear form :math:`a_\mu`,
+    - ``M``: Mass matrix corresponding to the bilinear form :math:`m`,
+    - ``f``: Parametric right-hand side vector corresponding to the linear form :math:`(f_\mu(t), w)_{L^2(\Omega)}`. Signature ``f(mu)(t)``,
+    - ``u0``: Discrete initial condition vector corresponding to :math:`u0_\mu`,
+    - ``W``: Function space :math:`W := H^1_0(\Omega)`,
+    - ``l``: Output functional for :py:attr:`ulmRBM.fom.FOM.l`, only returned if ``output_mode > 0``,
+    - ``s0``: Contribution of the Dirichlet boundaries to the output, only returned if ``output_mode > 0``.
     """
     
     tdim = msh.topology.dim
@@ -444,32 +466,33 @@ def simple_heat_timestepping(K: int = 10,
     
     See `heat_equation_timestepping`, with :math:`A_\mu(x) = -\mu \Delta_x`, :math:`I = (0,1)` and :math:`\Omega = (0,1)^d`.
     
-    Args:
-        K:
-            Number of time steps.
-        nx:
-            Number of mesh cells in each spatial direction, where ``len(nx)`` is the spatial dimension :math:`d`.
-        f:
-            (Parametric) right-hand side. Either a scalar, a callable such that ``f(t)`` is compatible with `utils.interpolate_function`, or a parametric `AffineFunction` such that ``f(mu)(t)`` is compatible with `utils.interpolate_function`.
-        u0:
-            Initial condition. Either a scalar, or a parametric `AffineObject` compatible with `utils.interpolate_function`.
-        method:
-            Time-stepping method. Supported methods are 'CN' (`crank_nicolson`), 'IE' (`implicit_euler`), and 'EE' (`explicit_euler`).
+    Parameters
+    ----------
+    K
+        Number of time steps.
+    nx
+        Number of mesh cells in each spatial direction, where ``len(nx)`` is the spatial dimension :math:`d`.
+    f
+        (Parametric) right-hand side. Either a scalar, a callable such that ``f(t)`` is compatible with `utils.interpolate_function`, or a parametric `AffineFunction` such that ``f(mu)(t)`` is compatible with `utils.interpolate_function`.
+    u0
+        Initial condition. Either a scalar, or a parametric `AffineObject` compatible with `utils.interpolate_function`.
+    method
+        Time-stepping method. Supported methods are 'CN' (`crank_nicolson`), 'IE' (`implicit_euler`), and 'EE' (`explicit_euler`).
+    output_mode
+        See `heat_equation_timestepping`.
             
     Returns
     -------
-    LI :
-        Implicit time-stepping operator corresponding, see e.g. `crank_nicolson`.
-    LE :
-        Explicit time-stepping operator corresponding, see e.g. `crank_nicolson`.
-    b :
-        Inhomogenity of the time-stepping scheme corresponding, see e.g. `crank_nicolson`.
-    u0 :
-        Discretized initial condition vector corresponding to :math:`u0_\mu`.
-    t :
-        Time grid of the time-stepping scheme.
-    W :
-        Spatial FEniCSx function space :math:`W := H^1_0(\Omega)`.
+    Tuple ``(LI, LE, b, u0, t, W)`` with
+
+    - ``LI``: Implicit time-stepping operator corresponding, see e.g. `crank_nicolson`,
+    - ``LE``: Explicit time-stepping operator corresponding, see e.g. `crank_nicolson`,
+    - ``b``: Inhomogenity of the time-stepping scheme corresponding, see e.g. `crank_nicolson`,
+    - ``u0``: Discretized initial condition vector corresponding to :math:`u0_\mu`,
+    - ``t``: Time grid of the time-stepping scheme,
+    - ``W``: Spatial FEniCSx function space :math:`W := H^1_0(\Omega)`,
+    - ``l``: Output functional for :py:attr:`ulmRBM.fom.FOM.l`, only returned if ``output_mode > 0``,
+    - ``s0``: Contribution of the Dirichlet boundaries to the output, only returned if ``output_mode > 0``.
     """
     
     if method not in ['CN', 'IE', 'EE']:

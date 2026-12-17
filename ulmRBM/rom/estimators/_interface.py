@@ -56,7 +56,14 @@ class ErrorEstimator(_Enrichable[Mu]):
         self._rom: ROM[Mu] = rom
     
     def _link_rom(self, rom: ROM[Mu]):
-        r"""Optional method, called once when the estimator is linked to ``rom``: checks whether the estimator can be used for ``rom`` and sets up what it needs from it, e.g. lets data follow the basis of ``rom``."""
+        r"""
+        Optional method, called once when the estimator is linked to ``rom``: checks whether the estimator can be used for ``rom`` and sets up what it needs from it, e.g. lets data follow the basis of ``rom``.
+        
+        Parameters
+        ----------
+        rom
+            The reduced-order model the estimator is linked to.
+        """
         pass
 
 
@@ -77,9 +84,11 @@ class TwoSidedErrorEstimator(ErrorEstimator[Mu]):
     
     def __init__(self, lower_bound_available: bool):
         r"""
-        Args:
-            lower_bound_available:
-                Whether :meth:`lower_bound` can be evaluated.
+
+        Parameters
+        ----------
+        lower_bound_available
+            Whether :meth:`lower_bound` can be evaluated.
         """
         self._lower_bound_available: bool = lower_bound_available
     
@@ -89,22 +98,46 @@ class TwoSidedErrorEstimator(ErrorEstimator[Mu]):
         return self._lower_bound_available
     
     def lower_bound(self, mu: Mu, *args) -> float | np.ndarray:
-        r"""Guaranteed lower bound of the absolute error, with the same arguments as ``upper_bound``. Raises a ``ValueError`` if it is not available."""
+        r"""
+        Guaranteed lower bound of the absolute error.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        *args
+            The same arguments as for ``upper_bound``.
+        
+        Returns
+        -------
+        The lower bound :math:`\delta(\mu)`, of the shape of ``upper_bound``.
+        """
         if not self.lower_bound_available:
             raise ValueError(f"The lower bound of {self.__class__.__name__} is not available, see its documentation for the required data.")
         return self._lower_bound(mu, *args)
     
     @abstractmethod
     def _lower_bound(self, mu: Mu, *args) -> float | np.ndarray:
-        r"""Lower bound of the absolute error, only called if it is available."""
+        r"""
+        Lower bound of the absolute error, only called if it is available.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        *args
+            The same arguments as for ``upper_bound``.
+        
+        Returns
+        -------
+        The lower bound :math:`\delta(\mu)`, of the shape of ``upper_bound``.
+        """
         ...
 
 
 class StateEstimator(ErrorEstimator[Mu]):
     r"""
     Base class for estimators of the state error :math:`\|u(\mu) - U_N u_N(\mu)\|_U`.
-    
-    For a reduced solution with several columns, e.g. the dual solution of a primal-dual model with several outputs, the error is bounded per column.
     """
     
     @abstractmethod
@@ -112,11 +145,16 @@ class StateEstimator(ErrorEstimator[Mu]):
         r"""
         Guaranteed upper bound of the state error.
         
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            u:
-                Reduced solution :math:`u_N(\mu)` of shape ``(N,)``.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        u
+            Reduced solution :math:`u_N(\mu)` of shape ``(N,)``, or ``(N, p)`` for several columns, e.g. the dual solution of a primal-dual model with :math:`p` outputs.
+        
+        Returns
+        -------
+        The bound, scalar for ``u`` of shape ``(N,)``, otherwise an array of shape ``(p,)`` with the bound of each column.
         """
         ...
 
@@ -129,13 +167,18 @@ class OutputEstimator(ErrorEstimator[Mu]):
     @abstractmethod
     def upper_bound(self, mu: Mu, u: Vector) -> float | np.ndarray:
         r"""
-        Guaranteed upper bound of the output error, a float for a single output and an array of shape ``(p,)`` for ``p`` outputs.
+        Guaranteed upper bound of the output error.
         
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            u:
-                Reduced solution :math:`u_N(\mu)` of shape ``(N,)``.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        u
+            Reduced solution :math:`u_N(\mu)` of shape ``(N,)``.
+        
+        Returns
+        -------
+        The bound, scalar for a single output, otherwise an array of shape ``(p,)`` for the :math:`p` outputs.
         """
         ...
 
@@ -155,13 +198,18 @@ class PrimalDualOutputEstimator(ErrorEstimator[Mu]):
         r"""
         Guaranteed upper bound of the output error.
         
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            u:
-                Reduced primal solution :math:`u_N(\mu)` of shape ``(N,)``.
-            z:
-                Reduced dual solution :math:`z_N(\mu)` of shape ``(N_{\text{dual}},)``.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        u
+            Reduced primal solution :math:`u_N(\mu)` of shape ``(N,)``.
+        z
+            Reduced dual solution :math:`z_N(\mu)` of shape ``(N_dual,)``, or ``(N_dual, p)`` for :math:`p` outputs.
+        
+        Returns
+        -------
+        The bound, scalar for a single output, otherwise an array of shape ``(p,)`` for the :math:`p` outputs.
         """
         ...
 
@@ -174,12 +222,17 @@ class TimeSteppingStateEstimator(ErrorEstimator[Mu]):
     @abstractmethod
     def upper_bound(self, mu: Mu, u: TimeSteppingSolution) -> np.ndarray:
         r"""
-        Guaranteed upper bounds :math:`\Delta_k(\mu)` of the state errors, an array of shape ``(K+1,)``.
+        Guaranteed upper bounds :math:`\Delta_k(\mu)` of the state errors.
         
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            u:
-                Reduced solution, with the reduced coefficients ``u.u`` of shape ``(N, K+1)``.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        u
+            Reduced solution, with the reduced coefficients ``u.u`` of shape ``(N, K+1)``.
+        
+        Returns
+        -------
+        Array of shape ``(K+1,)`` with :math:`\Delta_0(\mu), \ldots, \Delta_K(\mu)`.
         """
         ...
