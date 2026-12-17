@@ -18,7 +18,8 @@ import numpy as np
 
 from ulmRBM.core import Mu, Matrix, Vector
 from ulmRBM.solver import Solver, DirectSolver
-from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM, ParametricOperator
+from ulmRBM.fom import FOM, GalerkinFOM, PrimalDualFOM, PrimalDualGalerkinFOM, ParametricOperator, ParametricGalerkinOperator
+from ulmRBM.fom._models import _Model, _PrimalDualModel
 from ulmRBM.products import RestrictedInnerProduct
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
@@ -29,29 +30,7 @@ from ..estimators import StateEstimator, OutputEstimator, PrimalDualOutputEstima
 from ._common import _TrialTestBases, _GalerkinBases, _ResidualProvider, _bounds, _connect_estimator
 
 
-def _primal_dual_pair(value: object | list | tuple, message: str) -> list:
-    r"""
-    Split a value into the values for the primal and the dual model.
-    
-    Parameters
-    ----------
-    value
-        A list of two values, or a single value for both.
-    message
-        Error message for a list of another length.
-    
-    Returns
-    -------
-    The list ``[primal, dual]``.
-    """
-    if isinstance(value, (list, tuple)):
-        if len(value) != 2:
-            raise ValueError(message)
-        return list(value)
-    return [value, value]
-
-
-class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
+class ROM(_Model[Mu], ParametricOperator[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
     r"""
     Reduced-order model given by a Petrov-Galerkin projection of a full-order model.
     
@@ -87,9 +66,6 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
     V_basis: AffineLinear[Mu, Vector] | None
     """:math:`(m,M)` test space basis matrix, where :math:`M` is the dimension of the reduced test space."""
     
-    _f: AffineLinear[Mu, Vector] | None = None
-    _l: AffineLinear[Mu, Matrix] | None = None
-    
     _state: StateEstimator[Mu] | None
     r"""Estimator of the state error, required for `error_bound`."""
     _output: OutputEstimator[Mu] | PrimalDualOutputEstimator[Mu] | None
@@ -113,13 +89,13 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
     @override
     def f(self) -> AffineLinear[Mu, Vector]:
         self._assemble_f()
-        return self._f
+        return super().f
         
     @property
     @override
     def l(self) -> AffineLinear[Mu, Matrix] | None:
         self._assemble_l()
-        return self._l
+        return super().l
 
     @property
     def U_basis(self) -> Vector:
@@ -163,12 +139,16 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         
         self.fom = fom
         self._trial2test_operator = trial2test
-        ParametricOperator.__init__(self, None, None, None, solver=solver if solver is not None else DirectSolver())
+        self._init_operator(solver if solver is not None else DirectSolver())
+        _Model.__init__(self, None)
         _TrialTestBases.__init__(self, fom.U, fom.V)
         
         self._state = _connect_estimator(self, state, 'state', StateEstimator)
         self._output = _connect_estimator(self, output, 'output', OutputEstimator)
         
+    
+    def _init_operator(self, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]):
+        ParametricOperator.__init__(self, None, None, None, solver=solver)
     
     @override
     def _make_residual(self) -> _NormEvaluator[Mu]:
@@ -192,10 +172,12 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         self._mark_for_assembly()
         match key:
             case BasisKey.TRIAL:
-                if self.U_basis is not None: self._update(U=self.fom.U.restrict(self.U_basis))
+                if self.U_basis is not None: 
+                    self._update(U=self.fom.U.restrict(self.U_basis))
                 else: self.U = None  # reset basis
             case BasisKey.TEST:
-                if self.V_basis is not None: self._update(V=self.fom.V.restrict(self.V_basis))
+                if self.V_basis is not None: 
+                    self._update(V=self.fom.V.restrict(self.V_basis))
                 else: self.V = None  # reset basis
     
     def _mark_for_assembly(self):
@@ -396,7 +378,7 @@ class ROM(FOM[Mu], _TrialTestBases[Mu], _ResidualProvider[Mu]):
         return _bounds(self._output, 'output', lambda mu, u: np.abs(self.output(mu, u)), (mu, u), aub, rub, alb, rlb)
 
 
-class GalerkinROM(GalerkinFOM[Mu], _GalerkinBases[Mu], ROM[Mu]):
+class GalerkinROM(_GalerkinBases[Mu], ROM[Mu], ParametricGalerkinOperator[Mu]):
     r"""
     Reduced-order Galerkin model.
     
@@ -404,16 +386,6 @@ class GalerkinROM(GalerkinFOM[Mu], _GalerkinBases[Mu], ROM[Mu]):
     
     The flags ``coercive`` and ``symmetric`` are inherited from the FOM (the Galerkin projection preserves both). If the FOM is ``coercive``, its stability constant, used by the error estimators, is the coercivity constant, otherwise the inf-sup constant (see `ParametricGalerkinOperator`).
     """
-    
-    @property
-    @override
-    def coercive(self) -> bool:
-        return self.fom.coercive
-    
-    @property
-    @override
-    def symmetric(self) -> bool:
-        return self.fom.symmetric
     
     def __init__(self, 
                  fom: GalerkinFOM[Mu],
@@ -433,12 +405,16 @@ class GalerkinROM(GalerkinFOM[Mu], _GalerkinBases[Mu], ROM[Mu]):
         solver
             Optional, solver for the reduced linear system. Defaults to :class:`DirectSolver`.
         """
-        if not isinstance(fom, GalerkinFOM):
-            raise ValueError("The FOM must be a GalerkinFOM for a GalerkinROM.")
         ROM.__init__(self, fom, state, output, None, solver)
+    
+    @override
+    def _init_operator(self, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]):
+        if not isinstance(self.fom, GalerkinFOM):
+            raise ValueError("The FOM must be a GalerkinFOM for a GalerkinROM.")
+        ParametricGalerkinOperator.__init__(self, None, None, solver=solver, **self.fom._flags())
 
 
-class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
+class PrimalDualROM(_PrimalDualModel[Mu], ROM[Mu]):
     r"""
     Primal-dual reduced-order Petrov-Galerkin model, see `ROM` and `PrimalDualFOM`.
     
@@ -492,14 +468,21 @@ class PrimalDualROM(ROM[Mu], PrimalDualFOM[Mu]):
             Optional, list of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `ROM` and `PrimalDualFOM`.
         """
         
-        solver   = _primal_dual_pair(solver,   "Solver must be a list of two solvers for primal and dual.")
+        if not isinstance(solver, (list, tuple)):
+            solver = [solver, solver]
+        elif len(solver) != 2:
+            raise ValueError("Solver must be a list of two solvers for primal and dual.")
         
-        super().__init__(fom, trial2test=primal_trial2test, solver=solver[0])
-        self.dual = PrimalDualROM(fom.dual, dual_state, None, None, dual_trial2test, None, solver[1], _dual=self) if _dual is None else _dual
-        # linked after the dual model exists, as the estimators may use it
+        ROM.__init__(self, fom, trial2test=primal_trial2test, solver=solver[0])
+        _PrimalDualModel.__init__(self, _dual, state=dual_state, trial2test=dual_trial2test, solver=solver[1])
         self._state = _connect_estimator(self, state, 'state', StateEstimator)
         self._output = _connect_estimator(self, output, 'output', PrimalDualOutputEstimator)
                 
+    @override
+    def _make_dual(self, state: StateEstimator[Mu] | None, trial2test: Callable[[Vector], AffineLinear[Mu, Vector]] | None,
+                   solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None) -> PrimalDualROM[Mu]:
+        return PrimalDualROM(self.fom.dual, state, primal_trial2test=trial2test, solver=solver, _dual=self)
+    
     @override
     def _mark_for_assembly(self):
         super()._mark_for_assembly()
@@ -600,11 +583,9 @@ class PrimalDualGalerkinROM(GalerkinROM[Mu], PrimalDualROM[Mu]):
         solver
             Optional, list of two solvers for the primal and dual model, respectively. Alternatively, a single solver which is used for both models. See also `GalerkinROM` and `PrimalDualGalerkinFOM`.
         """
-        
-        solver   = _primal_dual_pair(solver,   "Solver must be a list of two solvers for primal and dual.")
-
-        super().__init__(fom, solver=solver[0])
-        self.dual = PrimalDualGalerkinROM(fom.dual, dual_state, None, None, solver[1], _dual=self) if _dual is None else _dual
-        # linked after the dual model exists, as the estimators may use it
-        self._state = _connect_estimator(self, state, 'state', StateEstimator)
-        self._output = _connect_estimator(self, output, 'output', PrimalDualOutputEstimator)
+        PrimalDualROM.__init__(self, fom, state, output, dual_state, solver=solver, _dual=_dual)
+    
+    @override
+    def _make_dual(self, state: StateEstimator[Mu] | None, trial2test: None,
+                   solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None) -> PrimalDualGalerkinROM[Mu]:
+        return PrimalDualGalerkinROM(self.fom.dual, state, solver=solver, _dual=self)  # the trial-to-test operator is the identity
