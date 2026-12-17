@@ -46,9 +46,14 @@ def _check_space(U: fem.FunctionSpace):
 def mass_matrix(U: fem.FunctionSpace) -> csr_array:
     r"""Mass matrix :math:`(u,\mathcal{H}_Tv)_{L^2(\Omega)}` including a modified Hilbert transform.
         
-    Args:
-        U :
-            Function space.
+    Parameters
+    ----------
+    U
+        Function space.
+    
+    Returns
+    -------
+    The mass matrix.
     """
     
     _check_space(U)
@@ -73,9 +78,14 @@ def stiffness_matrix(U: fem.FunctionSpace) -> csr_array:
     
     This is equal to :math:`-(\mathcal{H}_T \partial_t u, \partial_t v)_{L^2(\Omega)}`.
         
-    Args:
-        U :
-            Function space.
+    Parameters
+    ----------
+    U
+        Function space.
+    
+    Returns
+    -------
+    The stiffness matrix.
     """
     
     _check_space(U)

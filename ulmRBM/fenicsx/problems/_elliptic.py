@@ -74,39 +74,37 @@ def weak_problem(msh: mesh.Mesh,
 
     Parameters
     ----------
-    msh :
+    msh
         Mesh of the domain :math:`\Omega \in \mathbb{R}^{gdim}`.
-    operator :
+    operator
         Tuple (A, b, c) of affine coefficient objects, where A is the :math:`\mathbb{R}^{gdim \times gdim}` diffusion matrix, b  is the :math:`\mathbb{R}^{gdim}` convection vector, and c is the :math:`\mathbb{R}` reaction coefficient. All have to be compatible with `utils.interpolate_function`.
-    data :
+    data
         Either:
         1) (u_exact, mu_exact): 
         :math:`f,g,h` are calculated from an exact solution :math:`u_{exact}` at a given parameter value :math:`\mu_{exact}`. Has to be compatible with `utils.interpolate_function`.
         2) (f, g, h):
         User-provided affine right-hand side, Dirichlet data list, and
         Neumann data list, have to be compatible with `utils.interpolate_function`.
-    dbdry_U :
+    dbdry_U
         List of boundary locator callables for Dirichlet boundaries of trial space U compateble with `dolfinx.mesh.locate_entities_boundary`.
-    nbdry_U :
+    nbdry_U
         List of boundary locator callables for Neumann boundaries compateble with `dolfinx.mesh.locate_entities_boundary`.
-    dbdry_V :
-        List of boundary locator callables for homogeneous Dirichlet boundaries
+    dbdry_V
+        Optional, list of boundary locator callables for homogeneous Dirichlet boundaries
         of test space V compateble with `dolfinx.mesh.locate_entities_boundary`. If None, it is set to :math:`\partial\Omega \setminus \bigcup_i \Gamma_N^i`, i.e. all boundaries that are not Neumann boundaries for U are treated as homogeneous Dirichlet boundaries for V.
-    U, V :
-        Optional trial/test spaces. Defaults are H1, i.e. first-order Lagrange spaces.
-    A_Space, B_space, C_space, F_space, H_spaces :
-        Optional interpolation spaces for :math:`A,b,c,f,h`. Defaults are L2, i.e. piecewise constant discontinuous Galerkin spaces.
+    U, V
+        Optional, trial/test spaces. Defaults are H1, i.e. first-order Lagrange spaces.
+    A_Space, B_space, C_space, F_space, H_spaces
+        Optional, interpolation spaces for :math:`A,b,c,f,h`. Defaults are L2, i.e. piecewise constant discontinuous Galerkin spaces.
 
     Returns
     -------
-    B :
-        Bilinear form :math:`b`, see also `utils.assemble_matrix` and `assemble_system`.
-    f :
-        Linear form :math:`f`, see also `utils.assemble_vector` and `assemble_system`.
-    U :
-        Trial space with dirichlet boundary conditions.
-    V :
-        Test space with dirichlet boundary conditions.
+    Tuple ``(B, f, U, V)`` with
+
+    - ``B``: Bilinear form :math:`b`, see also `utils.assemble_matrix` and `assemble_system`,
+    - ``f``: Linear form :math:`f`, see also `utils.assemble_vector` and `assemble_system`,
+    - ``U``: Trial space with dirichlet boundary conditions,
+    - ``V``: Test space with dirichlet boundary conditions.
     """
     
     tdim = msh.topology.dim
@@ -224,14 +222,19 @@ def simple_elliptic(n: int | list[int] = 10,
     Dirichlet boundaries for trial and test spaces, i.e. :math:`\Gamma_D =
     \partial\Omega`.
 
-    Args:
-        n : 
-            Number of mesh cells in each spatial direction, where ``len(n)`` is the spatial dimension.
-        f :
-            (Parametric) right-hand side. Any object compatible with `utils.interpolate_function`, or an affine decomposition compatible with `utils.interpolate_function`.
-        g :
-            (Parametric) Dirichlet boundary condition on :math:`\partial\Omega`.
-            Any object compatible with `utils.interpolate_function`, or an affine decomposition compatible with `utils.interpolate_function`.
+    Parameters
+    ----------
+    n
+        Number of mesh cells in each spatial direction, where ``len(n)`` is the spatial dimension.
+    f
+        (Parametric) right-hand side. Any object compatible with `utils.interpolate_function`, or an affine decomposition compatible with `utils.interpolate_function`.
+    g
+        (Parametric) Dirichlet boundary condition on :math:`\partial\Omega`.
+        Any object compatible with `utils.interpolate_function`, or an affine decomposition compatible with `utils.interpolate_function`.
+    
+    Returns
+    -------
+    See `weak_problem`.
     """
     
     if np.isscalar(n) or len(n) == 1:
@@ -297,22 +300,21 @@ def thermal_block(nh: list[int,int],
 
     Parameters
     ----------
-    nh : 
+    nh
         Number of mesh cells in each spatial direction.
-    nblocks : 
+    nblocks
         Number of thermal blocks in each spatial direction.
-    output_mode:
+    output_mode
         Choose output. 0 for no output. 1 for flux over boundary. 2 for temperature difference beteen coordinates [0.25, 0.25] and [0.75, 0.75]
-    plot :
+    plot
         If ``True``, visualize all block indicator functions :math:`\chi_q`.
 
     Returns
     -------
     See `weak_problem` for details on the return values.
-    l :
-        Output functional for :py:attr:`ulmRBM.fom.FOM.l`.
-    s0 :
-        Contribution of the Dirichlet boundaries to the output.
+
+    - ``l``: Output functional for :py:attr:`ulmRBM.fom.FOM.l`,
+    - ``s0``: Contribution of the Dirichlet boundaries to the output.
     """
     msh = mesh.create_unit_square(MPI.COMM_WORLD, *nh)
     gdim = msh.geometry.dim

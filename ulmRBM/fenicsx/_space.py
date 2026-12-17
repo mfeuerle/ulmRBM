@@ -28,18 +28,19 @@ class AffineDirichletBC(AffineLinear[Mu, np.ndarray]):
     def __init__(self, space: fem.FunctionSpace, g: AffineObject[Mu, np.ndarray] | any, entities = None, dofs = None):
         """ Affine Dirichlet boundary condition on a FEniCSx function space.
         
-        Args:
-            space:
-                FEniCSx function space on which the boundary condition is defined.
-            g:
-                AffineObject representing the boundary values of the Dirichlet boundary condition.
-                If g is not an `AffineObject`, it is converted to one using AffineObject([1.0], [g]).
-                Then, if g is (convertible to) an `AffineLinear`, i.e. a (affine) vector, it has to be of length equal to the number of dofs in the function space or equal to the number of dofs restricted by the boundary condition.
-                If it is not (convertible to) an AffineLinear, it is assumed to be a  fenicsx object representing a boundary condition (e.g. a Function a Constant, or a ufl Expression), which has to be supported by :func:`utils.dirichletbc`.
-            entities:
-                Mesh entities (e.g. facets) on which the boundary condition is applied. If entities are given, do not provide dofs. The dofs are determined from the entities using the function space's dofmap.
-            dofs:
-                List of dofs on which the boundary condition is applied. If dofs are given, do not provide entities.
+        Parameters
+        ----------
+        space
+            FEniCSx function space on which the boundary condition is defined.
+        g
+            AffineObject representing the boundary values of the Dirichlet boundary condition.
+            If g is not an `AffineObject`, it is converted to one using AffineObject([1.0], [g]).
+            Then, if g is (convertible to) an `AffineLinear`, i.e. a (affine) vector, it has to be of length equal to the number of dofs in the function space or equal to the number of dofs restricted by the boundary condition.
+            If it is not (convertible to) an AffineLinear, it is assumed to be a  fenicsx object representing a boundary condition (e.g. a Function a Constant, or a ufl Expression), which has to be supported by :func:`utils.dirichletbc`.
+        entities
+            Optional, mesh entities (e.g. facets) on which the boundary condition is applied. If entities are given, do not provide dofs. The dofs are determined from the entities using the function space's dofmap.
+        dofs
+            Optional, list of dofs on which the boundary condition is applied. If dofs are given, do not provide entities.
         """
         if entities is None and dofs is None:
             raise ValueError("Either entities or dofs must be given to define the boundary condition.")
@@ -115,15 +116,17 @@ class AffineDirichletBC(AffineLinear[Mu, np.ndarray]):
     def set(self, mu: Mu, x: np.ndarray = None):
         """Set the boundary condition.
 
-        Args:
-            mu:
-                Parameter value at which to evaluate the boundary condition.
-            x:
-                If given, the boundary condition values will be written to the corresponding dofs in x.
-                Otherwise, a zero vector is created and the boundary condition values are written to the corresponding dofs in this vector.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate the boundary condition.
+        x
+            Optional, if given, the boundary condition values will be written to the corresponding dofs in x.
+            Otherwise, a zero vector is created and the boundary condition values are written to the corresponding dofs in this vector.
                 
-        Returns:
-            If x is given, the boundary condition values will be set inplace. Otherwise, a new vector of length equal to the number of dofs in the function space, with boundary condition values at the corresponding dofs and zeros elsewhere.
+        Returns
+        -------
+        If x is given, the boundary condition values will be set inplace. Otherwise, a new vector of length equal to the number of dofs in the function space, with boundary condition values at the corresponding dofs and zeros elsewhere.
         """
         if x is None:
             x = np.zeros(self.dim)
@@ -146,11 +149,14 @@ class AffineDirichletBC(AffineLinear[Mu, np.ndarray]):
         """
         Convert the affine Dirichlet boundary condition to a FEniCSx DirichletBC object.
         
-        Args:
-            mu:
-                Parameter value at which to evaluate the boundary condition.
-        Returns:
-            A FEniCSx DirichletBC object representing the boundary condition at the given parameter value.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate the boundary condition.
+
+        Returns
+        -------
+        A FEniCSx DirichletBC object representing the boundary condition at the given parameter value.
         """
         g = fem.Function(self.space)
         g.x.array[self.dofs] = self(mu)
@@ -161,13 +167,15 @@ class FEniCSxSpaceWithDirichletBCs:
     """
     def __init__(self, space: fem.FunctionSpace, bcs: list[AffineDirichletBC], warn: bool = True):
         r"""
-        Args:
-            space:
-                Function space to be wrapped.
-            bcs:
-                List of dirichlet boundary conditions.
-            warn:
-                Whether to warn, if there are dofs set by multiple boundary conditions.
+
+        Parameters
+        ----------
+        space
+            Function space to be wrapped.
+        bcs
+            List of dirichlet boundary conditions.
+        warn
+            Whether to warn, if there are dofs set by multiple boundary conditions.
         """
         
         # assert all(bc.space == space for bc in bcs)
@@ -189,11 +197,12 @@ class FEniCSxSpaceWithDirichletBCs:
     def set_dirichletbcs(self, mu, u: np.ndarray | fem.Function):
         r""" Insert the dirichlet boundary conditions into a given vector.
         
-        Args:
-            mu:
-                Parameter value, at which the boundary conditions should be evaluated.
-            u:
-                Vector (or FEniCS function) containing the values at the free dofs, to which the dirichlet boundary conditions should be added. Can either have length equal to the total number of dofs (free + restricted) or only the number of free dofs.
+        Parameters
+        ----------
+        mu
+            Parameter value, at which the boundary conditions should be evaluated.
+        u
+            Vector (or FEniCS function) containing the values at the free dofs, to which the dirichlet boundary conditions should be added. Can either have length equal to the total number of dofs (free + restricted) or only the number of free dofs.
         """ 
         
         is_fenics = isinstance(u, fem.Function)
@@ -221,15 +230,19 @@ class FEniCSxSpaceWithDirichletBCs:
 
 def free_dofs(dim: int, dofs: list[np.ndarray], warn: bool = True) -> np.ndarray[bool]:
     """Determine free dofs from a list of affine Dirichlet boundary conditions.
-    Args:
-        dim:
-            The total number of dofs in the function space.
-        dofs:
-            List of arrays containing the indices of the restricted dofs.
-        warn:
-            If True, a warning is issued if there are conflicting boundary conditions (i.e. multiple boundary conditions restricting the same dof). Note that in this case, the behavior is undefined, i.e. it may lead to unexpected results.
-    Returns:
-        A boolean array of length equal to the number of dofs in the function space, where True indicates a free dof and False indicates a restricted dof (i.e. restricted by at least one boundary condition in the list).
+
+    Parameters
+    ----------
+    dim
+        The total number of dofs in the function space.
+    dofs
+        List of arrays containing the indices of the restricted dofs.
+    warn
+        If True, a warning is issued if there are conflicting boundary conditions (i.e. multiple boundary conditions restricting the same dof). Note that in this case, the behavior is undefined, i.e. it may lead to unexpected results.
+
+    Returns
+    -------
+    A boolean array of length equal to the number of dofs in the function space, where True indicates a free dof and False indicates a restricted dof (i.e. restricted by at least one boundary condition in the list).
     """
     
     if len(dofs) == 0:
@@ -255,14 +268,16 @@ def split_components(u: np.ndarray, spaces: list[FEniCSxSpaceWithDirichletBCs]) 
 
     Given a 1D array ``u`` that contains concatenated subvectors corresponding to the free degrees-of-freedom of several :class:`FEniCSxSpaceWithDirichletBCs`, return a list with each subvector in the same order as the provided spaces.
 
-    Args:
-        u:
-            1D numpy array containing the concatenated components for all provided spaces.
-        spaces:
-            One or more :class:`FEniCSxSpaceWithDirichletBCs` objects. The order of the spaces determines how ``u`` is sliced.
+    Parameters
+    ----------
+    u
+        1D numpy array containing the concatenated components for all provided spaces.
+    spaces
+        One or more :class:`FEniCSxSpaceWithDirichletBCs` objects. The order of the spaces determines how ``u`` is sliced.
 
-    Returns:
-        A list of 1D numpy arrays where the i-th element is the subvector containing the dofs of ``u`` corresponding to ``spaces[i]``.
+    Returns
+    -------
+    A list of 1D numpy arrays where the i-th element is the subvector containing the dofs of ``u`` corresponding to ``spaces[i]``.
     """
     
     n = [s._ndofs for s in spaces]
@@ -313,28 +328,27 @@ def apply_dirichletbc(B: np.ndarray | sparray | AffineObject[Mu, np.ndarray | sp
         \tilde{l} = l_{F_U},\qquad
         s0 = l_{D_U}^Tg_{D_U}.
 
-    Args:
-        B :
-            System matrix assembled on the full spaces, i.e. ``B.shape = (V.dim,U.dim)``.
-        f :
-            Right-hand side vector assembled on the full test space, i.e. ``f.shape = (V.dim,)``.
-        U :
-            Trial space including the Dirichlet boundary data :math:`g` and the dof split :math:`F_U,D_U`.
-        V :
-            Test space including the dof split :math:`F_V,D_V`. The dirichlet dofs of the test space are removed in the final system, enforcing homogeneous Dirichlet constraints on the test space.
-        l :
-            1D vector for computing the output :math:`s = lu`, i.e. ``l.shape = (U.dim,)``.
+    Parameters
+    ----------
+    B
+        System matrix assembled on the full spaces, i.e. ``B.shape = (V.dim,U.dim)``.
+    f
+        Right-hand side vector assembled on the full test space, i.e. ``f.shape = (V.dim,)``.
+    U
+        Trial space including the Dirichlet boundary data :math:`g` and the dof split :math:`F_U,D_U`.
+    V
+        Test space including the dof split :math:`F_V,D_V`. The dirichlet dofs of the test space are removed in the final system, enforcing homogeneous Dirichlet constraints on the test space.
+    l
+        Optional, 1D vector for computing the output :math:`s = lu`, i.e. ``l.shape = (U.dim,)``.
 
     Returns
-    ---------
-        B : 
-            Reduced system matrix :math:`\tilde{B}` on the free trial/test dofs, i.e. ``B.shape = (sum(V.dofs), sum(U.dofs))``.
-        f :
-            Reduced right-hand side :math:`\tilde{f}` on the free test dofs, i.e. ``f.shape = (sum(V.dofs),)``.
-        l :
-            Reduced row vector :math:`\tilde{l}`, i.e. ``l.shape = (sum(U.dofs),)``. (Only returned if ``l`` is provided.)
-        s0 :
-            Contribution to the output by the Dirichlet boundaries. (Only returned if ``l`` is provided.)
+    -------
+    Tuple ``(B, f, l, s0)`` with
+
+    - ``B``: Reduced system matrix :math:`\tilde{B}` on the free trial/test dofs, i.e. ``B.shape = (sum(V.dofs), sum(U.dofs))``,
+    - ``f``: Reduced right-hand side :math:`\tilde{f}` on the free test dofs, i.e. ``f.shape = (sum(V.dofs),)``,
+    - ``l``: Reduced row vector :math:`\tilde{l}`, i.e. ``l.shape = (sum(U.dofs),)``. (Only returned if ``l`` is provided.),
+    - ``s0``: Contribution to the output by the Dirichlet boundaries. (Only returned if ``l`` is provided.).
     """    
     
     # B = wrap_affinelinear(B)
@@ -396,6 +410,19 @@ def assemble_system(B: ufl.Form | AffineObject[Mu, ufl.Form],
     r"""Assemble a (parametric) linear system and applying Dirichlet boundary conditions.
     
     Just a wrapper around `utils.assemble_matrix`, `utils.assemble_vector` and `apply_dirichletbc` for convenience.
+    
+    Parameters
+    ----------
+    B, f
+        (Affine) bilinear and linear form.
+    U, V
+        Trial and test space with Dirichlet boundary conditions.
+    l
+        Optional, (affine) linear form of the output.
+    
+    Returns
+    -------
+    See `apply_dirichletbc`.
     """
     if l is not None: l = utils.assemble_vector(l)
     return apply_dirichletbc(utils.assemble_matrix(B), utils.assemble_vector(f), U, V, l)

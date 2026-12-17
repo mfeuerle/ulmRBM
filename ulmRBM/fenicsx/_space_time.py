@@ -46,14 +46,16 @@ def interpolate_space_time(U: dict[SpaceTimeKey, fem.FunctionSpace], u: Callable
     
     Consider the tensor-product of two FEniCSx function spaces :math:`U = U_x \otimes U_t` with the spatial function space :math:`U_x` and the temporal function space :math:`U_t`, and a function :math:`u(t,x)` defined on the space-time domain. This function interpolates :math:`u` into the tensor-product function space :math:`U`.
     
-    Args:
-        U:
-            Tensor-product of two FEniCSx function spaces :math:`U = U_x \otimes U_t` given by its parts :math:`U_x` and :math:`U_t`.
-        u:
-            Function :math:`u(t,x)` to interpolate into the tensor-product function space :math:`U`. Thereby, for fixed :math:`t`, the function :math:`u(t,\cdot)` should be compatible with `dolfinx.fem.Function.interpolate`.
+    Parameters
+    ----------
+    U
+        Tensor-product of two FEniCSx function spaces :math:`U = U_x \otimes U_t` given by its parts :math:`U_x` and :math:`U_t`.
+    u
+        Function :math:`u(t,x)` to interpolate into the tensor-product function space :math:`U`. Thereby, for fixed :math:`t`, the function :math:`u(t,\cdot)` should be compatible with `dolfinx.fem.Function.interpolate`.
     
-    Returns:
-        Matrix representation of the interpolated function :math:`u`, with ``out[i,k]`` being the value of the interpolated function at the :math:`i`-th spatial dof and the :math:`k`-th temporal dof.
+    Returns
+    -------
+    Matrix representation of the interpolated function :math:`u`, with ``out[i,k]`` being the value of the interpolated function at the :math:`i`-th spatial dof and the :math:`k`-th temporal dof.
     """
     
     if np.isscalar(u):
@@ -103,17 +105,19 @@ class SpaceTimeAffineDirichletBC(AffineLinear[Mu, np.ndarray]):
                  entities: np.ndarray[int] = None, 
                  dofs: np.ndarray[int] = None):
         r"""
-        Args:
-            key:
-                Key indicating whether the boundary condition is applied in space or time.
-            space:
-                Tensor-product space :math:`U: U_x\otimes U_t` given by its parts :math:`U_x` and :math:`U_t`.
-            g:
-                Affine representation of the boundary condition values of shape ``(dim[SPACE], dim[TIME])`` or a scalar. Alternatively, for a spatial boundary condition of shape ``(len(dofs), dim[TIME])`` or for a temporal boundary condition of shape ``(dim[SPACE], len(dofs))``.
-            entities:
-                Mesh entities (e.g. facets) on the temporal or spatial domain (as defined by `key`) on which the boundary condition is applied. If entities are given, do not provide dofs. The dofs are determined from the entities using the function space's dofmap.
-            dofs:
-                List of dofs on the temporal or spatial domain (as defined by `key`) on which the boundary condition is applied. If dofs are given, do not provide entities.
+
+        Parameters
+        ----------
+        key
+            Key indicating whether the boundary condition is applied in space or time.
+        space
+            Tensor-product space :math:`U: U_x\otimes U_t` given by its parts :math:`U_x` and :math:`U_t`.
+        g
+            Affine representation of the boundary condition values of shape ``(dim[SPACE], dim[TIME])`` or a scalar. Alternatively, for a spatial boundary condition of shape ``(len(dofs), dim[TIME])`` or for a temporal boundary condition of shape ``(dim[SPACE], len(dofs))``.
+        entities
+            Optional, mesh entities (e.g. facets) on the temporal or spatial domain (as defined by `key`) on which the boundary condition is applied. If entities are given, do not provide dofs. The dofs are determined from the entities using the function space's dofmap.
+        dofs
+            Optional, list of dofs on the temporal or spatial domain (as defined by `key`) on which the boundary condition is applied. If dofs are given, do not provide entities.
         """
         
         if entities is None and dofs is None:
@@ -185,14 +189,16 @@ class SpaceTimeAffineDirichletBC(AffineLinear[Mu, np.ndarray]):
     def set(self, mu: Mu, x: np.ndarray = None):
         r"""Set the boundary condition.
         
-        Args:
-            mu:
-                Parameter value at which to evaluate the boundary condition.
-            x:
-                Vector on which the boundary condition values will be set. If ``None``, a zero vector is used. The vector must have length equal to the total number of dofs in the space-time function space, i.e. ``dim[SPACE]*dim[TIME]``, such that, after ``x.reshape(dim[SPACE], dim[TIME])``, the the first dimension corresponds to the spatial dofs and the second dimension to the temporal dofs. Alternatively, a vector of length equal to the number of free / unrestricted dofs.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate the boundary condition.
+        x
+            Optional, vector on which the boundary condition values will be set. If ``None``, a zero vector is used. The vector must have length equal to the total number of dofs in the space-time function space, i.e. ``dim[SPACE]*dim[TIME]``, such that, after ``x.reshape(dim[SPACE], dim[TIME])``, the the first dimension corresponds to the spatial dofs and the second dimension to the temporal dofs. Alternatively, a vector of length equal to the number of free / unrestricted dofs.
                 
-        Returns:
-            Vector with set boundary condition values of shape ``(dim[SPACE]*dim[TIME],)``.
+        Returns
+        -------
+        Vector with set boundary condition values of shape ``(dim[SPACE]*dim[TIME],)``.
         """
         
         full_dim = self.dim[SPACE]*self.dim[TIME]
@@ -219,7 +225,16 @@ def zero_overlapping_space_time_bcs(bcs: list[SpaceTimeAffineDirichletBC], prior
     
     `SpaceTimeAffineDirichletBC` represents a boundary condition either exclusively in space or in time, e.g. it specifies either ``u[:,bc1.key_dofs].flatten() = bc1`` or ``u[bc2.key_dofs,:].flatten() = bc2`. Now, if there are at least one boundary condition in space and time, there will be an overlap ``u[bc2.key_dofs,bc1.key_dofs]``, wich is defined by both boundary conditions. Compleatly removing these dofs from one boundary condition gets quite complex. So, this is a simple work-around by setting the values of one of the boundary conditions at these overlapping dofs to zero, i.e. they are still part of both boundary conditions, but one of them has zero values at the overlapping dofs.
     
-    The list of boundary conditions is returned with the priority boundary conditions (with non-zero values at the overlapping dofs) at the end of the list, i.e. if boundary conditions are set in order, the one with ``priority`` will be applied last and thus overriding any set values of the others.
+    Parameters
+    ----------
+    bcs
+        Boundary conditions, each either in space or in time.
+    priority
+        Key of the boundary conditions that keep their values at the overlapping dofs.
+    
+    Returns
+    -------
+    The boundary conditions with the priority boundary conditions at the end of the list, i.e. if boundary conditions are set in order, the one with ``priority`` will be applied last and thus overriding any set values of the others.
     """
     bcs = [bc for bc in bcs if bc.key != priority] + [bc for bc in bcs if bc.key == priority]
     
@@ -254,15 +269,17 @@ class SpaceTimeFEniCSxSpaceWithDirichletBCs:
     
     def __init__(self, space: dict[SpaceTimeKey, fem.FunctionSpace], bcs: list[SpaceTimeAffineDirichletBC], warn: bool = True, priority: SpaceTimeKey = TIME):
         r"""
-        Args:
-            space:
-                Tensor-product space :math:`U: U_x\otimes U_t` given by its parts :math:`U_x` and :math:`U_t`.
-            bcs:
-                List of dirichlet boundary conditions.
-            warn:
-                Whether to warn, if there are spatial dofs set by multiple spatial boundary conditions or temporal dofs set by multiple temporal boundary conditions.
-            priority:
-                Key indicating whether the spatial or temporal boundary conditions have priority, i.e. if there are conflicting boundary conditions at a few dofs, the boundary conditions with this key will override the others.
+
+        Parameters
+        ----------
+        space
+            Tensor-product space :math:`U: U_x\otimes U_t` given by its parts :math:`U_x` and :math:`U_t`.
+        bcs
+            List of dirichlet boundary conditions.
+        warn
+            Whether to warn, if there are spatial dofs set by multiple spatial boundary conditions or temporal dofs set by multiple temporal boundary conditions.
+        priority
+            Key indicating whether the spatial or temporal boundary conditions have priority, i.e. if there are conflicting boundary conditions at a few dofs, the boundary conditions with this key will override the others.
         """
         
         if any([bc.space[KEY] != space[KEY] for KEY in SpaceTimeKey for bc in bcs]):
@@ -282,18 +299,20 @@ class SpaceTimeFEniCSxSpaceWithDirichletBCs:
     def set_dirichletbcs(self, mu, u: np.ndarray | list[fem.Function], as_matrix: bool | None = None) -> np.ndarray | list[fem.Function]:
         r""" Insert the dirichlet boundary conditions into a given vector.
         
-        Args:
-            mu:
-                Parameter value, at which the boundary conditions should be evaluated.
-            u:
-                Either a 1D vector of shape ``(dim[SPACE]*dim[TIME],)`` or ``(free_dofs[SPACE]*free_dofs[TIME])``,
-                a 2D matrix of shape ``(dim[SPACE], dim[TIME])``, ``(free_dofs[SPACE], dim[TIME])``, ``(dim[SPACE], free_dofs[TIME])`` or ``(free_dofs[SPACE], free_dofs[TIME])``,
-                or a list of spatial FEniCS functions of length ``dim[TIME]``. Thereby, ``free_dofs[SPACE/TIME]`` denote the dofs, which are not restricted by any of the spatial/temporal boundary conditions.
-            as_matrix:
-                If True, the output will be a 2D matrix of shape ``(dim[SPACE], dim[TIME])``. If False, the output will be a 1D vector of shape ``(dim[SPACE]*dim[TIME],)``. If None, the output will have the same shape as the input u, i.e. matrix, vector or list of FEniCS functions.
+        Parameters
+        ----------
+        mu
+            Parameter value, at which the boundary conditions should be evaluated.
+        u
+            Either a 1D vector of shape ``(dim[SPACE]*dim[TIME],)`` or ``(free_dofs[SPACE]*free_dofs[TIME])``,
+            a 2D matrix of shape ``(dim[SPACE], dim[TIME])``, ``(free_dofs[SPACE], dim[TIME])``, ``(dim[SPACE], free_dofs[TIME])`` or ``(free_dofs[SPACE], free_dofs[TIME])``,
+            or a list of spatial FEniCS functions of length ``dim[TIME]``. Thereby, ``free_dofs[SPACE/TIME]`` denote the dofs, which are not restricted by any of the spatial/temporal boundary conditions.
+        as_matrix
+            Optional, if True, the output will be a 2D matrix of shape ``(dim[SPACE], dim[TIME])``. If False, the output will be a 1D vector of shape ``(dim[SPACE]*dim[TIME],)``. If None, the output will have the same shape as the input u, i.e. matrix, vector or list of FEniCS functions.
                 
-        Returns:
-            Vector of shape ``(dim[SPACE]*dim[TIME],)``, matrix of shape ``(dim[SPACE], dim[TIME])`` or list of FEniCS functions of length ``dim[TIME]`` with set boundary condition values of shape, depending on the shape of ``u`` and the value of ``as_matrix``.        
+        Returns
+        -------
+        Vector of shape ``(dim[SPACE]*dim[TIME],)``, matrix of shape ``(dim[SPACE], dim[TIME])`` or list of FEniCS functions of length ``dim[TIME]`` with set boundary condition values of shape, depending on the shape of ``u`` and the value of ``as_matrix``.        
         """ 
         
         is_fenics = isinstance(u[0], fem.Function)
@@ -357,28 +376,27 @@ def apply_dirichletbc_space_time(B: list[dict[SpaceTimeKey, AffineLinear[Mu, Mat
                     l: AffineLinear[Mu, Vector] | None = None) -> tuple[AffineLinear[Mu,Matrix], AffineLinear[Mu,Vector], AffineLinear[Mu,Vector], AffineLinear[Mu,Number]]:
     r"""Apply Space-Time Dirichlet boundary condtions to the right-hand side.
     
-    Args:
-        B:
-            System matrix given by ``B = B_i[SPACE] \otimes B_i[TIME]`` for each ``i`` in ``len(B)``.
-        f:
-            Right-hand side vector.
-        U:
-            Function space containing the Dirichlet boundary conditions.
-        V:
-            Function space for the solution.
-        l :
-            1D vector for computing the output :math:`s = lu`, i.e. ``l.shape = (U.dim,)``.
+    Parameters
+    ----------
+    B
+        System matrix given by ``B = B_i[SPACE] \otimes B_i[TIME]`` for each ``i`` in ``len(B)``.
+    f
+        Right-hand side vector.
+    U
+        Function space containing the Dirichlet boundary conditions.
+    V
+        Function space for the solution.
+    l
+        Optional, 1D vector for computing the output :math:`s = lu`, i.e. ``l.shape = (U.dim,)``.
             
     Returns
     -------
-    B:
-        System matrix with test and trial Dirichlet boundary dofs removed.
-    f:
-        Right-hand side vector with test Dirichlet boundary dofs removed and trial Dirichlet boundary conditions applied.
-    l :
-        Reduced row vector :math:`\tilde{l}`, i.e. ``l.shape = (sum(U.dofs),)``. (Only returned if ``l`` is provided.)
-    s0 :
-        Contribution to the output by the Dirichlet boundaries. (Only returned if ``l`` is provided.)
+    Tuple ``(B, f, l, s0)`` with
+
+    - ``B``: System matrix with test and trial Dirichlet boundary dofs removed,
+    - ``f``: Right-hand side vector with test Dirichlet boundary dofs removed and trial Dirichlet boundary conditions applied,
+    - ``l``: Reduced row vector :math:`\tilde{l}`, i.e. ``l.shape = (sum(U.dofs),)``. (Only returned if ``l`` is provided.),
+    - ``s0``: Contribution to the output by the Dirichlet boundaries. (Only returned if ``l`` is provided.).
     """
     B = [{KEY: wrap_affinelinear(Bi[KEY]) for KEY in SpaceTimeKey} for Bi in B]
     f = wrap_affinelinear(f)
