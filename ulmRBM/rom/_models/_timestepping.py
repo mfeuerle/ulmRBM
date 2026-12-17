@@ -100,19 +100,6 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
     def W_basis(self) -> Vector:
         return self._followed_basis(BasisKey.TRIAL)
     
-    @override
-    def _basis_changed(self, key: BasisKey):
-        self.W = None if self.W_basis is None else self.fom.W.restrict(self.W_basis)
-        self._need_assemble = True
-    
-    @override
-    def _make_residual(self) -> _TimeSteppingResidual[Mu]:
-        r"""Evaluator of the residuals of the time steps and of the error of the initial value, online-efficient unless the inner product of :math:`W` is parameter-dependent."""
-        if self.fom.W.is_parametric:
-            OnlineEfficiencyWarning.issue("The residual of the reduced-order model", "the inner product of W is parameter-dependent, so it is evaluated in the full dimension")
-        return _TimeSteppingResidual(self.fom)
-        
-    
     @property
     @override
     def n(self):
@@ -136,22 +123,17 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         _GalerkinTrialTestBasis.__init__(self, fom.W, fom.W)
         self._state = _connect_estimator(self, state, 'state', TimeSteppingStateEstimator)
         
-    def enrich_estimators(self, mu: Mu, state: bool = False):
-        r"""
-        Enrich the selected estimators with the offline sample :math:`\mu`, see `ErrorEstimator.enrich`.
+    @override
+    def _make_residual(self) -> _TimeSteppingResidual[Mu]:
+        r"""Evaluator of the residuals of the time steps and of the error of the initial value, online-efficient unless the inner product of :math:`W` is parameter-dependent."""
+        if self.fom.W.is_parametric:
+            OnlineEfficiencyWarning.issue("The residual of the reduced-order model", "the inner product of W is parameter-dependent, so it is evaluated in the full dimension")
+        return _TimeSteppingResidual(self.fom)
         
-        Everything an estimator is based on is enriched as well; samples already used are skipped.
-        
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            state:
-                If ``True``, enrich the state estimator.
-        """
-        if state:
-            if self._state is None:
-                raise ValueError("No state estimator was given to the reduced-order model.")
-            self._state.enrich(mu)
+    @override
+    def _basis_changed(self, key: BasisKey):
+        self.W = None if self.W_basis is None else self.fom.W.restrict(self.W_basis)
+        self._need_assemble = True
         
     def assemble(self):
         r"""Assemble the reduced-order model based on the reduced basis.
@@ -187,7 +169,23 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
             self.b = None
             self.u0 = None
             self.l = None
+
+    def enrich_estimators(self, mu: Mu, state: bool = False):
+        r"""
+        Enrich the selected estimators with the offline sample :math:`\mu`, see `ErrorEstimator.enrich`.
         
+        Everything an estimator is based on is enriched as well; samples already used are skipped.
+        
+        Args:
+            mu:
+                Parameter value :math:`\mu`.
+            state:
+                If ``True``, enrich the state estimator.
+        """
+        if state:
+            if self._state is None:
+                raise ValueError("No state estimator was given to the reduced-order model.")
+            self._state.enrich(mu)
         
     def reconstruct(self, mu: Mu, u: TimeSteppingSolution = None) -> TimeSteppingSolution:
         r"""
