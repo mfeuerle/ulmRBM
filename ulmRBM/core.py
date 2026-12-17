@@ -189,3 +189,38 @@ def unwrap(obj):
     :attr:`~TrivialParametric.data` if ``obj`` is a :class:`TrivialParametric`, otherwise ``obj`` unchanged.
     """
     return obj.data if isinstance(obj, TrivialParametric) else obj
+
+def _same_mu(mu1: Mu, mu2: Mu) -> bool:
+    r"""
+    Whether two parameter values are the same: identical objects, or equal values as arrays (e.g. numbers, arrays, lists, or objects comparing by ``__eq__``).
+    
+    Parameters
+    ----------
+    mu1, mu2
+        The parameter values.
+    
+    Returns
+    -------
+    ``True`` if they are the same, ``False`` also if they can not be compared.
+    """
+    if mu1 is mu2:
+        return True
+    try:
+        return bool(np.array_equal(np.asarray(mu1), np.asarray(mu2)))
+    except Exception:
+        return False
+
+def _copy_mu(mu: Mu) -> Mu:
+    r"""
+    A parameter value to store, e.g. to recognize it later by `_same_mu`: arrays are copied, so that later in-place changes of the given array do not change the stored value. Other objects are stored as they are and must not be changed in place.
+    
+    Parameters
+    ----------
+    mu
+        The parameter value.
+    
+    Returns
+    -------
+    A copy of ``mu`` if it is an array, otherwise ``mu``.
+    """
+    return np.array(mu) if isinstance(mu, np.ndarray) else mu

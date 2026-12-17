@@ -28,8 +28,8 @@ f = AffineFunction([1.0], [lambda t,x: np.ones(x.shape[1])])
 u0 = AffineObject([1.0], [lambda x:  np.sin(np.pi*x[0])])
 
 LI, LE, b, u0, t, W_fnx = simple_heat_timestepping(K, nx, f, u0)
-W = norms.h10(W_fnx, DirectSolver(factorize=True))
-LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True)
+W = norms.h10(W_fnx, DirectSolver())
+LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True, solver=DirectSolver())
 LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct')
 
 fom = StationaryTimeSteppingGalerkinFOM(LI, LE, b, u0, t)

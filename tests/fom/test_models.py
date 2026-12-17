@@ -15,7 +15,7 @@ from ulmRBM.fom import (
 from ulmRBM.solver import DirectSolver
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.affine import AffineLinear
-from tests.problems import StationaryProblem
+from tests.problems import StationaryProblem, CountingSolver
 from tests.fom.test_operators import OperatorContract
 
 RTOL = 1e-6
@@ -60,7 +60,15 @@ class ModelContract(OperatorContract):
         problem.fmt = 'dense'
         model = self.make(problem, solver=None)
         mu = problem.mus()[0]
-        np.testing.assert_allclose(model.solve(mu), problem.solution(mu), rtol=1e-4)  # default tolerance of GMRES
+        with pytest.warns(UserWarning, match="No solver specified"):
+            np.testing.assert_allclose(model.solve(mu), problem.solution(mu), rtol=1e-10)
+
+    def test_solve_with_right_hand_side(self, case, rng):
+        """``solve`` with a right-hand side solves with the system matrix instead of computing the state."""
+        model, problem = case
+        mu = problem.mus()[0]
+        x = rng.standard_normal(problem.n)
+        np.testing.assert_allclose(model.solve(mu, problem.B_dense(mu) @ x), x, rtol=1e-8)
 
     def test_custom_solver_is_used(self, case):
         _, problem = case
@@ -134,12 +142,15 @@ class PrimalDualContract:
         np.testing.assert_allclose(transposed.stability(mu), model.stability(mu), rtol=RTOL)
         np.testing.assert_allclose(transposed.continuity(mu), model.continuity(mu), rtol=RTOL)
 
-    def test_separate_solvers(self, case):
+    def test_dual_uses_primal_factorization(self, case):
+        r"""The dual model solves with :math:`B(\mu)^T` by the solver and factorization of the primal model."""
         _, problem = case
-        model = self.make(problem, solver=[DirectSolver(), DirectSolver(factorize=True)])
-        assert model._solver is not model.dual._solver
-        with pytest.raises(ValueError):
-            self.make(problem, solver=[DirectSolver()] * 3)
+        solver = CountingSolver()
+        model = self.make(problem, solver=solver)
+        mu = problem.mus()[0]
+        np.testing.assert_allclose(model.solve(mu), problem.solution(mu), rtol=RTOL)
+        np.testing.assert_allclose(model.dual.solve(mu), problem.dual_solution(mu), rtol=RTOL)
+        assert solver.count == 1
 
     def test_output_functional_is_required(self, problem):
         with pytest.raises(ValueError):
@@ -254,8 +265,10 @@ class TestPrimalDualGalerkinFOM(TestGalerkinFOM, PrimalDualContract):
 def test_fom_takes_solver_of_operator():
     """A `ParametricOperator` given as ``B`` brings its solver along, unless a solver is given explicitly."""
     problem = StationaryProblem(galerkin=False)
-    solver = DirectSolver()
+    mu = problem.mus()[0]
+    solver, other = CountingSolver(), CountingSolver()
     op = ParametricOperator(problem.B, problem.U, problem.V, solver=solver)
-    assert FOM(op, problem.f).solver is solver
-    other = DirectSolver()
-    assert FOM(op, problem.f, solver=other).solver is other
+    np.testing.assert_allclose(FOM(op, problem.f).solve(mu), problem.solution(mu), rtol=RTOL)
+    assert solver.count == 1
+    np.testing.assert_allclose(FOM(op, problem.f, solver=other).solve(mu), problem.solution(mu), rtol=RTOL)
+    assert solver.count == 1 and other.count == 1

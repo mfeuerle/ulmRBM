@@ -51,11 +51,13 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         self.assemble()
         return self._LI
     @LI.setter
-    def LI(self, value: AffineLinear[Mu, Matrix]):
+    def LI(self, value: AffineLinear[Mu, Matrix] | None):
+        # one operator for all bases, so that its solver is kept
         if value is not None:
-            self._LI = ParametricGalerkinOperator(value, self.W, coercive=self.fom.LI.coercive, symmetric=self.fom.LI.symmetric)
+            self._LI._update(B=value, U=self.W)
         else:
-            self._LI = None
+            self._LI._set_matrix(None)  # reset basis
+            self._LI.U = None
         
     @property
     @override
@@ -117,11 +119,14 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         state
             Optional, estimator of the state errors, e.g. `TimeSteppingResidualStateEstimator`. Required for `error_bound`. It is linked to the model, see `ErrorEstimator.rom`.
         solver
-            Optional, solver for the implicit operations. Defaults to a direct solver with factorization.
+            Optional, solver for the implicit operations. Defaults to `DirectSolver`.
         """
         self.fom = fom
         self.t = fom.t
-        self._solver = solver if solver is not None else DirectSolver(factorize=True)
+        self._LI: ParametricGalerkinOperator[Mu] = ParametricGalerkinOperator(
+            None, None, coercive=fom.LI.coercive, symmetric=fom.LI.symmetric,
+            solver=solver if solver is not None else DirectSolver())
+        r"""Reduced implicit operator, updated on changes of the basis."""
         _GalerkinBases.__init__(self, fom.W, fom.W)
         self._state = _connect_estimator(self, state, 'state', TimeSteppingStateEstimator)
         
@@ -161,15 +166,13 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
             
             if not self.fom.W.is_parametric:
                 # orthogonal projection of u0 onto W_basis w.r.t. the self.fom.W inner product if W is parameter-independent
-                solver = DirectSolver(factorize=True)
-                Ub_U_Ub = self.W(NO_MU)
+                inverse = DirectSolver().invert(self.W(NO_MU))
                 Ub_U = W_basis.T @ self.fom.W(NO_MU)
-                orthogonal_projection = lambda u: solver(Ub_U_Ub, Ub_U @ u)
-                self.u0 = self.fom.u0.apply2data(orthogonal_projection)
+                self.u0 = self.fom.u0.apply2data(lambda u: inverse(Ub_U @ u))
             else:
-                solver = DirectSolver(factorize=True)
-                projection = lambda u: solver(self.W_basis, u)
-                self.u0 = self.fom.u0.apply2data(projection)
+                # least-squares projection otherwise
+                inverse = DirectSolver().invert(W_basis)
+                self.u0 = self.fom.u0.apply2data(lambda u: inverse(u))
             
         else:
             self.LI = None

@@ -317,7 +317,8 @@ class TestEstimatorEnrichment:
         calls = _record_enrichments(rom)
         pod_greedy_rbm(rom, np.linspace(0.5, 2, 4), N=2, tol=0.0, display=False, enrich_state=enrich)
         assert calls == ([{'state'}] * 2 if enrich else [])
-        assert rom._state._stability.num_samples == rom._state._continuity.num_samples == 2 * enrich
+        # both iterations select the same parameter, which is used only once
+        assert rom._state._stability.num_samples == rom._state._continuity.num_samples == int(enrich)
 
     def test_primaldual_greedy_flags(self):
         rom = make_rom(StationaryProblem(), PrimalDualGalerkinFOM, PrimalDualGalerkinROM)

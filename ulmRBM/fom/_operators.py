@@ -11,36 +11,34 @@ __all__ = [
 ]
 
 from collections.abc import Callable
-from typing import Generic, NamedTuple, override
+from typing import NamedTuple, override
 from warnings import warn
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.linalg import eigh
-from scipy.sparse.linalg import eigsh, LinearOperator, aslinearoperator, onenormest
+from scipy.sparse.linalg import LinearOperator
 
 from ulmRBM.core import (
     NO_MU, Mu, Matrix, ParametricLinear, Vector, wrap_scalar, KRON_AVAILABLE,
 )
-from ulmRBM.solver import IterativeSolver, DirectSolver, Solver, wrap_solver
+from ulmRBM.solver import Solver, _SolvableObject, _eigenvalues
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
-from ulmRBM.products import InnerProduct, OperatorInnerProduct
+from ulmRBM.products import InnerProduct
 
 
 
-class ParametricOperator(Generic[Mu]):
+class ParametricOperator(_SolvableObject[Mu]):
     r"""
     Affine Petrov-Galerkin Operator :math:`B(\mu) : U \to V'`.
     
     For two spaces :math:`U` and :math:`V` of dimension :math:`n` and :math:`m` and (possibly parameter-dependent) inner products :math:`(\cdot, \cdot)_U` and :math:`(\cdot, \cdot)_V`, the operator :math:`B(\mu)` is matrix of shape :math:`(m, n)`, which is affine with respect to the parameter :math:`\mu`.
+    
+    Systems with :math:`B(\mu)` and :math:`B(\mu)^T` are solved by `solve`, reusing the factorization of the last :math:`\mu` and those held by `factorize`; the solver can be set later by `set_solver`.
     """
     
     shape: tuple[int, int]
     r"""``(m, n)``, shape of the operator matrix :math:`B(\mu)`."""
     
-    B: AffineLinear[Mu, Matrix]
-    r"""Affine decomposition of the operator matrix :math:`B(\mu) = \sum_{q=1}^Q \theta_q^B(\mu) B_q`."""
-        
     U: InnerProduct[Mu]
     r"""Inner product :math:`(\cdot, \cdot)_U` on the trial space :math:`U`."""
     
@@ -52,8 +50,6 @@ class ParametricOperator(Generic[Mu]):
 
     _continuity_method: Callable[[Mu, ParametricOperator[Mu]],float] | str
     """Optional explicit function to compute the continuity constant, bypassing the default eigenvalue-based computation."""
-    
-    _solver: Solver
     
     _supremizer_func: Callable[[Vector, ParametricOperator[Mu]], AffineLinear[Mu, Vector]] | None = None
     r"""Internal storage if a custom supremizer function is provided."""
@@ -81,18 +77,15 @@ class ParametricOperator(Generic[Mu]):
         return self.B.shape
     
     @property
-    def solver(self) -> Solver:
-        r"""Solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`, e.g. used to compute the stability and continuity constants."""
-        return self._solver
-    @solver.setter
-    def solver(self, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]):
-        self._solver = wrap_solver(solver)
+    def B(self) -> AffineLinear[Mu, Matrix] | None:
+        r"""Affine decomposition of the operator matrix :math:`B(\mu) = \sum_{q=1}^Q \theta_q^B(\mu) B_q`."""
+        return self._matrix()
     
     
     def __init__(self,
-                 B: AffineLinear[Mu, Matrix] | Matrix,
-                 U: InnerProduct[Mu],
-                 V: InnerProduct[Mu],
+                 B: AffineLinear[Mu, Matrix] | Matrix | None,
+                 U: InnerProduct[Mu] | None,
+                 V: InnerProduct[Mu] | None,
                  stability:  Callable[[Mu, ParametricOperator[Mu]], float] | float | str = None,
                  continuity: Callable[[Mu, ParametricOperator[Mu]], float] | float | str = None,
                  supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] = None,
@@ -119,24 +112,46 @@ class ParametricOperator(Generic[Mu]):
         supremizer
             Optional, custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`.
         solver
-            Optional, solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
+            Optional, solver for the linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`, see `solve`.
         """
         
-        if B.shape[1] != U.shape[0]:
-            raise ValueError("B and U must have compatible dimensions.")
-        if B.shape[0] != V.shape[0]:
-                raise ValueError("B and V must have compatible dimensions.")
-        
-        self.B = wrap_affinelinear(B).compress()
-        self.U = U
-        self.V = V
+        _SolvableObject.__init__(self, None, solver)
+        self.U = None
+        self.V = None
+        self._update(B, U, V)
         self._stability_method  = _wrap_constant_option(stability, 'stability')
         self._continuity_method = _wrap_constant_option(continuity, 'continuity')
         self._supremizer_func = supremizer
-        self.solver = solver if solver is not None else DirectSolver(factorize=True)
         self._eigsh_options_stability  = self._eigsh_options_stability.copy()
         self._eigsh_options_continuity = self._eigsh_options_continuity.copy()
         
+    def _update(self, B: AffineLinear[Mu, Matrix] | Matrix | None = None, U: InnerProduct[Mu] | None = None, V: InnerProduct[Mu] | None = None):
+        r"""
+        Replace the operator matrix and the inner products; a new matrix discards all factorizations.
+        
+        Parameters
+        ----------
+        B
+            Optional, new affine decomposition of the operator matrix, ``None`` to keep it.
+        U
+            Optional, new inner product on the trial space, ``None`` to keep it.
+        V
+            Optional, new inner product on the test space, ``None`` to keep it.
+        """
+        new_B = B if B is not None else self._solvable_matrix  # the stored matrix, without assembling it
+        new_U = U if U is not None else self.U
+        new_V = V if V is not None else self.V
+        if new_B is not None and new_U is not None and new_B.shape[1] != new_U.shape[0]:
+            raise ValueError("B and U must have compatible dimensions.")
+        if new_B is not None and new_V is not None and new_B.shape[0] != new_V.shape[0]:
+            raise ValueError("B and V must have compatible dimensions.")
+        if B is not None:
+            self._set_matrix(wrap_affinelinear(B).compress())
+        if U is not None:
+            self.U = U
+        if V is not None:
+            self.V = V
+    
     def __repr__(self):
         shape = f"({self.shape[0]}"
         for s in self.shape[1:]: 
@@ -220,17 +235,10 @@ class ParametricOperator(Generic[Mu]):
         The constant, and the eigenvector if ``eigenvector`` is ``True``.
         """
         if isinstance(method, str):
-            P = self._get_eigenvalue_problem(mu, constant)
-            if method == 'estimate':
-                if eigenvector:
-                    warn(f"{constant.capitalize()} estimation does not provide an eigenvector, but 'eigenvector=True' was requested. Using default iterative implementation.")
-                    val, vec = _eig_sparse(P, largest, eigsh_options)
-                else:
-                    val = _eig_estimate(P, largest)
-            elif method == 'direct':
-                val, vec = _eig_dense(P, largest)
-            else:
-                val, vec = _eig_sparse(P, largest, eigsh_options)
+            if method == 'estimate' and eigenvector:
+                warn(f"{constant.capitalize()} estimation does not provide an eigenvector, but 'eigenvector=True' was requested. Using default iterative implementation.")
+                method = 'iterative'
+            val, vec = _solve_eigenproblem(self._get_eigenvalue_problem(mu, constant), largest, method, eigsh_options, eigenvector)
         
         else:
             val_vec = method(mu, self)
@@ -240,7 +248,7 @@ class ParametricOperator(Generic[Mu]):
                 val = val_vec
                 if eigenvector:
                     warn(f"Provided {constant} function does not return an eigenvector, but 'eigenvector=True' was requested. Using default iterative implementation.")
-                    val, vec = _eig_sparse(self._get_eigenvalue_problem(mu, constant), largest, eigsh_options)
+                    val, vec = _solve_eigenproblem(self._get_eigenvalue_problem(mu, constant), largest, 'iterative', eigsh_options, True)
 
         if eigenvector:
             return val, vec
@@ -261,15 +269,24 @@ class ParametricOperator(Generic[Mu]):
         -------
         The eigenvalue problem.
         """
-        M = self.U(mu)
-        Minv = self.U.dual(mu)
-        if self.B.shape[0] == self.B.shape[1]:
-            # evaluate B(mu) once, such that the solver can reuse a factorization for all solves with B(mu) and B(mu)^T
-            A = OperatorInnerProduct(self.B(mu), self.V.dual, self.solver)
-            return _EigenProblem(A(mu), M, A.dual(mu), Minv, 'normal')
-        else:
-            A = self.V.dual.restrict(self.B(mu))
-            return _EigenProblem(A(mu), M, None, Minv, 'normal')
+        A = self._natural_norm()
+        square = self.B.shape[0] == self.B.shape[1]  # for rectangular B, the dual of the natural norm needs underdetermined solves
+        return _EigenProblem(A(mu), self.U(mu), A.dual(mu) if square else None, self.U.dual(mu), 'normal')
+    
+    def _natural_norm(self) -> InnerProduct[Mu]:
+        r"""
+        The natural norm of the operator on the trial space, given by the inner product
+        
+        .. math::
+            (u, v)_{\mu} = (B(\mu) u, B(\mu) v)_{V'}, \quad \text{i.e. the matrix } B(\mu)^T V(\mu)^{-1} B(\mu).
+        
+        Its dual (only for square :math:`B(\mu)`) has the matrix :math:`B(\mu)^{-1} V(\mu) B(\mu)^{-T}`, i.e. :math:`\|f\|_{\mu,*} = \|B(\mu)^{-T} f\|_V`, with the systems solved by `solve`.
+        
+        Returns
+        -------
+        The inner product, parametric if :math:`B` or :math:`V` is.
+        """
+        return _NaturalNorm(self)
     
     def supremizer(self, u: Vector) -> ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]:
         r"""
@@ -365,15 +382,20 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
             Explanation to the values ``s`` and ``x``:
             Consider the generalized eigenvalue problem :math:`A x = \lambda M x` with :math:`M := U(\mu)`. If ``coercive``, :math:`A := 0.5 (B(\mu)^T + B(\mu))` and ``s`` is :math:`\lambda_{\text{min}}`. Otherwise, if ``symmetric``, :math:`A := B(\mu)` and ``s`` is the smallest :math:`|\lambda|`, else :math:`A := B(\mu)^T U(\mu)^{-1} B(\mu)` and ``s`` is :math:`\sqrt{\lambda_{\text{min}}}` (see `ParametricOperator`). In all cases, ``x`` is the corresponding eigenvector.
         continuity
-            Optional, see the description of the ``stability`` parameter, with the difference, that the continuity constant :math:`\|B(\mu)\|` is given by the largest (absolute) eigenvalue instead of the smallest, and ``coercive`` is ignored. If ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\|AM^{-1}\|_1` (with square root in the non-symmetric case).  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
+            Optional, see the description of the ``stability`` parameter, with the difference, that the continuity constant :math:`\|B(\mu)\|` is given by the largest (absolute) eigenvalue instead of the smallest, and ``coercive`` is ignored. If ``'estimate'`` is selected, the continuity constant is estimated by the upper bound :math:`\|M^{-1}A\|_1` (with square root in the non-symmetric case).  If ``'iterative'`` was selected, you might tweak the options of the underlying eigenvalue solver by changing ``op._eigsh_options_continuity``.
         supremizer
             Optional, custom function for the supremizing operator. If ``None``, a default implementation is used. See :meth:`supremizer`. For Galerkin models, the supremizer is normally not needed.
         solver
-            Optional, solver for linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`. Defaults to ``DirectSolver(factorize=True)``.
+            Optional, solver for the linear systems with :math:`B(\mu)` and :math:`B(\mu)^T`, see `ParametricOperator`.
         """
         super().__init__(B, U, U, stability, continuity, supremizer, solver)
         self._coercive = bool(coercive)
         self._symmetric = _detect_symmetry(self.B) if symmetric is None else bool(symmetric)
+    
+    @override
+    def _update(self, B: AffineLinear[Mu, Matrix] | Matrix | None = None, U: InnerProduct[Mu] | None = None, V: InnerProduct[Mu] | None = None):
+        super()._update(B, U, U)  # the test space is the trial space
+    
     
     def _flags(self) -> dict:
         r"""
@@ -412,16 +434,69 @@ class ParametricGalerkinOperator(ParametricOperator[Mu]):
         -------
         The eigenvalue problem.
         """
-        B = self.B(mu)
         if constant == 'stability' and self.coercive:
-            A = B if self.symmetric else 0.5 * (B.T + B)
-            return _EigenProblem(A, self.U(mu), None, self.U.dual(mu), 'coercive')
+            # the symmetric part with the solver of B, its factorization at mu is reused in all solves of the eigenvalue solver
+            A = self if self.symmetric else _SolvableObject((0.5 * (self.B + self.B.T)).compress(), self._solver)
+            return _EigenProblem(A._matrix()(mu), self.U(mu), _inverse_operator(A, mu), self.U.dual(mu), 'coercive')
         if self.symmetric:
-            solve   = lambda x: self.solver(B, x)
-            solve_T = lambda x: self.solver(B, x, transpose=True)
-            Binv = LinearOperator(shape=B.shape, matvec=solve, matmat=solve, rmatvec=solve_T, rmatmat=solve_T, dtype=float)
-            return _EigenProblem(B, self.U(mu), Binv, self.U.dual(mu), 'symmetric')
+            return _EigenProblem(self.B(mu), self.U(mu), _inverse_operator(self, mu), self.U.dual(mu), 'symmetric')
         return super()._get_eigenvalue_problem(mu, constant)
+
+
+class _NaturalNorm(InnerProduct[Mu]):
+    r"""Natural norm of a `ParametricOperator`, see `ParametricOperator._natural_norm`."""
+    
+    def __init__(self, op: ParametricOperator[Mu]):
+        r"""
+
+        Parameters
+        ----------
+        op
+            The operator :math:`B(\mu)`.
+        """
+        super().__init__((op.B.shape[1], op.B.shape[1]), op.B.is_parametric or op.V.is_parametric)
+        self._op: ParametricOperator[Mu] = op
+        r"""The operator :math:`B(\mu)`."""
+    
+    def riesz(self, mu: Mu, u: Vector) -> Vector:
+        B = self._op.B(mu)
+        return B.T @ self._op.V.dual.riesz(mu, B @ u)
+    
+    def inner(self, mu: Mu, u: Vector, v: Vector = None) -> np.ndarray | float:
+        B = self._op.B(mu)
+        if v is None:
+            return self._op.V.dual.inner(mu, B @ u)
+        return self._op.V.dual.inner(mu, B @ u, B @ v)
+    
+    def _get_inverse(self) -> _InverseNaturalNorm[Mu]:
+        return _InverseNaturalNorm(self)
+
+
+class _InverseNaturalNorm(InnerProduct[Mu]):
+    r"""Dual of the natural norm of a `ParametricOperator`, with matrix :math:`B(\mu)^{-1} V(\mu) B(\mu)^{-T}`, see `ParametricOperator._natural_norm`."""
+    
+    def __init__(self, norm: _NaturalNorm[Mu]):
+        r"""
+
+        Parameters
+        ----------
+        norm
+            The natural norm to invert.
+        """
+        super().__init__(norm.shape, norm.is_parametric)
+        self._op: ParametricOperator[Mu] = norm._op
+        r"""The operator :math:`B(\mu)`."""
+    
+    def riesz(self, mu: Mu, u: Vector) -> Vector:
+        V = self._op.V.dual.dual
+        return self._op.solve(mu, V.riesz(mu, self._op.solve(mu, u, transpose=True)))
+    
+    def inner(self, mu: Mu, u: Vector, v: Vector = None) -> np.ndarray | float:
+        V = self._op.V.dual.dual
+        Binv_u = self._op.solve(mu, u, transpose=True)
+        if v is None:
+            return V.inner(mu, Binv_u)
+        return V.inner(mu, Binv_u, self._op.solve(mu, v, transpose=True))
 
 
 def _wrap_constant_option(option, name: str):
@@ -479,60 +554,58 @@ class _EigenProblem(NamedTuple):
     r"""``'normal'``: :math:`A = B^T V^{-1} B`, the constant is :math:`\sqrt{\lambda}`. ``'coercive'``: :math:`A = \frac12 (B + B^T)`, the constant is the (signed) :math:`\lambda`. ``'symmetric'``: :math:`A = B = B^T`, the constant is :math:`|\lambda|`."""
     
 
-def _eig_postprocess(P: _EigenProblem, val):
-    if P.kind == 'coercive':
-        return val
-    val = np.abs(val)
+def _inverse_operator(A: _SolvableObject[Mu], mu: Mu) -> LinearOperator:
+    r"""
+    The inverse of the square matrix :math:`A(\mu)` as linear operator, solving by ``A.solve``.
+    
+    Parameters
+    ----------
+    A
+        Object with the square matrix :math:`A(\mu)`.
+    mu
+        Parameter value :math:`\mu`.
+    
+    Returns
+    -------
+    Linear operator applying :math:`A(\mu)^{-1}`, and :math:`A(\mu)^{-T}` for the transpose.
+    """
+    solve   = lambda x: A.solve(mu, x)
+    solve_T = lambda x: A.solve(mu, x, transpose=True)
+    n = A._matrix().shape[0]
+    return LinearOperator(shape=(n, n), matvec=solve, matmat=solve, rmatvec=solve_T, rmatmat=solve_T, dtype=float)
+
+
+def _solve_eigenproblem(P: _EigenProblem, largest: bool, method: str, eigsh_options: dict, eigenvector: bool):
+    r"""
+    Compute a constant from its eigenvalue problem.
+    
+    Parameters
+    ----------
+    P
+        The eigenvalue problem.
+    largest
+        Whether the constant is given by the largest (continuity) or smallest (stability) eigenvalue.
+    method
+        ``'direct'``, ``'iterative'`` or ``'estimate'``, see `ulmRBM.solver._eigenvalues`.
+    eigsh_options
+        Options for `scipy.sparse.linalg.eigsh`.
+    eigenvector
+        Whether to compute the eigenvector (not for ``'estimate'``).
+    
+    Returns
+    -------
+    The constant (see `_EigenProblem.kind`) and the eigenvector, ``None`` if not computed.
+    """
+    which = ('LM' if largest else 'SM') if P.kind == 'symmetric' else ('LA' if largest else 'SA')
+    definiteness = 'indefinite' if P.kind == 'symmetric' else 'definite'
+    result = _eigenvalues(P.A, P.M, which, method, definiteness, P.Ainv, P.Minv, eigenvector, eigsh_options)
+    vals, vecs = result if eigenvector else (result, [None])
+    val = vals[0]
+    if P.kind != 'coercive':
+        val = np.abs(val)
     if P.kind == 'normal':
         val = np.sqrt(val)
-    return val
-
-def _eig_dense(P: _EigenProblem, largest: bool):
-    A, M = P.A, P.M
-    if not isinstance(A, np.ndarray):
-        A = A @ np.eye(A.shape[0])
-    if not isinstance(M, np.ndarray):
-        M = M @ np.eye(M.shape[0])
-    eigs, vecs = eigh(A, M)
-    if P.kind == 'symmetric':
-        i = np.argmax(np.abs(eigs)) if largest else np.argmin(np.abs(eigs))
-    else:
-        i = -1 if largest else 0
-    return _eig_postprocess(P, eigs[i]), vecs[:,i]
-
-def _eig_sparse(P: _EigenProblem, largest: bool, eigsh_options: dict):
-    eigsh_opts = eigsh_options.copy()
-    eigsh_opts['A'] = P.A
-    eigsh_opts['M'] = P.M
-    eigsh_opts['k'] = 1
-    if largest:
-        eigsh_opts['Minv'] = P.Minv
-        eigsh_opts['which'] = 'LM' if P.kind == 'symmetric' else 'LA'
-    else:
-        # shift-invert at zero, i.e. the eigenvalue closest to zero ('LA' for the positive semi-definite 'normal' case)
-        if P.Ainv is not None:
-            eigsh_opts['OPinv'] = P.Ainv
-        eigsh_opts['sigma'] = 0.0
-        eigsh_opts['which'] = 'LA' if P.kind == 'normal' else 'LM'
-    val, vec = eigsh(**eigsh_opts)
-    return _eig_postprocess(P, val[0]), vec[:,0]
-
-def _eig_estimate(P: _EigenProblem, largest: bool):
-    if largest:
-        # upper bound ||A M^{-1}||_1 for the largest |eigenvalue|
-        val = onenormest(aslinearoperator(P.A) @ aslinearoperator(P.Minv))
-    else:
-        # lower bound 1/||A^{-1} M||_1 for the smallest |eigenvalue|
-        Ainv = P.Ainv
-        if Ainv is None:
-            solver = IterativeSolver(spd=True)
-            A = P.A
-            matmul = lambda x: solver(A, x)
-            Ainv = LinearOperator(shape=A.shape, matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=A.dtype)
-        val = 1/onenormest(aslinearoperator(Ainv) @ aslinearoperator(P.M))
-    if P.kind == 'normal':
-        val = np.sqrt(val)
-    return val
+    return val, vecs[0]
 
 
 def _is_symmetric(A) -> bool | None:

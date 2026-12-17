@@ -22,11 +22,11 @@ B, f, U_fnx, V_fnx = simple_heat(K, nx)
 U = norms.space_time(U_fnx, 
                      [{TIME: 'l2',  SPACE: 'h10'}, 
                       {TIME: 'h10', SPACE: 'h10 dual'}], 
-                     solver=DirectSolver(factorize=True))
+                     solver=DirectSolver())
 
 V = norms.space_time(V_fnx, 
                      [{TIME: 'l2',  SPACE: 'h10'}], 
-                     solver=DirectSolver(factorize=True))
+                     solver=DirectSolver())
 
 fom = FOM(B, f, U, V, stability='direct', continuity='direct', solver=DirectSolver())
 

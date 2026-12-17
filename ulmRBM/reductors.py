@@ -573,10 +573,11 @@ def primaldual_greedy_rbm(
     if isinstance(strong, bool):
         if display: opening_message(strong)
         if strong: 
-            if display: print(f"{time.time() - start_time:6.1f}s: Computing {len(mu_train)} full primal solutions for strong greedy...")
-            u_fom = np.asarray([fom.solve(mu) for mu in mu_train])
-            if display: print(f"{time.time() - start_time:6.1f}s: Computing {len(mu_train)} full dual solutions for strong greedy...")
-            u_fom_dual = np.asarray([fom.dual.solve(mu) for mu in mu_train])
+            if display: print(f"{time.time() - start_time:6.1f}s: Computing {len(mu_train)} full primal and dual solutions for strong greedy...")
+            # primal and dual solution in turn, so that both use one factorization per parameter
+            solutions = [(fom.solve(mu), fom.dual.solve(mu)) for mu in mu_train]
+            u_fom = np.asarray([u for u, _ in solutions])
+            u_fom_dual = np.asarray([z for _, z in solutions])
         else:
             u_fom = None
             u_fom_dual = None

@@ -9,16 +9,14 @@ __all__ = [
 
 from typing import Generic
 
-import numpy as np
-
-from ulmRBM.core import Mu
+from ulmRBM.core import Mu, _same_mu, _copy_mu
 
 
 class _Enrichable(Generic[Mu]):
     r"""
     Base class for objects that are enriched with offline samples :math:`\mu` by :meth:`enrich`.
     
-    A sample already used is skipped. Samples can be arbitrary objects and are compared by identity, numpy arrays additionally by their entries.
+    A sample already used is skipped. Samples can be arbitrary objects and are recognized by `ulmRBM.core._same_mu`; arrays are stored as copies, other objects must not be changed in place.
     
     Subclasses implement ``_enrich`` and ``_initialize`` if needed.
     """
@@ -45,7 +43,7 @@ class _Enrichable(Generic[Mu]):
         if self._samples is None:
             self._initialize()
             self._samples = []
-        self._samples.append(mu)  # already counted in _enrich, removed again if it fails
+        self._samples.append(_copy_mu(mu))  # already counted in _enrich, removed again if it fails
         try:
             self._enrich(mu)
         except BaseException:
@@ -65,12 +63,7 @@ class _Enrichable(Generic[Mu]):
         -------
         ``True`` if :math:`\mu` was already used.
         """
-        for other in self._samples or []:
-            if other is mu:
-                return True
-            if isinstance(mu, np.ndarray) and isinstance(other, np.ndarray) and np.array_equal(mu, other):
-                return True
-        return False
+        return any(_same_mu(other, mu) for other in self._samples or [])
     
     def _initialize(self):
         r"""Setup before the first offline sample. Does nothing by default."""

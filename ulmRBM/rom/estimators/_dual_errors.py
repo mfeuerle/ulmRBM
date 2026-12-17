@@ -17,7 +17,6 @@ import numpy as np
 
 from ulmRBM.core import Mu, Vector
 from ulmRBM.affine import AffineLinear
-from ulmRBM.products import OperatorInnerProduct
 
 from .._following import _BasisFollower
 from ._enrichable import _Enrichable
@@ -158,7 +157,7 @@ class StabilityDualError(DualErrorEstimator[Mu]):
 
 class ExactDualError(DualErrorEstimator[Mu]):
     r"""
-    The exact value of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, computed in each evaluation with a solve with :math:`B(\mu)^*` by the solver of the full-order model. Not online-efficient, mainly a reference.
+    The exact value of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, computed in each evaluation with a solve with :math:`B(\mu)^*` by the full-order model (see `ParametricOperator.solve`). Not online-efficient, mainly a reference.
     """
     
     def __init__(self, fom: FOM[Mu]):
@@ -171,7 +170,7 @@ class ExactDualError(DualErrorEstimator[Mu]):
         """
         super().__init__(fom)
         OnlineEfficiencyWarning.issue("ExactDualError", "it solves a full-order system in each evaluation")
-        ip = OperatorInnerProduct(fom.B, fom.V.dual, fom.solver).dual 
+        ip = fom._natural_norm().dual
         self._norm: _NormEvaluator[Mu] = _FullNormEvaluator(ip, fom.l, fom.B.T)
         r"""Evaluator of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`."""
     
