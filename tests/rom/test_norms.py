@@ -13,6 +13,7 @@ from ulmRBM.products import EuclideanInnerProduct
 from ulmRBM.affine import AffineLinear
 from tests.problems import StationaryProblem, as_dense
 from ulmRBM.rom.estimators._norms import _AffineNormEvaluator, _FullNormEvaluator
+from ulmRBM.rom._following import _BasisFollower
 from tests.rom.common import SNAPSHOT_MUS, TEST_MUS, count_calls, CountingStability, CountingContinuity
 
 
@@ -80,6 +81,54 @@ class TestNormEvaluator:
         norm.add_basis(rng.standard_normal((n, 1)))
         norm.assemble()
         assert calls[3:] == ['_add_basis']
+
+
+class _ColumnRecorder(_BasisFollower):
+    """Follower that records the merged columns passed to ``_add_basis``."""
+
+    def _reset_basis(self):
+        self.added = []
+
+    def _add_basis(self, basis):
+        self.added.append(basis)
+
+    def _rotate_basis(self, rotation):
+        pass
+
+
+class TestMergedColumns:
+    r"""Columns added to a follower are merged into one extension by `assemble`, term by term if they are affine in :math:`\mu`."""
+
+    def test_affine_columns(self, rng):
+        r"""Columns with the same coefficient functions give one affine block :math:`W(\mu) = \sum_q \theta_q(\mu) [W_q^1, W_q^2]`."""
+        theta = lambda mu: mu[0]
+        W1, W2 = rng.standard_normal((5, 2)), rng.standard_normal((5, 1))
+        follower = _ColumnRecorder()
+        follower.add_basis(AffineLinear([theta, 1.0], [W1, 2 * W1]))
+        follower.add_basis(AffineLinear([theta, 1.0], [W2, 2 * W2]))
+        follower.assemble()
+        [merged] = follower.added
+        assert len(merged) == 2
+        for mu in TEST_MUS:
+            np.testing.assert_allclose(merged(mu), (mu[0] + 2) * np.hstack([W1, W2]))
+
+    def test_constant_columns(self, rng):
+        """Constant columns, also wrapped as an affine expression with a constant coefficient, are merged into one block."""
+        W1, W2 = rng.standard_normal((5, 2)), rng.standard_normal((5, 1))
+        follower = _ColumnRecorder()
+        follower.add_basis(W1)
+        follower.add_basis(AffineLinear([1.0], [W2]))
+        follower.assemble()
+        [merged] = follower.added
+        np.testing.assert_allclose(merged(TEST_MUS[0]), np.hstack([W1, W2]))
+
+    def test_other_coefficient_functions(self, rng):
+        """Columns with other coefficient functions cannot be merged term by term."""
+        follower = _ColumnRecorder()
+        follower.add_basis(rng.standard_normal((5, 2)))
+        follower.add_basis(AffineLinear([lambda mu: mu[0]], [rng.standard_normal((5, 1))]))
+        with pytest.raises(ValueError, match="other affine coefficient functions"):
+            follower.assemble()
 
 
 class TestSeveralColumns:

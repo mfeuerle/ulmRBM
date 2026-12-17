@@ -9,6 +9,7 @@ __all__ = [
 
 from abc import abstractmethod
 from enum import IntEnum, auto
+from functools import reduce
 from collections.abc import Callable
 from typing import Generic
 
@@ -17,6 +18,24 @@ from scipy.linalg import block_diag
 
 from ulmRBM.core import Mu, Vector, TrivialParametric
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
+
+
+def _append_columns(basis: Vector | AffineLinear[Mu, Vector] | None, columns: Vector | AffineLinear[Mu, Vector]) -> Vector | AffineLinear[Mu, Vector]:
+    r"""
+    The basis ``basis`` (``None`` if empty) with the columns ``columns`` appended.
+    
+    If one of them is affine, the columns are appended term by term, so both need the same coefficient functions :math:`\theta_q(\mu)`, i.e. the same objects or equal constants; otherwise a ``ValueError`` is raised.
+    """
+    if basis is None:
+        return columns
+    if not (isinstance(basis, AffineLinear) or isinstance(columns, AffineLinear)):
+        return np.hstack([basis, columns])
+    basis, columns = wrap_affinelinear(basis), wrap_affinelinear(columns)
+    if len(basis.theta) != len(columns.theta) or not all(
+            a is b or (isinstance(a, TrivialParametric) and isinstance(b, TrivialParametric) and a.data == b.data)
+            for a, b in zip(basis.theta, columns.theta)):
+        raise ValueError("The new columns have other affine coefficient functions than the basis.")
+    return AffineLinear(basis.theta, [np.hstack([b, c]) for b, c in zip(basis.data, columns.data)])
 
 
 class BasisKey(IntEnum):
@@ -62,24 +81,8 @@ class _FollowableBasisProvider(Generic[Mu]):
         self._basis_changed(key)
     
     def _append_basis(self, key: BasisKey, basis: Vector | AffineLinear[Mu, Vector]):
-        r"""Append the columns ``basis`` to the basis ``key``. If the basis or the new columns are affine, both need the same coefficient functions :math:`\theta_q(\mu)`, i.e. the same objects or equal constants, as the columns are appended term by term."""
-        current = self._basis(key)
-        if current is not None and (isinstance(current, AffineLinear) or isinstance(basis, AffineLinear)):
-            current_theta, new_theta = wrap_affinelinear(current).theta, wrap_affinelinear(basis).theta
-            if len(current_theta) != len(new_theta) or not all(
-                    a is b or (isinstance(a, TrivialParametric) and isinstance(b, TrivialParametric) and a.data == b.data)
-                    for a, b in zip(current_theta, new_theta)):
-                raise ValueError(f"The new columns of the basis {key.name} have other affine coefficient functions than the basis.")
-        def append(old: Vector | AffineLinear[Mu, Vector] | None) -> Vector | AffineLinear[Mu, Vector]:
-            if old is None:
-                return basis
-            if isinstance(old, AffineLinear) or isinstance(basis, AffineLinear):  # same coefficient functions, checked above
-                value = AffineLinear()
-                for (theta, old_q), new_q in zip(wrap_affinelinear(old), wrap_affinelinear(basis).data):
-                    value += [(theta, np.hstack([old_q, new_q]))]
-                return value
-            return np.hstack([old, basis])
-        self._update_basis(key, append)
+        r"""Append the columns ``basis`` to the basis ``key``, see `_append_columns`."""
+        self._update_basis(key, lambda old: _append_columns(old, basis))
         for follower in self._followers[key]:
             follower.add_basis(basis)
     
@@ -133,43 +136,43 @@ class _BasisFollower(Generic[Mu]):
     def __init__(self):
         self.reset_basis()
     
-    def add_basis(self, basis: Vector):
-        r"""Append new columns to the basis :math:`W`."""
-        self._new.append(basis)
-        self._rotation = block_diag(self._rotation, np.eye(basis.shape[1]))
+    def add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
+        r"""Append new columns to the basis :math:`W`, constant or affine in :math:`\mu`, see `_append_columns`."""
+        self._pending_columns.append(basis)
+        self._pending_rotation = block_diag(self._pending_rotation, np.eye(basis.shape[1]))
     
     def rotate_basis(self, rotation: np.ndarray):
         r"""Replace the basis :math:`W` by :math:`W \cdot \text{rotation}`."""
-        self._rotation = self._rotation @ rotation
+        self._pending_rotation = self._pending_rotation @ rotation
         self._needs_rotation = True
     
     def reset_basis(self):
         r"""Remove all columns of the basis :math:`W`."""
         self._needs_reset: bool = True
         r"""Whether the basis was reset since the last :meth:`assemble`."""
-        self._new: list[Vector] = []
+        self._pending_columns: list[Vector | AffineLinear[Mu, Vector]] = []
         r"""Columns appended to the basis since the last :meth:`assemble`."""
-        self._rotation: np.ndarray = np.zeros((0, 0))
+        self._pending_rotation: np.ndarray = np.zeros((0, 0))
         r"""Merged rotation to apply after appending the new columns."""
         self._needs_rotation: bool = False
-        r"""Whether :attr:`_rotation` has to be applied."""
+        r"""Whether :attr:`_pending_rotation` has to be applied."""
     
     @property
     def _basis_size(self) -> int:
         r"""Number of columns of the basis :math:`W`, including recorded changes."""
-        return self._rotation.shape[1]
+        return self._pending_rotation.shape[1]
     
     def assemble(self):
         r"""Perform the computations for all recorded changes of the basis."""
         if self._needs_reset:
             self._reset_basis()
             self._needs_reset = False
-        if self._new:
-            self._add_basis(np.hstack(self._new))
-            self._new = []
+        if self._pending_columns:
+            self._add_basis(reduce(_append_columns, self._pending_columns))
+            self._pending_columns = []
         if self._needs_rotation:
-            self._rotate_basis(self._rotation)
-            self._rotation = np.eye(self._rotation.shape[1])
+            self._rotate_basis(self._pending_rotation)
+            self._pending_rotation = np.eye(self._pending_rotation.shape[1])
             self._needs_rotation = False
     
     @abstractmethod
@@ -178,7 +181,7 @@ class _BasisFollower(Generic[Mu]):
         ...
     
     @abstractmethod
-    def _add_basis(self, basis: Vector):
+    def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
         r"""Extend the data by the new columns ``basis``."""
         ...
     
