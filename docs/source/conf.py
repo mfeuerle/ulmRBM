@@ -102,6 +102,15 @@ autodoc_default_options = {
 
 autodoc_typehints_format = 'short'
 autodoc_typehints = 'description'
+autodoc_typehints_description_target = 'all'
+
+# Docstrings are written in NumPy style without types: the types come from the type hints of the signatures.
+napoleon_numpy_docstring = True
+napoleon_google_docstring = False
+napoleon_use_param = True   # :param: fields, to which autodoc adds the types of the signature
+napoleon_use_rtype = True
+napoleon_preprocess_types = False
+napoleon_attr_annotations = False
 
 # -----------------------------------------------------------------------------
 # Intersphinx configuration
@@ -114,3 +123,44 @@ intersphinx_mapping = {
     'dolfinx': ('https://docs.fenicsproject.org/dolfinx/v0.10.0/python/', None),
     'ufl': ('https://docs.fenicsproject.org/ufl/2025.2.1', None),
 }
+
+
+# -----------------------------------------------------------------------------
+# NumPy-style Returns sections without a type
+# -----------------------------------------------------------------------------
+import re
+
+_UNDERLINE = re.compile(r'^\s*-{3,}\s*$')
+
+
+def _untyped_numpy_returns(app, what, name, obj, options, lines):
+    """Let NumPy ``Returns``/``Yields`` sections be written without a type.
+
+    Napoleon reads the first line of such a section as the return type. The
+    section body is indented below an empty ``:`` entry, so napoleon takes it
+    as the description and autodoc adds the type from the signature.
+    """
+    i = 0
+    while i < len(lines) - 1:
+        if lines[i].strip() in ('Returns', 'Yields') and _UNDERLINE.match(lines[i + 1]):
+            indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+            end = i + 2
+            while end < len(lines) and not (
+                lines[end].strip() and end + 1 < len(lines) and _UNDERLINE.match(lines[end + 1])
+            ):
+                end += 1
+            body = lines[i + 2:end]
+            while body and not body[-1].strip():
+                body.pop()
+            if body and body[0].strip() != ':':
+                lines[i + 2:end] = [indent + ':'] + [
+                    '    ' + line if line.strip() else '' for line in body
+                ] + ([''] if end < len(lines) else [])
+            i = end
+        else:
+            i += 1
+
+
+def setup(app):
+    # priority below napoleon's 500: runs before napoleon parses the docstring
+    app.connect('autodoc-process-docstring', _untyped_numpy_returns, priority=400)
