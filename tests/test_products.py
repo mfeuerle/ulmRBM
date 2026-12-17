@@ -48,6 +48,14 @@ class InnerProductContract:
         ip, M_ref = case
         np.testing.assert_allclose(as_dense(ip(mu)), M_ref(mu), rtol=RTOL)
 
+    def test_call_does_not_apply(self, case, mu, monkeypatch):
+        """Evaluating ``ip(mu)`` must not apply the inner product (for an inverse one, this would be a solve)."""
+        ip, M_ref = case
+        def riesz(mu, u):
+            raise AssertionError("riesz was called while evaluating ip(mu)")
+        monkeypatch.setattr(ip, 'riesz', riesz)
+        assert ip(mu).dtype == np.float64
+
     def test_riesz(self, case, mu, rng):
         ip, M_ref = case
         u = rng.standard_normal((N, 2))

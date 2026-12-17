@@ -180,7 +180,7 @@ class InnerProduct(ParametricLinear[Mu, Matrix]):
         """
         def matmat(v: Vector) -> Vector:
             return self.riesz(mu, v)
-        return LinearOperator(shape=self.shape, matvec=matmat, matmat=matmat, rmatmat=matmat, rmatvec=matmat)
+        return LinearOperator(shape=self.shape, matvec=matmat, matmat=matmat, rmatmat=matmat, rmatvec=matmat, dtype=float)
     
     
     @abstractmethod
