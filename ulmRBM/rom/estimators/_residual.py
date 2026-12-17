@@ -37,21 +37,20 @@ class ResidualStateEstimator(StateEstimator[Mu], TwoSidedErrorEstimator[Mu], _Re
     .. math::
         \frac{\|r(\mu)\|_{V'}}{\gamma_{\text{UB}}(\mu)} \leq \|u(\mu) - U_N u_N(\mu)\|_U \leq \frac{\|r(\mu)\|_{V'}}{\sigma_{\text{LB}}(\mu)}.
     
-    The lower bound is only available if an estimator for the continuity constant is given.
-    
-    For the dual model of a primal-dual reduced-order model, the estimators of the constants of the primal full-order model can be used, as the constants of the primal and dual model coincide.
-    
     .. note::
-        Due to the square-root effect, the bounds are only accurate up to ``sqrt(eps)`` where ``eps`` is the machine precision. Thus, for smaller errors, the lower bounds might be wrong and the upper bounds might be overestimated.
+        - For the dual model of a primal-dual reduced-order model, the estimators of the constants of the primal full-order model can be used, as the constants of the primal and dual model coincide.
+        - Due to the square-root effect, the bounds are only accurate up to ``sqrt(eps)`` where ``eps`` is the machine precision. Thus, for smaller errors, the lower bounds might be wrong and the upper bounds might be overestimated.
     """
     
     def __init__(self, stability: StabilityEstimator[Mu], continuity: ContinuityEstimator[Mu] | None = None):
         r"""
-        Args:
-            stability:
-                Estimator for the stability constant of the full-order model.
-            continuity:
-                Optional estimator for the continuity constant of the full-order model, required for the lower bound.
+
+        Parameters
+        ----------
+        stability
+            Estimator for the stability constant of the full-order model.
+        continuity
+            Optional, estimator for the continuity constant of the full-order model, needed for the lower bound.
         """
         TwoSidedErrorEstimator.__init__(self, continuity is not None)
         self._stability: StabilityEstimator[Mu] = stability
@@ -95,9 +94,11 @@ class ResidualOutputEstimator(OutputEstimator[Mu], _ResidualEstimator[Mu]):
     
     def __init__(self, dual_error: DualErrorEstimator[Mu]):
         r"""
-        Args:
-            dual_error:
-                Upper bound of :math:`\|B(\mu)^{-*} l(\mu)\|_V`.
+
+        Parameters
+        ----------
+        dual_error
+            Method for bounding :math:`\|B(\mu)^{-*} l(\mu)\|_V` from above.
         """
         self._dual_error: DualErrorEstimator[Mu] = dual_error
         r"""Upper bound of :math:`\|B(\mu)^{-*} l(\mu)\|_V`."""
@@ -126,9 +127,11 @@ class OrthogonalResidualOutputEstimator(ResidualOutputEstimator[Mu]):
     
     def __init__(self, dual_error: DualErrorEstimator[Mu]):
         r"""
-        Args:
-            dual_error:
-                Method for bounding :math:`\|B(\mu)^{-*} l(\mu) - V_N(\mu) v\|_V` from above.
+
+        Parameters
+        ----------
+        dual_error
+            Method for bounding :math:`\|B(\mu)^{-*} l(\mu) - V_N(\mu) v\|_V` from above.
         """
         super().__init__(dual_error)
     
@@ -147,14 +150,19 @@ class PrimalDualResidualOutputEstimator(PrimalDualOutputEstimator[Mu], _Residual
     .. math::
         |s(\mu) - s_N(\mu)| = |\langle r(\mu), B(\mu)^{-*} l(\mu) + Z_N z_N(\mu) \rangle| \leq \|r(\mu)\|_{V'}\, \|B(\mu)^{-*} l(\mu) - Z_N (-z_N(\mu))\|_V.
     
-    The second factor is bounded from above by a `DualErrorEstimator` whose basis :math:`W` is the dual trial basis :math:`Z_N`, with :math:`v = -z_N(\mu)`. When linked to a model, the bound follows the trial basis of its dual model. With `StabilityDualError`, this is :math:`\|r(\mu)\|_{V'} \|r_{\text{dual}}(\mu)\|_{U'} / \sigma_{\text{LB}}(\mu)`.
+    The second factor is bounded from above by a `DualErrorEstimator` whose basis :math:`W` is the dual trial basis :math:`Z_N`, with :math:`v = -z_N(\mu)`.
+    
+    .. note::
+        With `StabilityDualError`, the bound is :math:`\|r(\mu)\|_{V'} \|r_{\text{dual}}(\mu)\|_{U'} / \sigma_{\text{LB}}(\mu)`.
     """
     
     def __init__(self, dual_error: DualErrorEstimator[Mu]):
         r"""
-        Args:
-            dual_error:
-                Upper bound of :math:`\|B(\mu)^{-*} l(\mu) - Z_N v\|_V`. Its basis follows the dual trial basis :math:`Z_N` once the estimator is linked to a model.
+
+        Parameters
+        ----------
+        dual_error
+            Method for bounding :math:`\|B(\mu)^{-*} l(\mu) - Z_N v\|_V` from above.
         """
         self._dual_error: DualErrorEstimator[Mu] = dual_error
         r"""Upper bound of :math:`\|B(\mu)^{-*} l(\mu) - Z_N v\|_V`."""
@@ -187,11 +195,13 @@ class TimeSteppingResidualStateEstimator(TimeSteppingStateEstimator[Mu], _Residu
     
     def __init__(self, stability: StabilityEstimator[Mu], continuity: ContinuityEstimator[Mu]):
         r"""
-        Args:
-            stability:
-                Estimator for the stability constant of the implicit operator ``fom.LI``.
-            continuity:
-                Estimator for the continuity constant of the explicit operator ``fom.LE``.
+
+        Parameters
+        ----------
+        stability
+            Estimator for the stability constant of the implicit operator ``fom.LI``.
+        continuity
+            Estimator for the continuity constant of the explicit operator ``fom.LE``.
         """
         self._stability: StabilityEstimator[Mu] = stability
         r"""Estimator for the stability constant of the implicit operator."""

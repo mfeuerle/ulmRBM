@@ -47,9 +47,11 @@ class DualErrorEstimator(_BasisFollower[Mu], _Enrichable[Mu]):
     
     def __init__(self, fom: FOM[Mu]):
         r"""
-        Args:
-            fom:
-                Full-order model, needs an output functional ``fom.l``.
+
+        Parameters
+        ----------
+        fom
+            Full-order model, needs an output functional ``fom.l``.
         """
         if getattr(fom, 'l', None) is None:
             raise ValueError("The full-order model has no output functional.")
@@ -65,14 +67,16 @@ class DualErrorEstimator(_BasisFollower[Mu], _Enrichable[Mu]):
         r"""
         Upper bounds of :math:`\|B(\mu)^{-*} l_i(\mu) - W v_i\|_V`, :math:`i = 1, \ldots, p`, with :math:`l(\mu)` of shape ``(n,)`` or ``(n, p)`` and the basis :math:`W` of shape ``(m, N)``.
         
-        Args:
-            mu:
-                Parameter value at which to evaluate the bounds.
-            v:
-                Coefficients of shape ``(N,)`` if :math:`l(\mu)` is of shape ``(n,)``, or ``(N, p)`` if it is of shape ``(n, p)``. ``0`` for :math:`v = 0` and ``'min'`` for the minimum over :math:`v_i`.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate the bounds.
+        v
+            Coefficients of shape ``(N,)`` if :math:`l(\mu)` is of shape ``(n,)``, or ``(N, p)`` if it is of shape ``(n, p)``. ``0`` for :math:`v = 0` and ``'min'`` for the minimum over :math:`v_i`.
         
-        Returns:
-            The bound, scalar if :math:`l(\mu)` is of shape ``(n,)``, otherwise an array of shape ``(p,)``.
+        Returns
+        -------
+        The bound, scalar if :math:`l(\mu)` is of shape ``(n,)``, otherwise an array of shape ``(p,)``.
         """
         if isinstance(v, str):
             if v != 'min':
@@ -92,14 +96,16 @@ class DualErrorEstimator(_BasisFollower[Mu], _Enrichable[Mu]):
         r"""
         Upper bounds of `__call__`.
         
-        Args:
-            mu:
-                Parameter value at which to evaluate the bounds.
-            x:
-                ``v`` of `__call__`, with ``None`` for :math:`v = 0`.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate the bounds.
+        x
+            ``v`` of `__call__`, with ``None`` for :math:`v = 0`.
         
-        Returns:
-            The bounds as in `__call__`.
+        Returns
+        -------
+        The bounds as in `__call__`.
         """
         ...
 
@@ -118,9 +124,11 @@ class StabilityDualError(DualErrorEstimator[Mu]):
     
     def __init__(self, stability: StabilityEstimator[Mu]):
         r"""
-        Args:
-            stability:
-                Estimator for the stability constant of a full-order model with output functional.
+
+        Parameters
+        ----------
+        stability
+            Estimator for the stability constant of a full-order model with output functional.
         """
         super().__init__(stability.B)
         fom = stability.B
@@ -155,9 +163,11 @@ class ExactDualError(DualErrorEstimator[Mu]):
     
     def __init__(self, fom: FOM[Mu]):
         r"""
-        Args:
-            fom:
-                Full-order model, needs an output functional ``fom.l``.
+
+        Parameters
+        ----------
+        fom
+            Full-order model, needs an output functional ``fom.l``.
         """
         super().__init__(fom)
         OnlineEfficiencyWarning.issue("ExactDualError", "it solves a full-order system in each evaluation")
