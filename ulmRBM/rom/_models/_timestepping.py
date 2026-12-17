@@ -67,7 +67,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
     @LE.setter
     def LE(self, value: AffineLinear[Mu, Matrix]):
         if value is not None:
-            self._LE = ParametricGalerkinOperator(value, self.W, coercive=self.fom.LE.coercive, symmetric=self.fom.LE.symmetric)
+            self._LE = ParametricGalerkinOperator(value, self.W, **self.fom.LE._flags())
         else:
             self._LE = None
         
@@ -124,7 +124,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         self.fom = fom
         self.t = fom.t
         self._LI: ParametricGalerkinOperator[Mu] = ParametricGalerkinOperator(
-            None, None, coercive=fom.LI.coercive, symmetric=fom.LI.symmetric,
+            None, None, **fom.LI._flags(),
             solver=solver if solver is not None else DirectSolver())
         r"""Reduced implicit operator, updated on changes of the basis."""
         _GalerkinBases.__init__(self, fom.W, fom.W)

@@ -12,8 +12,9 @@ __all__ = [
     'PrimalDualGalerkinFOM',
 ]
 
+from abc import abstractmethod
 from collections.abc import Callable
-from typing import override
+from typing import Generic, override
 
 from ulmRBM.core import (
     NO_MU, Mu, Matrix, ParametricLinear, Vector
@@ -25,10 +26,10 @@ from ulmRBM.products import InnerProduct
 from ._operators import ParametricOperator, ParametricGalerkinOperator
     
     
-class _Model(ParametricOperator[Mu]):
-    r"""Internal base class for models given by a parametric linear system of equations.
+class _Model(Generic[Mu]):
+    r"""Internal mixin for models given by a parametric linear system of equations.
     
-    Extends `ParametricOperator` by adding a right-hand side and an optional output of interest functional, thus representing a parametric linear system of the form
+    Extends a `ParametricOperator`, which has to follow in the bases, by adding a right-hand side and an optional output of interest functional, thus representing a parametric linear system of the form
     
     .. math::
         B(\mu) u(\mu) = f(\mu)
@@ -47,11 +48,27 @@ class _Model(ParametricOperator[Mu]):
     dim: tuple[int, int, int]
     r"""for backwards compatibility, alias for `shape`."""
 
-    f: AffineLinear[Mu, Vector]
-    r"""Affine decomposition of the right-hand side :math:`f(\mu) = \sum_{q=1}^{Q_f} \theta_q^f(\mu) f_q`."""
+    _f: AffineLinear[Mu, Vector] | None
+    r"""Storage of `f`."""
     
-    l: AffineLinear[Mu, Vector] | None
-    r"""Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`. Might be ``None``, if no output of interest is given."""
+    _l: AffineLinear[Mu, Vector] | None
+    r"""Storage of `l`."""
+    
+    @property
+    def f(self) -> AffineLinear[Mu, Vector] | None:
+        r"""Affine decomposition of the right-hand side :math:`f(\mu) = \sum_{q=1}^{Q_f} \theta_q^f(\mu) f_q`."""
+        return self._f
+    @f.setter
+    def f(self, value: AffineLinear[Mu, Vector] | None):
+        self._f = value
+    
+    @property
+    def l(self) -> AffineLinear[Mu, Vector] | None:
+        r"""Affine decomposition of the output(s) of interest functional :math:`l(\mu) = \sum_{q=1}^{Q_l} \theta_q^l(\mu) l_q`. Might be ``None``, if no output of interest is given."""
+        return self._l
+    @l.setter
+    def l(self, value: AffineLinear[Mu, Vector] | None):
+        self._l = value
     
     @property
     @override
@@ -66,7 +83,7 @@ class _Model(ParametricOperator[Mu]):
         return self.shape
     
     
-    def __init__(self, f: AffineLinear[Mu, Vector] | Vector, l: AffineLinear[Mu, Vector] | Vector | None = None):
+    def __init__(self, f: AffineLinear[Mu, Vector] | Vector | None, l: AffineLinear[Mu, Vector] | Vector | None = None):
         r"""This class is not designed to be instantiated directly.
         
         Call this constructor only from child classes that also call the constructor of `ParametricOperator` prior to this constructor.
@@ -74,17 +91,17 @@ class _Model(ParametricOperator[Mu]):
         Parameters
         ----------
         f
-            Affine decomposition of the right-hand side.
+            Affine decomposition of the right-hand side, ``None`` if not yet given.
         l
             Optional, affine decomposition of the output(s) of interest functional.
         """
-        if self.B.shape[0] != f.shape[0]:
+        if f is not None and self.B.shape[0] != f.shape[0]:
             raise ValueError("B and f must have compatible dimensions.")
         if l is not None and l.shape[0] != self.U.shape[0]:
             raise ValueError("l and U must have compatible dimensions.")
     
-        self.f = wrap_affinelinear(f).compress()
-        self.l = wrap_affinelinear(l).compress() if l is not None else None
+        self._f = wrap_affinelinear(f).compress() if f is not None else None
+        self._l = wrap_affinelinear(l).compress() if l is not None else None
     
     @override
     def solve(self, mu: Mu, b: Vector | None = None, transpose: bool = False, x0: Vector | None = None) -> Vector:
@@ -265,8 +282,8 @@ class GalerkinFOM(_Model[Mu], ParametricGalerkinOperator[Mu]):
         
         
         
-class _PrimalDualModel(_Model[Mu]):
-    r"""Internal base class for primal-dual models given by a parametric linear system of equations.
+class _PrimalDualModel(Generic[Mu]):
+    r"""Internal mixin for primal-dual models given by a parametric linear system of equations.
     
     The primal model is as in `_Model`, while the corresponding dual model is given by :math:`B_{\text{dual}}(\mu) = B(\mu)^T`, :math:`f_{\text{dual}}(\mu) = -l(\mu)` and :math:`l_{\text{dual}}(\mu) = -f(\mu)`, :math:`U_{\text{dual}} = V` and :math:`V_{\text{dual}} = U`.
     
@@ -276,22 +293,50 @@ class _PrimalDualModel(_Model[Mu]):
     dual: _Model[Mu]
     r"""Dual model."""
     
-    def __init__(self, dual: _Model[Mu]):
+    def __init__(self, dual: _Model[Mu] | None = None, **kwargs):
         r"""This class is not designed to be instantiated directly.
         
-        Call this constructor only from child classes that setup ``self`` and ``dual``. This constructor only establishes the link between the primal and dual model and copies the stability and continuity constants from the primal to the dual model as they coincide. The dual model solves its systems as transposed systems of the primal model, with its solver and factorizations.
+        Call this constructor only from child classes after ``self`` is set up.
         
         Parameters
         ----------
         dual
-            Dual model.
+            Optional, existing dual model. If ``None``, it is built by `_make_dual` and linked by `_link_dual`.
+        kwargs
+            Arguments of `_make_dual`.
         """
+        if dual is None:
+            dual = self._make_dual(**kwargs)
+            self._link_dual(dual)
         self.dual = dual
-        self.dual._solve_via_transpose(self)
-        self.dual.stability = self.stability
-        self.dual.continuity = self.continuity
+    
+    @abstractmethod
+    def _make_dual(self, **kwargs) -> _Model[Mu]:
+        r"""
+        Build the dual model.
         
-class PrimalDualFOM(FOM[Mu], _PrimalDualModel[Mu]):
+        Parameters
+        ----------
+        kwargs
+            Arguments specific to the subclass.
+        
+        Returns
+        -------
+        The dual model.
+        """
+        ...
+    
+    def _link_dual(self, dual: _Model[Mu]):
+        r"""
+        Link a newly built dual model to this model, nothing by default.
+        
+        Parameters
+        ----------
+        dual
+            The dual model.
+        """
+        
+class PrimalDualFOM(_PrimalDualModel[Mu], FOM[Mu]):
     r"""Primal-dual full-order Petrov-Galerkin model given by a parametric linear system of equations.
     
     For the primal model, see `FOM`. The dual model is given by :math:`B_{\text{dual}}(\mu) = B(\mu)^T`, :math:`f_{\text{dual}}(\mu) = -l(\mu)` and :math:`l_{\text{dual}}(\mu) = -f(\mu)`, :math:`U_{\text{dual}} = V` and :math:`V_{\text{dual}} = U`.
@@ -334,10 +379,27 @@ class PrimalDualFOM(FOM[Mu], _PrimalDualModel[Mu]):
         if l is None:
             raise ValueError("Primal-dual models require an output functional l, as it defines the right-hand side of the dual model.")
         
-        super().__init__(B, f, U, V, l, stability, continuity, solver, primal_supremizer)
+        FOM.__init__(self, B, f, U, V, l, stability, continuity, solver, primal_supremizer)
+        _PrimalDualModel.__init__(self, supremizer=dual_supremizer)
+    
+    @override
+    def _make_dual(self, supremizer: Callable[[Vector, ParametricOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] | None) -> FOM[Mu]:
         # use the attributes of self, since B might have been given as ParametricOperator
-        dual = FOM(self.B.T, -self.l, self.V, self.U, -self.f, supremizer=dual_supremizer)
-        _PrimalDualModel.__init__(self, dual)
+        return FOM(self.B.T, -self.l, self.V, self.U, -self.f, supremizer=supremizer)
+    
+    @override
+    def _link_dual(self, dual: FOM[Mu]):
+        r"""
+        Solve the dual systems as transposed systems of this model, with its solver and factorizations, and copy the stability and continuity constants, as they coincide.
+        
+        Parameters
+        ----------
+        dual
+            The dual model.
+        """
+        dual._solve_via_transpose(self)
+        dual.stability = self.stability
+        dual.continuity = self.continuity
         
 class PrimalDualGalerkinFOM(GalerkinFOM[Mu], PrimalDualFOM[Mu]):
     r"""Primal-dual full-order Galerkin model given by a parametric linear system of equations.
@@ -386,6 +448,9 @@ class PrimalDualGalerkinFOM(GalerkinFOM[Mu], PrimalDualFOM[Mu]):
             raise ValueError("Primal-dual models require an output functional l, as it defines the right-hand side of the dual model.")
         
         GalerkinFOM.__init__(self, B, f, U, l, coercive, symmetric, stability, continuity, solver, primal_supremizer)
+        _PrimalDualModel.__init__(self, supremizer=dual_supremizer)
+    
+    @override
+    def _make_dual(self, supremizer: Callable[[Vector, ParametricGalerkinOperator[Mu]], ParametricLinear[Mu, Vector] | AffineLinear[Mu, Vector]] | None) -> GalerkinFOM[Mu]:
         # use the attributes of self, since B might have been given as ParametricGalerkinOperator
-        dual = GalerkinFOM(self.B.T, -self.l, self.U, -self.f, supremizer=dual_supremizer, **self._flags())
-        _PrimalDualModel.__init__(self, dual)
+        return GalerkinFOM(self.B.T, -self.l, self.U, -self.f, supremizer=supremizer, **self._flags())
