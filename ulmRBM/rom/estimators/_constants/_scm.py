@@ -14,11 +14,11 @@ from warnings import warn
 
 import numpy as np
 from scipy.optimize import linprog
-from scipy.linalg import eigh
-from scipy.sparse.linalg import eigsh, LinearOperator, aslinearoperator, onenormest
+from scipy.sparse.linalg import LinearOperator
 
 from ulmRBM.core import Mu, NO_MU, Matrix
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
+from ulmRBM.solver import DirectSolver, _eigenvalues
 
 from ._interface import StabilityEstimator, ContinuityEstimator, TwoSidedConstantEstimator
 
@@ -93,50 +93,6 @@ def _start_vector(mu: Mu, mus: list[Mu], W: np.ndarray, dist: Callable[[Mu, list
     return W[:, _nearest_neighbors(mu, mus, 1, dist)[0]]
 
 
-def _extreme_eigenpairs(A: Matrix | LinearOperator, M: Matrix | LinearOperator, Minv: Matrix | LinearOperator, method: str, eigsh_options: dict, semidefinite: bool = False) -> tuple[np.ndarray, np.ndarray]:
-    r"""Smallest and largest eigenvalue of :math:`Av = \lambda Mv` and the corresponding eigenvectors.
-    
-    Parameters
-    ----------
-    A
-        Symmetric matrix or linear operator.
-    M
-        Symmetric positive definite matrix or linear operator.
-    Minv
-        Inverse of ``M``, only used for ``'iterative'``.
-    method
-        ``'direct'`` (dense `scipy.linalg.eigh`) or ``'iterative'`` (`scipy.sparse.linalg.eigsh`).
-    eigsh_options
-        Options for `scipy.sparse.linalg.eigsh`.
-    semidefinite
-        Whether ``A`` is known to be positive semi-definite, which makes solving easier for ``'iterative'``.
-    
-    Returns
-    -------
-    Array of the two eigenvalues and matrix with the eigenvectors as columns. If the iterative solver fails for the smallest eigenvalue of a semi-definite ``A``, it is replaced by its lower bound zero and its eigenvector is missing.
-    """
-    if method == 'direct':
-        I = np.eye(A.shape[0])
-        vals, vecs = eigh(A @ I, M @ I, overwrite_a=True, overwrite_b=True)
-        return vals[[0,-1]], vecs[:,[0,-1]]
-    
-    opts = eigsh_options | dict(A=A, M=M)
-    if not semidefinite:
-        vals, vecs = eigsh(k=2, which='BE', Minv=Minv, **opts)
-        idx = np.argsort(vals)
-        return vals[idx], vecs[:,idx]
-    
-    largest, vecs = eigsh(k=1, which='LM', Minv=Minv, **opts)
-    try:
-        smallest, vec = eigsh(k=1, which='LM', sigma=0.0, **opts)
-        vecs = np.hstack([vec, vecs])
-    except ValueError as e:
-        if "Error in inverting M: function gmres_loose did not converge" not in str(e):
-            raise
-        smallest = [0.0]
-    return np.sort([smallest[0], largest[0]]), vecs
-
-
 def _solve_lp(c: np.ndarray, A_ub: np.ndarray, b_ub: np.ndarray, bounds: np.ndarray) -> float | None:
     r"""
     Minimum of :math:`c \cdot y` subject to :math:`A_{ub}\, y \leq b_{ub}` and ``bounds``.
@@ -199,7 +155,7 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
             Optional, distance function used to select the ``Me`` and ``Mp`` nearest parameters :math:`\tilde\mu`, ``dist(mu, mus)[i]`` is the distance between ``mu`` and ``mus[i]``. Defaults to the Euclidean distance, provided that the parameters are convertible to numpy arrays.
         eigenvalues
             The online linear optimization problem contains some box constraints on the unknowns. These bounds are given by the largest and smallest eigenvalue of several generalized eigenvalue problems :math:`Ax = \lambda Ux`, where :math:`U` is the inner product matrix on the trial space. Denoting the affine decomposition of the parametric operator by :math:`B(\mu) = \sum_{q=1}^Q \theta_q(\mu) B_q`. For coercive Galerkin problems (for the continuity constant only if additionally symmetric) it holds :math:`A_q := 0.5 (B_q + B_q^T)`, :math:`q=1,\ldots,Q`. Otherwise (with :math:`V = U` for Galerkin problems), it holds :math:`A_{qq} := B_q^T V^{-1} B_q` for :math:`q=1,\ldots,Q` and :math:`A_{pq} := B_p^T V^{-1} B_q + B_q^T V^{-1} B_p` for :math:`p,q=1,\ldots,Q` with :math:`p<q`, where :math:`V^{-1}` is the inverse of the inner product matrix on the test space (or the inner product of the dual space).                
-            The ``eigenvalues`` parameter defines how these eigenvalues are computed. If ``eigenvalues`` is set to ``'direct'``, the eigenvalues are computed via the dense solver `scipy.linalg.eigvals`. If ``eigenvalues`` is set to ``'iterative'``, the eigenvalues are computed via iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``estimator._eigsh_options``). If ``eigenvalues`` is set to ``'estimate'``, the eigenvalues are estimated by :math:`\|U^{-1}A\|_1` and :math:`-\|U^{-1}A\|_1` using `scipy.sparse.linalg.onenormest`, except for :math:`A_{qq}`, where the smallest eigenvalue is estimated by zero. Alternatively, a custom function can be provided that returns bounds for the eigenvalues and is called with ``eigenvalues((q,), B)`` in the coercive Galerkin case and ``eigenvalues((p, q), B)`` otherwise.
+            The ``eigenvalues`` parameter defines how these eigenvalues are computed. If ``eigenvalues`` is set to ``'direct'``, the eigenvalues are computed via the dense solver `scipy.linalg.eigvals`. If ``eigenvalues`` is set to ``'iterative'``, the eigenvalues are computed via iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``estimator._eigsh_options``). If ``eigenvalues`` is set to ``'estimate'``, the eigenvalues are estimated by :math:`\|U^{-1}A\|_1` and :math:`-\|U^{-1}A\|_1` using `scipy.sparse.linalg.onenormest`, except for :math:`A_{qq}`, where the smallest eigenvalue is estimated by zero. For ``'iterative'``, the smallest eigenvalue of :math:`A_{qq}` is computed with :math:`A_{qq}^{-1} = B_q^{-1} V B_q^{-T}` for square :math:`B_q` (with a direct solver, so use ``'estimate'`` if this factorization is too large); it is zero for singular or rectangular :math:`B_q` (exact for singular :math:`B_q`, a lower bound otherwise). Alternatively, a custom function can be provided that returns bounds for the eigenvalues and is called with ``eigenvalues((q,), B)`` in the coercive Galerkin case and ``eigenvalues((p, q), B)`` otherwise.
         """
         super().__init__(B)
         
@@ -339,10 +295,11 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
             lower = np.zeros((len(self.B.B), len(self.B.B)))
             upper = np.zeros((len(self.B.B), len(self.B.B)))
             for p in range(len(self.B.B)):
-                def matmul(v: np.ndarray) -> np.ndarray:
-                    return self.B.B.data[p].T @ self.B.V.dual.riesz(NO_MU, self.B.B.data[p] @ v)
-                A = LinearOperator(self.B.U.shape, matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=float)
-                (lower[p,p], upper[p,p]), W = self._eigenpairs(A, (p, p))
+                # A_pp = B_p^T V^{-1} B_p is the natural norm of the constant operator B_p, its inverse (for square B_p) the dual
+                B_p = self.B.B.data[p]
+                norm = ParametricOperator(B_p, self.B.U, self.B.V, solver=DirectSolver())._natural_norm()
+                Ainv = norm.dual(NO_MU) if self._eigenvalue_solver == 'iterative' and B_p.shape[0] == B_p.shape[1] else None
+                (lower[p,p], upper[p,p]), W = self._eigenpairs(norm(NO_MU), (p, p), Ainv)
                 vectors.append(W)
                 for q in range(p):
                     def matmul(v: np.ndarray) -> np.ndarray:
@@ -357,7 +314,7 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
         return np.hstack([lower.reshape(-1,1), upper.reshape(-1,1)]), np.hstack(vectors)
         
         
-    def _eigenpairs(self, A: Matrix | LinearOperator, pq: tuple[int, ...]) -> tuple[np.ndarray, np.ndarray]:
+    def _eigenpairs(self, A: Matrix | LinearOperator, pq: tuple[int, ...], Ainv: Matrix | LinearOperator | None = None) -> tuple[np.ndarray, np.ndarray]:
         r"""Solves the eigenvalue problem :math:`Av = \lambda Uv` for the smallest and largest eigenvalue.
         
         Parameters
@@ -365,30 +322,26 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
         A
             Symmetric matrix or linear operator defining the eigenvalue problem.
         pq
-            Tuple ``(q,)`` (Galerkin) and ``(p,q)`` (Petrov-Galerkin). Used to check if ``p==q``, as only in this case it is known, that the spectrum is either positive or negative (including zero), which makes solving easier.
+            Tuple ``(q,)`` (Galerkin) and ``(p,q)`` (Petrov-Galerkin). Used to check if ``p==q``, as only in this case it is known, that the spectrum is positive semi-definite.
+        Ainv
+            Optional, inverse of ``A`` for the smallest eigenvalue of a semi-definite ``A``, see `ulmRBM.solver._eigenvalues`.
         
         Returns
         -------
-        Array of the two eigenvalues and matrix with the corresponding eigenvectors as columns. There are no eigenvectors if the eigenvalues are only estimated or given by a custom function.
+        Array of the two eigenvalues and matrix with the corresponding eigenvectors as columns. There are no eigenvectors if the eigenvalues are only estimated or given by a custom function, or for a smallest eigenvalue of a semi-definite ``A`` replaced by zero.
         """
-        semidefinite = len(pq) == 2 and pq[0] == pq[1]
-        
-        if self._eigenvalue_solver in ('direct', 'iterative'):
-            M = self.B.U(NO_MU)
-            Minv = self.B.U.dual(NO_MU)
-            return _extreme_eigenpairs(A, M, Minv, 
-                                       self._eigenvalue_solver, 
-                                       self._eigsh_options, 
-                                       semidefinite)
-        
         no_vectors = np.zeros((A.shape[0], 0))
-        if self._eigenvalue_solver == 'estimate':
-            Minv = aslinearoperator(self.B.U.dual(NO_MU))
-            A    = aslinearoperator(A)
-            val_max_esti = onenormest(Minv @ A)
-            return np.array([0.0 if semidefinite else -val_max_esti, val_max_esti]), no_vectors
+        if not isinstance(self._eigenvalue_solver, str):
+            return np.sort(self._eigenvalue_solver(pq, self.B)), no_vectors
         
-        return np.sort(self._eigenvalue_solver(pq, self.B)), no_vectors
+        semidefinite = len(pq) == 2 and pq[0] == pq[1]
+        result = _eigenvalues(A, self.B.U(NO_MU), 'BE', self._eigenvalue_solver, 'semidefinite' if semidefinite else 'indefinite',
+                              Ainv, self.B.U.dual(NO_MU), self._eigenvalue_solver != 'estimate', self._eigsh_options)
+        if self._eigenvalue_solver == 'estimate':
+            return result, no_vectors
+        vals, vecs = result
+        vecs = [v.reshape(-1, 1) for v in vecs if v is not None]
+        return vals, np.hstack([no_vectors] + vecs)
     
     
 class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):

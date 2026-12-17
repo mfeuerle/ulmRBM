@@ -84,7 +84,7 @@ class OperatorContract:
         """``v0`` is passed to the iterative solver without changing the result, start vectors of the options have priority."""
         op, problem = case
         used = []
-        monkeypatch.setattr('ulmRBM.fom._operators.eigsh', lambda *args, **kwargs: used.append(kwargs['v0']) or sp.sparse.linalg.eigsh(*args, **kwargs))
+        monkeypatch.setattr('ulmRBM.solver.eigsh', lambda *args, **kwargs: used.append(kwargs['v0']) or sp.sparse.linalg.eigsh(*args, **kwargs))
         options = getattr(op, f'_eigsh_options_{constant}')
         options['v0'] = None
         exact = getattr(problem, constant)(MU)
@@ -97,8 +97,6 @@ class OperatorContract:
 
     def test_estimates_are_bounds(self, case):
         op, problem = case
-        if isinstance(op, ParametricGalerkinOperator) and op.coercive:
-            pytest.skip("estimate of the coercivity constant needs the common eigenvalue solver (C0b)")
         op = self.make(problem, stability='estimate', continuity='estimate')
         assert 0 < op.stability(MU) <= problem.stability(MU) * (1 + 1e-10)
         assert op.continuity(MU) >= problem.continuity(MU) * (1 - 1e-10)
@@ -314,8 +312,6 @@ class TestGalerkinFlags:
 
     def test_estimates_are_bounds(self, case):
         _, coercive, B, U = case
-        if coercive:
-            pytest.skip("estimate of the coercivity constant needs the common eigenvalue solver (C0b)")
         inf_sup, continuity, coercivity = dense_constants(B, U)
         op = self.make(B, U, coercive, 'estimate')
         assert 0 < op.stability(None) <= (coercivity if coercive else inf_sup) * (1 + 1e-10)

@@ -35,8 +35,8 @@ from warnings import warn
 
 import numpy as np
 import scipy as sp
-from scipy.linalg import lu_factor, lu_solve, solve_triangular
-from scipy.sparse.linalg import LinearOperator, cg, gmres, lsmr, minres, splu
+from scipy.linalg import eigh, lu_factor, lu_solve, solve_triangular
+from scipy.sparse.linalg import LinearOperator, aslinearoperator, cg, eigsh, gmres, lsmr, minres, onenormest, splu
 
 from ulmRBM.core import Matrix, Vector, Mu, ParametricLinear, TrivialParametric, KRON_AVAILABLE, wrap_linear, _same_mu, _copy_mu
 
@@ -553,3 +553,182 @@ class _SolvableObject(Generic[Mu]):
             warn(f"No solver specified; using default solver ({self.__class__.__name__}).", UserWarning)
             self.set_solver(self.default_solver)
         return self._solver.invert(A(mu))
+
+
+def _eigenvalues(A: Matrix, M: Matrix, which: str, method: str, definiteness: str,
+                 Ainv: Matrix | None = None, Minv: Matrix | None = None,
+                 eigenvectors: bool = False, eigsh_options: dict | None = None
+                 ) -> np.ndarray | tuple[np.ndarray, list[np.ndarray | None]]:
+    r"""
+    Extreme eigenvalues of the generalized eigenvalue problem :math:`A x = \lambda M x`, with :math:`A` symmetric and :math:`M` symmetric positive definite.
+    
+    Parameters
+    ----------
+    A
+        Symmetric matrix of shape ``(n, n)``.
+    M
+        Symmetric positive definite matrix of shape ``(n, n)``.
+    which
+        The requested eigenvalues (names of `scipy.sparse.linalg.eigsh`): ``'LA'`` largest, ``'SA'`` smallest, ``'BE'`` smallest and largest, ``'LM'`` largest :math:`|\lambda|`, ``'SM'`` smallest :math:`|\lambda|`.
+    method
+        ``'direct'`` (dense `scipy.linalg.eigh`), ``'iterative'`` (`scipy.sparse.linalg.eigsh`) or ``'estimate'`` (bounds by `scipy.sparse.linalg.onenormest`).
+    definiteness
+        ``'definite'`` (:math:`\lambda > 0`), ``'semidefinite'`` (:math:`\lambda \geq 0`, invertibility unknown) or ``'indefinite'``.
+    Ainv
+        Optional, :math:`A^{-1}`, for the eigenvalues closest to zero.
+    Minv
+        :math:`M^{-1}`, required for ``'iterative'`` without shift and for ``'estimate'``.
+    eigenvectors
+        Whether to return the eigenvectors; ``'estimate'`` provides none and raises a ``ValueError``.
+    eigsh_options
+        Optional, options for `scipy.sparse.linalg.eigsh`, e.g. a start vector ``v0``.
+    
+    Returns
+    -------
+    The eigenvalues :math:`\lambda` of shape ``(1,)``, ``(2,)`` for ``'BE'`` (smallest, largest). For ``eigenvectors``, also a list with an eigenvector of shape ``(n,)`` for each eigenvalue, ``None`` for an eigenvalue that is not computed (see notes).
+    
+    .. note::
+        Eigenvalues close to zero (``'SA'``, ``'SM'`` and the lower end of ``'BE'``) for ``'iterative'``:
+        
+        - with ``Ainv``, they are computed by shift-invert at zero; for ``'SA'`` of an indefinite ``A``, no shift is used,
+        - without ``Ainv``, no shift is used; ``'SM'`` of an indefinite ``A`` then raises a ``ValueError``,
+        - for a semidefinite ``A``, the smallest eigenvalue is computed by shift-invert only with ``Ainv``, and is ``0`` without ``Ainv`` or if this fails (exact for singular ``A``, only a lower bound for a definite ``A``),
+        - ``'BE'`` is computed in one run only without shift and for a not semidefinite ``A``.
+    
+    .. note::
+        ``'estimate'`` gives bounds in the valid direction, with :math:`\|M^{-1}A\|_1 \geq \max|\lambda|` and :math:`1/\|A^{-1}M\|_1 \leq \min|\lambda|`:
+        
+        - ``'LA'``, ``'LM'`` and the upper end of ``'BE'``: :math:`\|M^{-1}A\|_1`,
+        - ``'SA'`` and the lower end of ``'BE'``: :math:`-\|M^{-1}A\|_1` for an indefinite ``A``, :math:`1/\|A^{-1}M\|_1` otherwise; for a semidefinite ``A``, ``0`` without ``Ainv`` or if this fails,
+        - ``'SM'``: :math:`1/\|A^{-1}M\|_1`, for a semidefinite ``A`` as for ``'SA'``,
+        - without ``Ainv`` (and not semidefinite), :math:`A^{-1}` is applied by an iterative solver with ``rtol=1e-4`` (CG, MINRES for an indefinite ``A``).
+    """
+    if which not in ('LA', 'SA', 'BE', 'LM', 'SM'):
+        raise ValueError(f"Invalid value '{which}' for 'which'.")
+    if method not in ('direct', 'iterative', 'estimate'):
+        raise ValueError(f"Invalid value '{method}' for 'method'.")
+    if definiteness not in ('definite', 'semidefinite', 'indefinite'):
+        raise ValueError(f"Invalid value '{definiteness}' for 'definiteness'.")
+    
+    if method == 'estimate':
+        if eigenvectors:
+            raise ValueError("Estimates provide no eigenvectors.")
+        return np.asarray(_eig_estimate(A, M, which, definiteness, Ainv, Minv), dtype=float)
+    if method == 'direct':
+        vals, vecs = _eig_direct(A, M, which)
+    else:
+        vals, vecs = _eig_iterative(A, M, which, definiteness, Ainv, Minv, eigsh_options or {})
+    vals = np.asarray(vals, dtype=float)
+    return (vals, vecs) if eigenvectors else vals
+
+
+def _eig_direct(A: Matrix, M: Matrix, which: str) -> tuple[list[float], list[np.ndarray]]:
+    r"""
+    Selected eigenpairs of :math:`A x = \lambda M x` by the dense solver, see `_eigenvalues`.
+    
+    Parameters
+    ----------
+    A, M, which
+        See `_eigenvalues`.
+    
+    Returns
+    -------
+    The eigenvalues and eigenvectors.
+    """
+    dense = lambda X: X.toarray() if sp.sparse.issparse(X) else np.asarray(X @ np.eye(X.shape[1]))
+    vals, vecs = eigh(dense(A), dense(M))
+    idx = {'LA': [-1], 'SA': [0], 'BE': [0, -1], 'LM': [np.argmax(np.abs(vals))], 'SM': [np.argmin(np.abs(vals))]}[which]
+    return [vals[i] for i in idx], [vecs[:, i] for i in idx]
+
+
+def _eig_iterative(A: Matrix, M: Matrix, which: str, definiteness: str, Ainv: Matrix | None, Minv: Matrix | None,
+                   eigsh_options: dict) -> tuple[list[float], list[np.ndarray | None]]:
+    r"""
+    Selected eigenpairs of :math:`A x = \lambda M x` by `scipy.sparse.linalg.eigsh`, see `_eigenvalues`.
+    
+    Parameters
+    ----------
+    A, M, which, definiteness, Ainv, Minv, eigsh_options
+        See `_eigenvalues`.
+    
+    Returns
+    -------
+    The eigenvalues and eigenvectors (``None`` if not computed).
+    """
+    def run(which: str, k: int = 1, shift: bool = False):
+        opts = eigsh_options | dict(A=A, M=M, k=k, which=which)
+        if shift:
+            opts.update(sigma=0.0, OPinv=aslinearoperator(Ainv))
+        else:
+            if Minv is None:
+                raise ValueError("Minv is required for iterative eigenvalue computations without shift.")
+            opts.update(Minv=aslinearoperator(Minv))
+        vals, vecs = eigsh(**opts)
+        idx = np.argsort(vals)
+        return list(vals[idx]), [vecs[:, i] for i in idx]
+    
+    def closest_to_zero(which: str):
+        # which: 'SA' or 'SM'
+        if definiteness == 'indefinite':
+            if which == 'SA':
+                return run('SA')
+            if Ainv is None:
+                raise ValueError("'SM' of an indefinite matrix requires Ainv.")
+            return run('LM', shift=True)
+        if Ainv is None:
+            return ([0.0], [None]) if definiteness == 'semidefinite' else run('SA')
+        if definiteness == 'semidefinite':
+            try:
+                return run('LA', shift=True)
+            except Exception:
+                return [0.0], [None]
+        return run('LA', shift=True)
+    
+    if which in ('LA', 'LM'):
+        return run(which)
+    if which in ('SA', 'SM'):
+        return closest_to_zero(which)
+    if definiteness == 'semidefinite' or (definiteness == 'definite' and Ainv is not None):
+        (lower, lower_vec), (upper, upper_vec) = closest_to_zero('SA'), run('LA')
+        return lower + upper, lower_vec + upper_vec
+    return run('BE', k=2)
+
+
+def _eig_estimate(A: Matrix, M: Matrix, which: str, definiteness: str, Ainv: Matrix | None, Minv: Matrix | None) -> list[float]:
+    r"""
+    Bounds of the selected eigenvalues of :math:`A x = \lambda M x` by `scipy.sparse.linalg.onenormest`, see `_eigenvalues`.
+    
+    Parameters
+    ----------
+    A, M, which, definiteness, Ainv, Minv
+        See `_eigenvalues`.
+    
+    Returns
+    -------
+    The bounds.
+    """
+    if Minv is None:
+        raise ValueError("Minv is required for estimates.")
+    upper = lambda: onenormest(aslinearoperator(Minv) @ aslinearoperator(A))
+    
+    def lower_abs():
+        inverse = Ainv
+        if inverse is None:
+            if definiteness == 'semidefinite':
+                return 0.0
+            solver = IterativeSolver(spd=definiteness == 'definite', symmetric=True, rtol=1e-4)
+            inv = solver.invert(A)
+            inverse = LinearOperator(A.shape, matvec=inv, matmat=inv, rmatvec=inv, rmatmat=inv, dtype=float)
+        try:
+            return 1 / onenormest(aslinearoperator(inverse) @ aslinearoperator(M))
+        except Exception:
+            if definiteness == 'semidefinite':
+                return 0.0
+            raise
+    
+    lower = lambda: -upper() if definiteness == 'indefinite' else lower_abs()
+    match which:
+        case 'LA' | 'LM': return [upper()]
+        case 'SA': return [lower()]
+        case 'SM': return [lower_abs()]
+        case 'BE': return [lower(), upper()]
