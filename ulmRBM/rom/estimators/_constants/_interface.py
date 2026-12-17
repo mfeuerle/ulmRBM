@@ -43,9 +43,11 @@ class ConstantEstimator(_Enrichable[Mu]):
     
     def __init__(self, B: ParametricOperator[Mu]):
         r"""
-        Args:
-            B:
-                Operator for which to estimate the constant.
+
+        Parameters
+        ----------
+        B
+            Operator for which to estimate the constant.
         """
         self._B: ParametricOperator[Mu] = B
     
@@ -54,12 +56,14 @@ class ConstantEstimator(_Enrichable[Mu]):
         r"""
         Approximate the constant :math:`\sigma(\mu)`.
 
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
 
-        Returns:
-            Estimated constant :math:`\hat\sigma(\mu)`.
+        Returns
+        -------
+        Estimated constant :math:`\hat\sigma(\mu)`.
         """
         ...
             
@@ -90,12 +94,14 @@ class StabilityEstimator(ConstantEstimator[Mu]):
         r"""
         Lower bound for the stability constant :math:`\sigma(\mu)`.
 
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
 
-        Returns:
-            Lower bound :math:`\sigma_{\text{LB}}(\mu)`.
+        Returns
+        -------
+        Lower bound :math:`\sigma_{\text{LB}}(\mu)`.
         """
         ...
         
@@ -128,12 +134,14 @@ class ContinuityEstimator(ConstantEstimator[Mu]):
         r"""
         Upper bound for the continuity constant :math:`\sigma(\mu)`.
 
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
 
-        Returns:
-            Upper bound :math:`\sigma_{\text{UB}}(\mu)`.
+        Returns
+        -------
+        Upper bound :math:`\sigma_{\text{UB}}(\mu)`.
         """
         ...
         
@@ -169,12 +177,14 @@ class TwoSidedConstantEstimator(ConstantEstimator[Mu]):
         r"""
         Upper bound for the constant :math:`\sigma(\mu)`.
 
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
 
-        Returns:
-            Upper bound :math:`\sigma_{\text{UB}}(\mu)`.
+        Returns
+        -------
+        Upper bound :math:`\sigma_{\text{UB}}(\mu)`.
         """
         ...
         
@@ -183,12 +193,14 @@ class TwoSidedConstantEstimator(ConstantEstimator[Mu]):
         r"""
         Lower bound for the constant :math:`\sigma(\mu)`.
 
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
 
-        Returns:
-            Lower bound :math:`\sigma_{\text{LB}}(\mu)`.
+        Returns
+        -------
+        Lower bound :math:`\sigma_{\text{LB}}(\mu)`.
         """
         ...
 
@@ -206,16 +218,18 @@ class TwoSidedConstantEstimator(ConstantEstimator[Mu]):
         .. math::
             \frac{\|\sigma(\mu) - \hat\sigma(\mu)\|}{\|\sigma(\mu)\|} \leq \frac{\|\sigma_{\text{UB}}(\mu) - \sigma_{\text{LB}}(\mu)\|}{\|\sigma_{\text{LB}}(\mu)\|}.
         
-        Args:
-            mu:
-                Parameter value :math:`\mu`.
-            rel:
-                If ``True``, return the relative gap.
-            abs:
-                If ``True``, return the absolute gap.
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        rel
+            If ``True``, return the relative gap.
+        abs
+            If ``True``, return the absolute gap.
 
-        Returns:
-            Either the relative gap, the absolute gap, or a tuple with the first being the relative and the second being the absolute gap, depending on the flags.
+        Returns
+        -------
+        Either the relative gap, the absolute gap, or a tuple with the first being the relative and the second being the absolute gap, depending on the flags.
         """
         lb = self.lower_bound(mu)
         ub = self.upper_bound(mu)
