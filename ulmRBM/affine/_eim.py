@@ -21,22 +21,78 @@ from ulmRBM.affine import AffineLinear, AffineFunction, ScalarComponentList
 
     
 def _scale_func(alpha, func):
-    """Scale a function by a scalar factor alpha."""
+    """
+    Scale a function by a scalar factor.
+    
+    Parameters
+    ----------
+    alpha
+        The factor.
+    func
+        The function.
+    
+    Returns
+    -------
+    The function ``alpha * func``.
+    """
     return lambda *args, **kwargs: alpha * np.asarray(func(*args, **kwargs))
 
 def _sub_func(func1, func2):
-    """Subtract two functions."""
+    """
+    Subtract two functions.
+    
+    Parameters
+    ----------
+    func1, func2
+        The functions.
+    
+    Returns
+    -------
+    The function ``func1 - func2``.
+    """
     return lambda *args, **kwargs: func1(*args, **kwargs) - func2(*args, **kwargs)
 
 def _eim_interpolation(G, GQ, TQ):
-    """EIM interpolation of [g1,g2,...] (discrete in x). """
+    """
+    EIM interpolation of [g1,g2,...] (discrete in x).
+    
+    Parameters
+    ----------
+    G
+        Values of the functions to interpolate, one per row.
+    GQ
+        Values of the interpolation functions :math:`g_q`, one per row.
+    TQ
+        Indices of the interpolation points.
+    
+    Returns
+    -------
+    Values of the interpolants, one per row.
+    """
     GGQ = GQ[:,*(x for x in TQ.T)].T
     GG  = G [:,*(x for x in TQ.T)].T
     alpha = np.linalg.solve(GGQ, GG)
     return (GQ.T @ alpha).T
 
 def _eim_interpolation_continuous(g, GQ, GQ_continuous, TQ):
-    """EIM interpolation of g (continous in x). """
+    """
+    EIM interpolation of g (continuous in x).
+    
+    Parameters
+    ----------
+    g
+        Values of the function to interpolate.
+    GQ
+        Values of the interpolation functions :math:`g_q`, one per row.
+    GQ_continuous
+        The interpolation functions :math:`g_q` as functions of :math:`x`.
+    TQ
+        Indices of the interpolation points.
+    
+    Returns
+    -------
+    The interpolant as a function of :math:`x`.
+    """
     GGQ = GQ[:,*(x for x in TQ.T)].T
     g   = g [*(x for x in TQ.T)]
     alpha = np.linalg.solve(GGQ, g)
@@ -44,7 +100,24 @@ def _eim_interpolation_continuous(g, GQ, GQ_continuous, TQ):
 
 
 def _eim_alpha(func, GQ, TQ, points):
-    """EIM interpolation coefficients alpha(mu) for func(mu). """
+    r"""
+    EIM interpolation coefficients alpha(mu) for func(mu).
+    
+    Parameters
+    ----------
+    func
+        The parametric function, see `empirical_interpolation`.
+    GQ
+        Values of the interpolation functions :math:`g_q`, one per row.
+    TQ
+        Indices of the interpolation points.
+    points
+        The discrete set :math:`\Omega_{\text{train}}`.
+    
+    Returns
+    -------
+    The coefficients :math:`\alpha_q(\mu)` as `ScalarComponentList`.
+    """
     GGQ = GQ[:,*(x for x in TQ.T)].T
     pointsQ = points[TQ[:,0]]
     
@@ -83,21 +156,26 @@ def empirical_interpolation[Point](func: Callable[[Mu, Iterable[Point]], Iterabl
     
     or if the maximum number of affine parts :math:`Q` is reached.
     
-    Args:
-        func :
-            The parametric function :math:`f` to approximate. Should be callable like ``func(mu, points) for mu in mus``, where ``func(mu, points)[i]`` is the function value at ``mu, points[i]``.
-        mus :
-            The discrete parameter set :math:`\mathcal{P}_{\text{train}}`.
-        points :
-            The discrete set :math:`\Omega_{\text{train}}`.
-        Nmax :
-            The maximum number of affine parts :math:`Q` in the EIM approximation.
-        tol :
-            The tolerance :math:`\varepsilon_{\text{tol}}` for the EIM approximation.
-        continuous :
-            Whether the returned EIM approximation is a continuous function (`AffineFunction`) on :math:`\Omega` (``True``), or a discrete vector (`AffineLinear`) on :math:`\Omega_{\text{train}}` (``False``). 
-        residual :
-            Whether to use the residual in the EIM iteration, i.e. :math:`g_i = f_{\mu_i} - f_{\mu_i}^{\text{EIM},i-1}` (``True``) which is more stable or :math:`g_i = f_{\mu_i}` (``False``). For ``continuous=True``, the evaluation of :math:`f_\mu^{\text{EIM}}(x)` is significantly more expensive if ``residual=True``, while there is no difference in speed for ``continuous=False``. Thus, if ``None``, the default is to use the residual if and only if ``continuous=False``. 
+    Parameters
+    ----------
+    func
+        The parametric function :math:`f` to approximate. Should be callable like ``func(mu, points) for mu in mus``, where ``func(mu, points)[i]`` is the function value at ``mu, points[i]``.
+    mus
+        The discrete parameter set :math:`\mathcal{P}_{\text{train}}`.
+    points
+        The discrete set :math:`\Omega_{\text{train}}`.
+    Nmax
+        The maximum number of affine parts :math:`Q` in the EIM approximation.
+    tol
+        The tolerance :math:`\varepsilon_{\text{tol}}` for the EIM approximation.
+    continuous
+        Whether the returned EIM approximation is a continuous function (`AffineFunction`) on :math:`\Omega` (``True``), or a discrete vector (`AffineLinear`) on :math:`\Omega_{\text{train}}` (``False``). 
+    residual
+        Optional, whether to use the residual in the EIM iteration, i.e. :math:`g_i = f_{\mu_i} - f_{\mu_i}^{\text{EIM},i-1}` (``True``) which is more stable or :math:`g_i = f_{\mu_i}` (``False``). For ``continuous=True``, the evaluation of :math:`f_\mu^{\text{EIM}}(x)` is significantly more expensive if ``residual=True``, while there is no difference in speed for ``continuous=False``. Thus, if ``None``, the default is to use the residual if and only if ``continuous=False``. 
+    
+    Returns
+    -------
+    The EIM approximation :math:`f_\mu^{\text{EIM}}`, see ``continuous``.
     """
     
     if residual is None:

@@ -143,12 +143,14 @@ class InnerProduct(ParametricLinear[Mu, Matrix]):
     
     def __init__(self, shape: tuple[int, int], is_parametric: bool):
         r"""
-        Args:
-            shape: 
-                Shape ``(n, n)`` of the inner product operator, where ``n`` is the 
-                dimension of the vector space.
-            is_parametric: 
-                Whether the inner product depends on parameter :math:`\mu`.
+
+        Parameters
+        ----------
+        shape
+            Shape ``(n, n)`` of the inner product operator, where ``n`` is the 
+            dimension of the vector space.
+        is_parametric
+            Whether the inner product depends on parameter :math:`\mu`.
         """
         
         if shape[0] != shape[1]:
@@ -167,9 +169,14 @@ class InnerProduct(ParametricLinear[Mu, Matrix]):
         """
         Return a LinearOperator representing the inner product matrix :math:`M_V` at parameter value ``mu``.
         
-        Args:
-            mu: 
-                Parameter value at which to evaluate the inner product operator.
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate the inner product operator.
+        
+        Returns
+        -------
+        Linear operator of shape ``(n, n)`` applying :math:`M_V`.
         """
         def matmat(v: Vector) -> Vector:
             return self.riesz(mu, v)
@@ -188,15 +195,17 @@ class InnerProduct(ParametricLinear[Mu, Matrix]):
         
         For an inner product with matrix representation :math:`M_V`, this is :math:`R_V u = M_V u`.
         
-        Args:
-            mu: 
-                Parameter value at which to compute the Riesz representative.
-            u: 
-                Vector(s) of shape ``(n,)`` or ``(n, k)`` for which to compute the 
-                Riesz representative(s).
+        Parameters
+        ----------
+        mu
+            Parameter value at which to compute the Riesz representative.
+        u
+            Vector(s) of shape ``(n,)`` or ``(n, k)`` for which to compute the 
+            Riesz representative(s).
         
-        Returns:
-            The Riesz representative(s), same shape as ``u``.
+        Returns
+        -------
+        The Riesz representative(s), same shape as ``u``.
         """
         ...
         
@@ -204,21 +213,23 @@ class InnerProduct(ParametricLinear[Mu, Matrix]):
         r"""
         Compute the inner product :math:`(u, v)_V` at parameter value ``mu``.
         
-        Args:
-            mu: 
-                Parameter value at which to evaluate the inner product.
-            u: 
-                First vector(s) of shape ``(n,)`` or ``(n, k)``.
-            v: 
-                Second vector(s) of shape ``(n,)`` or ``(n, l)``. If ``None``, defaults to ``u``
-                (computing self-inner-products).
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate the inner product.
+        u
+            First vector(s) of shape ``(n,)`` or ``(n, k)``.
+        v
+            Optional, second vector(s) of shape ``(n,)`` or ``(n, l)``. If ``None``, defaults to ``u``
+            (computing self-inner-products).
         
         Returns
         -------
-        numpy.ndarray | float:
-            - If both ``u`` and ``v`` are 1D: scalar inner product value.
-            - If ``u`` is 1D and ``v`` is 2D (or vice versa): 1D array of inner products.
-            - If both are 2D: ``(k,l)`` matrix where entry ``[i, j]`` corresponds to :math:`(u_i, v_j)_V`.
+        The inner product(s):
+        
+        - If both ``u`` and ``v`` are 1D: scalar inner product value.
+        - If ``u`` is 1D and ``v`` is 2D (or vice versa): 1D array of inner products.
+        - If both are 2D: ``(k,l)`` matrix where entry ``[i, j]`` corresponds to :math:`(u_i, v_j)_V`.
         """
         return u.T @ self.riesz(mu, v if v is not None else u)
     
@@ -226,17 +237,19 @@ class InnerProduct(ParametricLinear[Mu, Matrix]):
         r"""
         Compute the norm(s) :math:`\|u\|_V = \sqrt{(u, u)_V}` at parameter value ``mu``.
         
-        Args:
-            mu: 
-                Parameter value at which to evaluate the norm.
-            u: 
-                Vector(s) of shape ``(n,)`` or ``(n, k)`` for which to compute the norm(s).
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate the norm.
+        u
+            Vector(s) of shape ``(n,)`` or ``(n, k)`` for which to compute the norm(s).
         
         Returns
         -------
-        numpy.ndarray | float:
-            - If ``u`` is 1D: scalar norm value.
-            - If ``u`` is 2D: 1D array of length ``k``.
+        The norm(s):
+        
+        - If ``u`` is 1D: scalar norm value.
+        - If ``u`` is 2D: 1D array of length ``k``.
         """
         inner = self.inner(mu, u)
         return np.sqrt(inner if u.ndim==1 else np.diag(inner).reshape(-1))
@@ -254,12 +267,14 @@ class InnerProduct(ParametricLinear[Mu, Matrix]):
         .. math::
             (\hat{u}, \hat{v})_{V_N} = (V_N \hat{u}, V_N \hat{v})_V
         
-        Args:
-            basis: 
-                Basis of shape ``(n, N)`` defining the subspace.
+        Parameters
+        ----------
+        basis
+            Basis of shape ``(n, N)`` defining the subspace.
         
-        Returns:
-            A new inner product on the reduced space :math:`\mathbb{R}^N`.
+        Returns
+        -------
+        A new inner product on the reduced space :math:`\mathbb{R}^N`.
         """
         if len(basis.shape) != 2:
             raise ValueError("Basis must be a 2D array of shape (n,k).")
@@ -275,12 +290,14 @@ class InnerProduct(ParametricLinear[Mu, Matrix]):
         This is the method subclasses should override to provide efficient restriction
         implementations. The default implementation creates a :class:`RestrictedInnerProduct`.
         
-        Args:
-            basis: 
-                Basis of shape ``(n, N)`` defining the subspace.
+        Parameters
+        ----------
+        basis
+            Basis of shape ``(n, N)`` defining the subspace.
         
-        Returns:
-            A new inner product on the reduced space.
+        Returns
+        -------
+        A new inner product on the reduced space.
         """
         return RestrictedInnerProduct(basis, self)
     
@@ -291,8 +308,9 @@ class InnerProduct(ParametricLinear[Mu, Matrix]):
         
         Subclasses may override this to provide more efficient inverse implementations, defaults to  :class:`InverseInnerProduct`.
         
-        Returns:
-            An inner product representing :math:`M_V^{-1}`.
+        Returns
+        -------
+        An inner product representing :math:`M_V^{-1}`.
         """
         return InverseInnerProduct(self)
 
@@ -314,13 +332,15 @@ class InverseInnerProduct(InnerProduct[Mu]):
                  ip: InnerProduct[Mu],
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
         """
-        Args:
-            ip:
-                The inner product to invert.
-            solver: 
-                Solver for computing :math:`M_V^{-1} v`. Can be a :class:`Solver` instance,
-                a callable with signature ``(A, b, x0=None) -> x``, or ``None`` to use the default solver.
-                If ``None``, a warning is issued when the solver is used accessed.
+
+        Parameters
+        ----------
+        ip
+            The inner product to invert.
+        solver
+            Optional, solver for computing :math:`M_V^{-1} v`. Can be a :class:`Solver` instance,
+            a callable with signature ``(A, b, x0=None) -> x``, or ``None`` to use the default solver.
+            If ``None``, a warning is issued when the solver is used.
         """
         
         super().__init__(ip.shape, ip.is_parametric)
@@ -373,11 +393,13 @@ class RestrictedInnerProduct(InnerProduct[Mu]):
                  basis: Matrix | Vector | ParametricLinear[Mu, Matrix | Vector],
                  ip: InnerProduct[Mu]) -> RestrictedInnerProduct[Mu]:
         """
-        Args:
-            basis: 
-                Basis matrix of shape ``(n, N)`` defining the subspace.
-            ip: 
-                The inner product to restrict to the subspace.
+
+        Parameters
+        ----------
+        basis
+            Basis matrix of shape ``(n, N)`` defining the subspace.
+        ip
+            The inner product to restrict to the subspace.
         """
     
         basis = wrap_linear(basis)
@@ -422,9 +444,11 @@ class EuclideanInnerProduct(InnerProduct[Mu]):
     
     def __init__(self, dim: int):
         """
-        Args:
-            dim: 
-                Dimension ``n`` of the vector space.
+
+        Parameters
+        ----------
+        dim
+            Dimension ``n`` of the vector space.
         """
         super().__init__((dim, dim), False)
         
@@ -457,11 +481,13 @@ class MatrixInnerProduct(InnerProduct[Mu]):
                  M: Matrix | ParametricLinear[Mu, Matrix], 
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
         """
-        Args:
-            M:  
-                The matrix defining the inner product.
-            solver:
-                Solver for computing :math:`M^{-1} v`, used for the dual inner product. If `None`, the default solver :attr:`InverseInnerProduct.default_solver` is used.
+
+        Parameters
+        ----------
+        M
+            The matrix defining the inner product.
+        solver
+            Optional, solver for computing :math:`M^{-1} v`, used for the dual inner product. If `None`, the default solver :attr:`InverseInnerProduct.default_solver` is used.
         """
         M = wrap_linear(M)
         if isinstance(M, AffineLinear):
@@ -504,13 +530,15 @@ class OperatorInnerProduct(RestrictedInnerProduct[Mu]):
                  V: InnerProduct[Mu],
                  solver: Solver | Callable[[Matrix, Vector, Vector | None], Vector] | None = None):
         """
-        Args:
-            B: 
-                The operator matrix.
-            V: 
-                The inner product on the range of :math:`B`.
-            solver:
-                Solver used on :math:`B` and :math:`B^T` for :math:`B^{-1}` and :math:`B^{-T}`. If ``None``, the default solver :attr:`_InverseOperatorInnerProduct.default_solver` is used.
+
+        Parameters
+        ----------
+        B
+            The operator matrix.
+        V
+            The inner product on the range of :math:`B`.
+        solver
+            Optional, solver used on :math:`B` and :math:`B^T` for :math:`B^{-1}` and :math:`B^{-T}`. If ``None``, the default solver :attr:`_InverseOperatorInnerProduct.default_solver` is used.
         """
         if B.shape[0] != B.shape[1]:
             raise ValueError("B can not be invertible as it is not square.")
@@ -532,9 +560,13 @@ class _InverseOperatorInnerProduct(InverseInnerProduct[Mu]):
              ip: OperatorInnerProduct[Mu], 
              solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
         """
-        Args:
-            ip: The :class:`OperatorInnerProduct` to invert.
-            solver: Solver for systems with :math:`B` and :math:`B^T`. If `None`, uses :attr:`default_solver`.
+
+        Parameters
+        ----------
+        ip
+            The :class:`OperatorInnerProduct` to invert.
+        solver
+            Optional, solver for systems with :math:`B` and :math:`B^T`. If `None`, uses :attr:`default_solver`.
         """
 
         super().__init__(ip, solver)
@@ -560,15 +592,17 @@ def orthonormalize(basis: Vector, ip: InnerProduct[Mu] | Matrix) -> Tuple[Vector
     r"""
     Orthonormalize a basis with respect to a given inner product.
     
-    Args:
-        basis:
-            Basis matrix :math:`(n, N)` to orthonormalize.
-        ip:
-            Inner product or linear operator representation of an inner product with respect to which to orthonormalize. Must be parameter-independent.
+    Parameters
+    ----------
+    basis
+        Basis matrix :math:`(n, N)` to orthonormalize.
+    ip
+        Inner product or linear operator representation of an inner product with respect to which to orthonormalize. Must be parameter-independent.
             
-    Returns:
-        - Orthonormalized basis matrix :math:`(n, N)`.
-        - Transformation matrix :math:`(N, N)` such that :math:`\text{basis}_\text{orth} = \text{basis} @ Q`.
+    Returns
+    -------
+    - Orthonormalized basis matrix :math:`(n, N)`.
+    - Transformation matrix :math:`(N, N)` such that :math:`\text{basis}_\text{orth} = \text{basis} @ Q`.
     """
 
     if not isinstance(ip, InnerProduct):

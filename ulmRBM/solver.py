@@ -49,16 +49,20 @@ class Solver(ABC):
         r"""
         Solve the linear system ``A x = b`` (or ``A.T x = b`` if ``transpose``).
         
-        Args:
-            A : ``(m,n)`` matrix, ``m>=n``
-            b : ``(m,)`` or ``(m,k)`` vector
-            x0 : ``(n,)`` or ``(n,k)`` vector, optional
-                Initial guess for iterative solvers. Ignored by direct solvers.
-            transpose : 
-                If ``True``, solve the transposed system ``A.T x = b`` instead (``A`` has to be square). Solvers that store a factorization of ``A`` reuse it for the transposed system.
+        Parameters
+        ----------
+        A
+            Matrix of shape ``(m, n)``, ``m >= n``.
+        b
+            Vector of shape ``(m,)`` or ``(m, k)``.
+        x0
+            Optional, initial guess of shape ``(n,)`` or ``(n, k)`` for iterative solvers. Ignored by direct solvers.
+        transpose
+            If ``True``, solve the transposed system ``A.T x = b`` instead (``A`` has to be square). Solvers that store a factorization of ``A`` reuse it for the transposed system.
         
-        Returns:
-            Solution or linear system / least-squares approximation of ``Ax = b`` as ``(n,)`` or ``(n,k)`` vector (depending on the shape of ``x0`` if given, otherwise on the shape of ``b``).
+        Returns
+        -------
+        Solution or linear system / least-squares approximation of ``Ax = b`` as ``(n,)`` or ``(n,k)`` vector (depending on the shape of ``x0`` if given, otherwise on the shape of ``b``).
         """
         pass
 
@@ -165,7 +169,14 @@ class DirectSolver(Solver):
         return A
     
     def _factorize(self, A):
-        r"""Factorize ``A`` and store ``self._solveA(b, transpose)``."""
+        r"""
+        Factorize ``A`` and store ``self._solveA(b, transpose)``.
+        
+        Parameters
+        ----------
+        A
+            Matrix to factorize.
+        """
         self._A = A
         A = self._assemble(A)
         if not (isinstance(A, np.ndarray) or sp.sparse.issparse(A)):
@@ -204,28 +215,30 @@ class IterativeSolver(Solver):
                  btol: float = None, maxiter: int = None, damp: float = None, conlim: float = None, 
                  restart: int = None, M: LinearOperator = None):
         r"""
+        Optional arguments that are ``None`` use the defaults of SciPy.
+        
         Parameters
         ----------
-        spd :
+        spd
             Whether to use a solver for symmetric positive definite matrices.
             If ``True``, :func:`cg` is used, otherwise :func:`gmres`. 
             If the system is not square, :func:`lsmr` is used regardless of this flag.
-        rtol :
-            Relative tolerance for CG and GMRES.
-        atol :
-            Absolute tolerance for CG, GMRES, and LSMR.
-        btol :
-            Second tolerance for LSMR.
-        maxiter :
-            Maximum number of iterations.
-        damp :
-            Damping parameter for LSMR.
-        conlim :
-            Condition number limit for LSMR.
-        restart :
-            Number of iterations between restarts for GMRES.
-        M :
-            Preconditioner for CG and GMRES.
+        rtol
+            Optional, relative tolerance for CG and GMRES.
+        atol
+            Optional, absolute tolerance for CG, GMRES, and LSMR.
+        btol
+            Optional, second tolerance for LSMR.
+        maxiter
+            Optional, maximum number of iterations.
+        damp
+            Optional, damping parameter for LSMR.
+        conlim
+            Optional, condition number limit for LSMR.
+        restart
+            Optional, number of iterations between restarts for GMRES.
+        M
+            Optional, preconditioner for CG and GMRES.
         """
         self.spd = spd
         self.rtol = rtol
@@ -278,13 +291,15 @@ def wrap_solver(solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]
     """
     Wrap a callable as a Solver if necessary.
     
-    Args:
-        solver :
-            Either a :class:`Solver` instance or a callable with signature
-            ``(A, b, x0=None) -> x``.
+    Parameters
+    ----------
+    solver
+        Either a :class:`Solver` instance or a callable with signature
+        ``(A, b, x0=None) -> x``.
     
-    Returns:
-        A :class:`Solver` instance.
+    Returns
+    -------
+    A :class:`Solver` instance.
     """
     if not isinstance(solver, Solver):
         solver = _WrapCallableAsSolver(solver)
