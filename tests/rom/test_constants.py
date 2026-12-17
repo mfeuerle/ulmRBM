@@ -245,7 +245,9 @@ class TestSCMStability(OfflineEstimatorContract):
         return operator
 
     def make(self, operator):
-        return SCMStability(operator, TRAIN, Me=10, Mp=10, eigenvalues=getattr(self, '_eigenvalues', 'direct'))
+        estimator = SCMStability(operator, TRAIN, Me=10, Mp=10, eigenvalues=getattr(self, '_eigenvalues', 'direct'))
+        estimator._eigsh_options['rng'] = 0  # reproducible start vectors of the iterative eigenvalue solver
+        return estimator
 
     def test_estimate_box_constraints(self, operator, problem):
         """With estimated (wider) box constraints, the bounds are still rigorous."""
@@ -328,7 +330,9 @@ class TestSCMContinuity(TestSCMStability):
     constant = 'continuity'
 
     def make(self, operator):
-        return SCMContinuity(operator, TRAIN, Me=10, Mp=10, eigenvalues=getattr(self, '_eigenvalues', 'direct'))
+        estimator = SCMContinuity(operator, TRAIN, Me=10, Mp=10, eigenvalues=getattr(self, '_eigenvalues', 'direct'))
+        estimator._eigsh_options['rng'] = 0  # reproducible start vectors of the iterative eigenvalue solver
+        return estimator
 
 
 @pytest.mark.parametrize("estimator_class, coercive, symmetric, expected", [
