@@ -9,7 +9,7 @@ from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import ParametricOperator
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.solver import DirectSolver
-from ulmRBM.rom.estimators._constants._natural_norm_scm import _Anchor
+from ulmRBM.rom.estimators._constants._natural_norm_scm import _Anchor, NaturalNormSCMCore
 from ulmRBM.rom.estimators._constants._scm import _euclidean_distance
 from tests.problems import StationaryProblem, CountingSolver, parameter_grid, THETA
 
@@ -153,3 +153,67 @@ def test_invalid_options(problem):
     for box, eigenvalues, tau in (('foo', 'direct', 'direct'), ('exact', 'foo', 'direct'), ('exact', 'direct', 'estimate'), ('bound', 'direct', 'direct')):
         with pytest.raises(ValueError):
             _Anchor(op, MU_BAR, box, eigenvalues, tau, {}, _euclidean_distance, None, None)
+
+
+# --- NaturalNormSCMCore
+
+def make_core(problem, box=None, **kwargs):
+    return NaturalNormSCMCore(problem.operator(), box=box, **kwargs)
+
+
+def test_core_grams(problem):
+    r""":math:`\theta(\mu)^T G_w \theta(\mu) = \|B(\mu) w\|_{V'}^2` for all vectors of the pool."""
+    core = make_core(problem, 'exact')
+    core.add_anchor(MU_BAR)
+    core.enrich_anchor(TRAIN[0])
+    assert core.W.shape[1] == len(core.grams) == 2 * len(problem.terms) + 1
+    for mu in TEST[::3]:
+        theta = np.array([t(mu) for t in THETA])
+        for w, G in zip(core.W.T, core.grams):
+            np.testing.assert_allclose(theta @ G @ theta, problem.product(problem.B(mu) @ w, problem.B(mu) @ w), rtol=1e-10)
+
+
+@pytest.mark.parametrize("box", ['exact', 'bound'])
+def test_core_anchors_share_pool(problem, box):
+    """Every anchor receives all vectors of the pool, also the ones from before it was added; all bounds enclose :math:`\\tau_k`."""
+    core = make_core(problem, box)
+    anchors = [MU_BAR, np.array([2.0, 0.5])]
+    core.add_anchor(anchors[0])
+    for mu in TRAIN[::8]:
+        core.enrich_anchor(mu)
+    core.add_anchor(anchors[1])
+    core.add_anchor(anchors[0])  # skipped
+    for mu in TRAIN[1::8]:
+        core.enrich_anchor(mu)
+        core.enrich_anchor(mu, anchor=0)
+    core.anchors[0].beta  # its eigenvector reaches the pool by assemble
+    core.assemble()
+    assert len(core.anchors) == 2
+    for anchor, mu_bar in zip(core.anchors, anchors):
+        assert len(anchor._Y) == core.W.shape[1]
+        for mu in TEST:
+            exact = problem.tau(mu, mu_bar)
+            assert anchor.lower_bound(mu) <= exact + RTOL and exact <= anchor.upper_bound(mu) + RTOL
+
+
+def test_core_gammas(problem):
+    r""":math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}`, an upper bound for ``'estimate'``."""
+    exact = problem.gammas()
+    np.testing.assert_allclose(make_core(problem, 'bound')._compute_gammas(None), exact, rtol=1e-8)
+    np.testing.assert_allclose(make_core(problem, 'bound', eigenvalues='iterative')._compute_gammas(None), exact, rtol=1e-6)
+    assert np.all(make_core(problem, 'bound', eigenvalues='estimate')._compute_gammas(None) >= exact * (1 - 1e-10))
+
+
+def test_core_options(problem):
+    """Default box ``'bound'``, ``'exact'`` for parametric U (``'bound'`` warns there); parametric V raises."""
+    assert make_core(problem)._box == 'bound'
+    op = problem.operator()
+    U = MatrixInnerProduct(AffineLinear([lambda mu: 1.0 + mu[0]], [problem.MU]))
+    V = MatrixInnerProduct(AffineLinear([lambda mu: 1.0 + mu[0]], [problem.MV]))
+    assert NaturalNormSCMCore(ParametricOperator(op.B, U, op.V, solver=DirectSolver()))._box == 'exact'
+    with pytest.warns(UserWarning, match="'exact'"):
+        NaturalNormSCMCore(ParametricOperator(op.B, U, op.V, solver=DirectSolver()), box='bound')
+    with pytest.raises(ValueError, match="parameter-independent"):
+        NaturalNormSCMCore(ParametricOperator(op.B, op.U, V, solver=DirectSolver()))
+    with pytest.raises(ValueError):
+        make_core(problem, tau='estimate')

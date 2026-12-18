@@ -5,21 +5,22 @@ Natural-norm successive constraint method (NN-SCM).
 from __future__ import annotations
 
 __all__ = [
+    'NaturalNormSCMCore',
 ]
 
 from collections.abc import Callable
+from typing import Generic
 from warnings import warn
 
 import numpy as np
-import scipy as sp
 from scipy.sparse.linalg import LinearOperator
 
-from ulmRBM.core import Mu, Matrix, _copy_mu
+from ulmRBM.core import Mu, Matrix, NO_MU, _copy_mu, _same_mu, _ensure_dense, _warn_if_not_dense
 from ulmRBM.fom import ParametricOperator
 from ulmRBM.solver import _eigenvalues
 
 from ._interface import TwoSidedConstantEstimator
-from ._scm import _solve_lp, _start_vector
+from ._scm import _solve_lp, _start_vector, _euclidean_distance
 
 
 class _Anchor(TwoSidedConstantEstimator[Mu]):
@@ -217,7 +218,7 @@ class _Anchor(TwoSidedConstantEstimator[Mu]):
         norm = self.B._natural_norm()
         if method == 'direct':
             if self._Z is None:
-                B_bar = self._B_bar.toarray() if sp.sparse.issparse(self._B_bar) else np.asarray(self._B_bar @ np.eye(self._B_bar.shape[1]))
+                B_bar = _ensure_dense(self._B_bar, "the direct eigenvalue solver of the natural-norm SCM")
                 self._Z = self.B.V.dual.riesz(self.anchor, B_bar)
             CZ = np.asarray(C.T @ self._Z)
             A, M = 0.5 * (CZ + CZ.T), np.asarray(self._B_bar.T @ self._Z)
@@ -251,3 +252,192 @@ class _Anchor(TwoSidedConstantEstimator[Mu]):
             box.append(vals)
             self._new_vectors += [w for w in vecs if w is not None]
         return np.array(box, dtype=float)
+
+
+class NaturalNormSCMCore(Generic[Mu]):
+    r"""
+    Core of the natural-norm SCM: anchors :math:`\bar\mu_k` with SCM bounds of
+    
+    .. math::
+        \tau_k(\mu) = \inf_{u \in U} \frac{\langle B(\mu) u, V^{-1} B(\bar\mu_k) u \rangle}{\|B(\bar\mu_k) u\|_{V'}^2},
+    
+    and a common pool of vectors :math:`w` with their Gram matrices
+    
+    .. math::
+        G_w = \big[\langle B_q w, V^{-1} B_{q'} w \rangle\big]_{q,q'}, \qquad \|B(\mu) w\|_{V'}^2 = \theta(\mu)^T G_w \theta(\mu),
+    
+    shared by all anchors for their upper bounds. Each anchor gives :math:`\|B(\mu) u\|_{V'} \geq \tau_k(\mu) \|B(\bar\mu_k) u\|_{V'}`.
+    
+    See
+        D. Huynh, D. Knezevic, Y. Chen, J. Hesthaven, and A. Patera. A natural-norm Successive Constraint Method for inf-sup lower bounds. Computer Methods in Applied Mechanics and Engineering 199 (2010), pp. 1963-1975.
+    """
+    
+    def __init__(self,
+                 B: ParametricOperator[Mu],
+                 M: int = 20,
+                 box: str | None = None,
+                 eigenvalues: str = 'direct',
+                 tau: str = 'direct',
+                 dist: Callable[[Mu, list[Mu]], np.ndarray] | None = None,
+                 eigsh_options: dict | None = None):
+        r"""
+        
+        Parameters
+        ----------
+        B
+            The operator :math:`B(\mu) = \sum_q \theta_q(\mu) B_q`, with parameter-independent :math:`V`.
+        M
+            Number of anchors nearest to :math:`\mu` used online.
+        box
+            Optional, box of the linear programs (see `_Anchor`): ``'exact'``, the eigenvalues of :math:`\frac12 (B_q^T V^{-1} B(\bar\mu) + B(\bar\mu)^T V^{-1} B_q)` relative to :math:`B(\bar\mu)^T V^{-1} B(\bar\mu)`, or ``'bound'``, :math:`|y_q| \leq \gamma_q / \beta(\bar\mu)` with :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}`. Defaults to ``'bound'``, for parametric :math:`U` to ``'exact'``.
+        eigenvalues
+            How the eigenvalues of the box are computed: ``'direct'``, ``'iterative'`` or ``'estimate'``.
+        tau
+            How :math:`\tau_k(\mu')` is computed: ``'direct'`` or ``'iterative'``.
+        dist
+            Optional, distance function, ``dist(mu, mus)[i]`` is the distance between ``mu`` and ``mus[i]``. Defaults to the Euclidean distance.
+        eigsh_options
+            Optional, options for `scipy.sparse.linalg.eigsh`.
+        """
+        if B.V.is_parametric:
+            raise ValueError("The natural-norm SCM requires a parameter-independent inner product V.")
+        if box is None:
+            box = 'exact' if B.U.is_parametric else 'bound'
+        if box not in ('exact', 'bound'):
+            raise ValueError(f"Invalid value '{box}' for 'box'. Expected 'exact' or 'bound'.")
+        if eigenvalues not in ('direct', 'iterative', 'estimate'):
+            raise ValueError(f"Invalid value '{eigenvalues}' for 'eigenvalues'. Expected 'direct', 'iterative' or 'estimate'.")
+        if tau not in ('direct', 'iterative'):
+            raise ValueError(f"Invalid value '{tau}' for 'tau'. Expected 'direct' or 'iterative'.")
+        if box == 'bound' and B.U.is_parametric:
+            warn("The box 'bound' with a parametric inner product U needs gamma_q at each anchor; "
+                 "'exact' gives a better box at practically the same cost.", UserWarning)
+        
+        self._B: ParametricOperator[Mu] = B
+        self._box: str = box
+        self._eigenvalue_method: str = eigenvalues
+        self._tau_method: str = tau
+        self._eigsh_options: dict = dict(eigsh_options or {})
+        self._dist = dist if dist is not None else _euclidean_distance
+        self._M: int = M
+        self._gammas: np.ndarray | None = None
+        r""":math:`\gamma_q` for ``'bound'`` and parameter-independent :math:`U`."""
+        self._anchors: list[_Anchor[Mu]] = []
+        n = B.U.shape[0]
+        self._W: np.ndarray = np.zeros((n, 0))
+        self._grams: np.ndarray = np.zeros((0, len(B.B.theta), len(B.B.theta)))
+    
+    @property
+    def B(self) -> ParametricOperator[Mu]:
+        r"""The operator :math:`B(\mu)`."""
+        return self._B
+    
+    @property
+    def anchors(self) -> tuple[_Anchor[Mu], ...]:
+        r"""The anchors, in the order of `add_anchor`."""
+        return tuple(self._anchors)
+    
+    @property
+    def W(self) -> np.ndarray:
+        r"""The vectors :math:`w` of the pool as columns, in the order of their transfer."""
+        return self._W
+    
+    @property
+    def grams(self) -> np.ndarray:
+        r"""The Gram matrices :math:`G_w` of the columns of `W`, of shape ``(k, Q, Q)``."""
+        return self._grams
+    
+    def add_anchor(self, mu: Mu):
+        r"""
+        Add the anchor :math:`\bar\mu = \mu`. Does nothing if :math:`\mu` is already an anchor.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        """
+        if any(_same_mu(anchor.anchor, mu) for anchor in self._anchors):
+            return
+        gammas = None
+        if self._box == 'bound':
+            if self.B.U.is_parametric:
+                gammas = self._compute_gammas(mu)
+            else:
+                if self._gammas is None:
+                    self._gammas = self._compute_gammas(NO_MU)
+                gammas = self._gammas
+        self._anchors.append(_Anchor(self.B, mu, 
+                                     self._box, 
+                                     self._eigenvalue_method, 
+                                     self._tau_method,
+                                     self._eigsh_options, 
+                                     self._dist, gammas, 
+                                     self._grams))
+        self.assemble()
+    
+    def enrich_anchor(self, mu: Mu, anchor: int = -1):
+        r"""
+        Add the constraint :math:`\tau_k(\mu)` to an anchor. Does nothing if it was already added.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        anchor
+            Index :math:`k` of the anchor, defaults to the last added one.
+        """
+        self._anchors[anchor].enrich(mu)
+        self.assemble()
+    
+    def assemble(self):
+        r"""Add all new vectors :math:`w` of the anchors to the pool and pass their Gram matrices to all anchors, ensuring that every one is up to date."""
+        W = np.column_stack([anchor._transfer_new_vectors() for anchor in self._anchors] or [np.zeros((self._W.shape[0], 0))])
+        if W.shape[1] == 0:
+            return
+        grams = self._compute_grams(W)
+        for anchor in self._anchors:
+            anchor._receive_grams(grams)
+        self._W = np.column_stack([self._W, W])
+        self._grams = np.concatenate([self._grams, grams])
+    
+    def _compute_grams(self, W: np.ndarray) -> np.ndarray:
+        r"""
+        The Gram matrices :math:`G_w` of the vectors :math:`w`.
+        
+        Parameters
+        ----------
+        W
+            The vectors :math:`w` as columns, of shape ``(n, k)``.
+        
+        Returns
+        -------
+        Array of shape ``(k, Q, Q)``.
+        """
+        Q, k = len(self.B.B.theta), W.shape[1]
+        BW = np.column_stack([np.asarray(B_q @ W) for B_q in self.B.B.data])  # (m, Q k), blocks B_q W
+        RW = self.B.V.dual.riesz(NO_MU, BW)
+        BW, RW = BW.reshape(-1, Q, k), np.asarray(RW).reshape(-1, Q, k)
+        return np.einsum('nqi,npi->iqp', BW, RW)
+    
+    def _compute_gammas(self, mu: Mu) -> np.ndarray:
+        r"""
+        The norms :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}`, an upper bound for ``eigenvalues='estimate'``.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value of :math:`U`.
+        
+        Returns
+        -------
+        Array of shape ``(Q,)``.
+        """
+        gammas = []
+        for B_q in self.B.B.data:
+            if self._eigenvalue_method == 'direct':
+                _warn_if_not_dense(B_q, "the direct eigenvalue solver of the natural-norm SCM")
+            A = ParametricOperator(B_q, self.B.U, self.B.V)._natural_norm()  # B_q^T V^{-1} B_q, no solves with B_q
+            vals = _eigenvalues(A(mu), self.B.U(mu), 'LA', self._eigenvalue_method, 'semidefinite',
+                                None, self.B.U.dual(mu), False, self._eigsh_options)
+            gammas.append(np.sqrt(max(vals[0], 0.0)))
+        return np.array(gammas)
