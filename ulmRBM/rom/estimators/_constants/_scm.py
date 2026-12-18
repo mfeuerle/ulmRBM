@@ -16,7 +16,7 @@ import numpy as np
 from scipy.optimize import linprog
 from scipy.sparse.linalg import LinearOperator
 
-from ulmRBM.core import Mu, NO_MU
+from ulmRBM.core import Mu, NO_MU, _warn_if_not_dense
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 from ulmRBM.solver import DirectSolver, _eigenvalues
 
@@ -288,6 +288,9 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
         -------
         Array with the lower and upper bound of each unknown as rows, and the corresponding eigenvectors as columns, as far as available.
         """
+        if self._eigenvalue_solver == 'direct':
+            for B_q in [*self.B.B.data, self.B.U(NO_MU)]:
+                _warn_if_not_dense(B_q, "the direct eigenvalue solver of the SCM")
         vectors = [np.zeros((self.B.U.shape[0], 0))]
         if self._coercive_branch:
             lower = np.zeros((len(self.B.B),))

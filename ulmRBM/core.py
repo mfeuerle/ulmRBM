@@ -41,9 +41,12 @@ __all__ = [
     'wrap_linear', 'wrap_scalar', 'unwrap', 'KRON_AVAILABLE',
 ]
 
+import warnings
+
 import numpy as np
 import scipy as sp
 from scipy.sparse.linalg import LinearOperator
+from scipy.sparse.linalg._interface import MatrixLinearOperator
 from scipy.sparse import sparray
 
 from typing import TypeAlias, TypeVar, Generic
@@ -65,6 +68,53 @@ try:
     KRON_AVAILABLE = True
 except ImportError:
     KRON_AVAILABLE = False
+
+
+
+def _warn_if_not_dense(A: Matrix, context: str):
+    r"""
+    Warn if the matrix :math:`A` is not dense, as it is converted to a dense array for ``context``.
+    
+    Parameters
+    ----------
+    A
+        Matrix; dense are an :class:`numpy.ndarray` and a `LinearOperator` wrapping one.
+    context
+        What the dense array is needed for, named in the warning.
+    """
+    if isinstance(A, MatrixLinearOperator):
+        A = A.A
+    if not isinstance(A, np.ndarray):
+        warnings.warn(f"Efficiency warning: converting {type(A).__name__} of shape {A.shape} to a dense array for {context}.",
+                      UserWarning, stacklevel=3)
+
+
+def _ensure_dense(A: Matrix, context: str, warn: bool = True) -> np.ndarray:
+    r"""
+    The matrix :math:`A` as dense array.
+    
+    Parameters
+    ----------
+    A
+        Matrix, also sparse, a Kronecker product or a `LinearOperator`.
+    context
+        What the dense array is needed for, named in the warning.
+    warn
+        Whether to warn if :math:`A` is not dense (a `LinearOperator` wrapping a dense array counts as dense).
+    
+    Returns
+    -------
+    :math:`A` as dense array.
+    """
+    if warn:
+        _warn_if_not_dense(A, context)
+    if isinstance(A, MatrixLinearOperator):
+        A = A.A
+    if isinstance(A, np.ndarray):
+        return A
+    if hasattr(A, 'toarray'):  # sparse arrays and Kronecker products
+        return np.asarray(A.toarray())
+    return np.asarray(A @ np.eye(A.shape[1]))
 
     
 Vector: TypeAlias = np.ndarray

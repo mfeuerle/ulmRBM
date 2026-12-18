@@ -82,3 +82,20 @@ def test_copy_mu():
     assert not _same_mu(stored, mu)
     other = Point(1)
     assert _copy_mu(other) is other
+
+
+def test_ensure_dense():
+    """Dense arrays (also wrapped in a LinearOperator) pass silently; sparse arrays and LinearOperators are converted with a warning."""
+    import warnings
+    import scipy as sp
+    from scipy.sparse.linalg import aslinearoperator
+    from ulmRBM.core import _ensure_dense
+    A = np.arange(6.0).reshape(2, 3)
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        assert _ensure_dense(A, 'test') is A
+        assert _ensure_dense(aslinearoperator(A), 'test') is A
+        np.testing.assert_array_equal(_ensure_dense(sp.sparse.csr_array(A), 'test', warn=False), A)
+    for X in (sp.sparse.csr_array(A), aslinearoperator(sp.sparse.csr_array(A)) @ aslinearoperator(np.eye(3))):
+        with pytest.warns(UserWarning, match="for test"):
+            np.testing.assert_allclose(_ensure_dense(X, 'test'), A)

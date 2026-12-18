@@ -19,7 +19,7 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import LinearOperator
 
 from ulmRBM.core import (
-    NO_MU, Mu, Matrix, ParametricLinear, Vector, wrap_scalar, KRON_AVAILABLE,
+    NO_MU, Mu, Matrix, ParametricLinear, Vector, wrap_scalar, KRON_AVAILABLE, _warn_if_not_dense,
 )
 from ulmRBM.solver import Solver, _SolvableObject, _eigenvalues
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
@@ -235,6 +235,9 @@ class ParametricOperator(_SolvableObject[Mu]):
         The constant, and the eigenvector (``None`` if not available) if ``eigenvector`` is ``True``.
         """
         if isinstance(method, str):
+            if method == 'direct':
+                _warn_if_not_dense(self.B(mu), f"the direct computation of the {constant} constant")
+                _warn_if_not_dense(self.U(mu), f"the direct computation of the {constant} constant")
             val, vec = _solve_eigenproblem(self._get_eigenvalue_problem(mu, constant), largest, method, eigsh_options, eigenvector)
         else:
             val_vec = method(mu, self)

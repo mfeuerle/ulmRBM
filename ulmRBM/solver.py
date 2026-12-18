@@ -36,9 +36,10 @@ from warnings import warn
 import numpy as np
 import scipy as sp
 from scipy.linalg import eigh, lu_factor, lu_solve, solve_triangular
+from scipy.sparse.linalg._interface import MatrixLinearOperator
 from scipy.sparse.linalg import LinearOperator, aslinearoperator, cg, eigsh, gmres, lsmr, minres, onenormest, splu
 
-from ulmRBM.core import Matrix, Vector, Mu, ParametricLinear, TrivialParametric, KRON_AVAILABLE, wrap_linear, _same_mu, _copy_mu
+from ulmRBM.core import Matrix, Vector, Mu, ParametricLinear, TrivialParametric, KRON_AVAILABLE, wrap_linear, _ensure_dense, _same_mu, _copy_mu
 
 
 _Inverse = Callable[[Vector, bool, Vector | None], Vector]
@@ -117,9 +118,10 @@ def _assemble(A: Matrix) -> np.ndarray | sp.sparse.sparray:
         if kron.iskronrelated(A):
             warn("Efficiency warning: assembling implicitly stored Kronecker product", UserWarning)
             A = A.assemble()
+    if isinstance(A, MatrixLinearOperator):
+        A = A.A
     if isinstance(A, LinearOperator):
-        warn("Efficiency warning: assembling implicitly defined LinearOperator", UserWarning)
-        A = A @ np.eye(A.shape[1])
+        A = _ensure_dense(A, "a direct solver")
     if not (isinstance(A, np.ndarray) or sp.sparse.issparse(A)):
         raise TypeError("Matrix A must be a NumPy array or SciPy sparse array.")
     return A
@@ -147,8 +149,7 @@ class DirectSolver(Solver):
                 except RuntimeError as e:
                     raise np.linalg.LinAlgError(f"Singular matrix: {e}") from e
                 return lambda b, transpose, x0: lu.solve(b, trans='T' if transpose else 'N')
-            warn("no sparse factorization for rectangular matrices; converting to dense", sp.sparse.SparseEfficiencyWarning)
-            A = A.toarray()
+            A = _ensure_dense(A, "a direct solver (no sparse factorization of rectangular matrices)")
 
         if square:
             with warnings.catch_warnings():
@@ -636,7 +637,7 @@ def _eig_direct(A: Matrix, M: Matrix, which: str) -> tuple[list[float], list[np.
     -------
     The eigenvalues and eigenvectors.
     """
-    dense = lambda X: X.toarray() if sp.sparse.issparse(X) else np.asarray(X @ np.eye(X.shape[1]))
+    dense = lambda X: _ensure_dense(X, "the direct eigenvalue solver", warn=False)  # the operands are built internally, e.g. B^T V^{-1} B
     vals, vecs = eigh(dense(A), dense(M))
     idx = {'LA': [-1], 'SA': [0], 'BE': [0, -1], 'LM': [np.argmax(np.abs(vals))], 'SM': [np.argmin(np.abs(vals))]}[which]
     return [vals[i] for i in idx], [vecs[:, i] for i in idx]
