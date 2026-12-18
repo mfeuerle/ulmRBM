@@ -14,6 +14,7 @@ from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
 from ulmRBM.rom.estimators import StabilityEstimator, ContinuityEstimator, TwoSidedConstantEstimator, ExactStability, ExactContinuity, MinThetaStability, MaxThetaContinuity, SCMStability, SCMContinuity, greedy_constant_estimator
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import EuclideanInnerProduct
+from ulmRBM.rom.estimators._constants._scm import _solve_lp
 from tests.problems import StationaryProblem, parameter_grid, THETA
 
 TRAIN = parameter_grid(5)
@@ -261,6 +262,16 @@ class TestSCMStability(OfflineEstimatorContract):
         for mu in TEST:
             assert estimator.lower_bound(mu) <= self.exact(problem, mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
 
+    def test_without_sample_eigenvectors(self, operator, problem):
+        """Without eigenvectors at the samples (custom constant without eigenvector), the bounds stay rigorous."""
+        operator._stability_method = operator._continuity_method = lambda mu, op: self.exact(problem, mu)
+        estimator = self.make(operator)
+        for mu in TRAIN[::6]:
+            estimator.enrich(mu)
+        assert estimator._W.shape[1] == 0
+        for mu in TEST:
+            assert estimator.lower_bound(mu) <= self.exact(problem, mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
+
     def test_invalid_eigenvalue_method(self, operator):
         with pytest.raises(ValueError):
             SCMStability(operator, TRAIN, eigenvalues='foo')
@@ -336,6 +347,15 @@ class TestSCMContinuity(TestSCMStability):
         estimator = SCMContinuity(operator, TRAIN, Me=10, Mp=10, eigenvalues=getattr(self, '_eigenvalues', 'direct'))
         estimator._eigsh_options['rng'] = 0  # reproducible start vectors of the iterative eigenvalue solver
         return estimator
+
+
+def test_solve_lp_with_equality():
+    """The equality constraint restricts the minimum: min y_1 s.t. y_1 + y_2 = 1, y in [-1, 1]^2 is 0."""
+    c = np.array([1.0, 0.0])
+    bounds = np.array([[-1.0, 1.0], [-1.0, 1.0]])
+    no_ub = (np.zeros((0, 2)), np.zeros(0))
+    assert _solve_lp(c, *no_ub, bounds) == pytest.approx(-1.0)
+    assert _solve_lp(c, *no_ub, bounds, A_eq=np.array([[1.0, 1.0]]), b_eq=np.array([1.0])) == pytest.approx(0.0)
 
 
 @pytest.mark.parametrize("estimator_class, coercive, symmetric, expected", [

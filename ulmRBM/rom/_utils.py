@@ -66,6 +66,6 @@ def _quotient(a: float | np.ndarray, b: float | np.ndarray, default: float) -> f
     The quotient, a float for scalar ``a`` and ``b``.
     """
     a, b = np.broadcast_arrays(a, b)
-    q = np.full(a.shape, default, dtype=float)
+    q = np.full(a.shape, default)
     np.divide(a, b, out=q, where=b > 0)
     return q if q.ndim > 0 else float(q)

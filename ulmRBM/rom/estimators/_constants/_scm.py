@@ -16,7 +16,7 @@ import numpy as np
 from scipy.optimize import linprog
 from scipy.sparse.linalg import LinearOperator
 
-from ulmRBM.core import Mu, NO_MU, Matrix
+from ulmRBM.core import Mu, NO_MU
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 from ulmRBM.solver import DirectSolver, _eigenvalues
 
@@ -93,9 +93,10 @@ def _start_vector(mu: Mu, mus: list[Mu], W: np.ndarray, dist: Callable[[Mu, list
     return W[:, _nearest_neighbors(mu, mus, 1, dist)[0]]
 
 
-def _solve_lp(c: np.ndarray, A_ub: np.ndarray, b_ub: np.ndarray, bounds: np.ndarray) -> float | None:
+def _solve_lp(c: np.ndarray, A_ub: np.ndarray, b_ub: np.ndarray, bounds: np.ndarray,
+              A_eq: np.ndarray | None = None, b_eq: np.ndarray | None = None) -> float | None:
     r"""
-    Minimum of :math:`c \cdot y` subject to :math:`A_{ub}\, y \leq b_{ub}` and ``bounds``.
+    Minimum of :math:`c \cdot y` subject to :math:`A_{ub}\, y \leq b_{ub}`, :math:`A_{eq}\, y = b_{eq}` and ``bounds``.
     
     Parameters
     ----------
@@ -105,12 +106,14 @@ def _solve_lp(c: np.ndarray, A_ub: np.ndarray, b_ub: np.ndarray, bounds: np.ndar
         Inequality constraints, of shape ``(m, k)`` and ``(m,)``.
     bounds
         Lower and upper bounds of :math:`y`, of shape ``(k, 2)``.
+    A_eq, b_eq
+        Optional, equality constraints, of shape ``(l, k)`` and ``(l,)``.
     
     Returns
     -------
     The minimum, ``None`` with a warning if the solver fails.
     """
-    res = linprog(c, A_ub, b_ub, bounds=bounds)
+    res = linprog(c, A_ub, b_ub, A_eq, b_eq, bounds=bounds)
     if res.status != 0:
         warn(f"The linear program of the SCM could not be solved, using a trivial bound instead: {res.message}", RuntimeWarning)
         return None
@@ -138,7 +141,7 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
                  Me: int = 40,
                  Mp: int = 40,
                  dist: Callable[[Mu, list[Mu]], np.ndarray[float]] = None,
-                 eigenvalues: Callable[[int | tuple[int,int], ParametricOperator[Mu]], tuple[float, float]] | str = 'iterative'):
+                 eigenvalues: str = 'iterative'):
         r"""
 
         Parameters
@@ -154,16 +157,15 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
         dist
             Optional, distance function used to select the ``Me`` and ``Mp`` nearest parameters :math:`\tilde\mu`, ``dist(mu, mus)[i]`` is the distance between ``mu`` and ``mus[i]``. Defaults to the Euclidean distance, provided that the parameters are convertible to numpy arrays.
         eigenvalues
-            The online linear optimization problem contains some box constraints on the unknowns. These bounds are given by the largest and smallest eigenvalue of several generalized eigenvalue problems :math:`Ax = \lambda Ux`, where :math:`U` is the inner product matrix on the trial space. Denoting the affine decomposition of the parametric operator by :math:`B(\mu) = \sum_{q=1}^Q \theta_q(\mu) B_q`. For coercive Galerkin problems (for the continuity constant only if additionally symmetric) it holds :math:`A_q := 0.5 (B_q + B_q^T)`, :math:`q=1,\ldots,Q`. Otherwise (with :math:`V = U` for Galerkin problems), it holds :math:`A_{qq} := B_q^T V^{-1} B_q` for :math:`q=1,\ldots,Q` and :math:`A_{pq} := B_p^T V^{-1} B_q + B_q^T V^{-1} B_p` for :math:`p,q=1,\ldots,Q` with :math:`p<q`, where :math:`V^{-1}` is the inverse of the inner product matrix on the test space (or the inner product of the dual space).                
-            The ``eigenvalues`` parameter defines how these eigenvalues are computed. If ``eigenvalues`` is set to ``'direct'``, the eigenvalues are computed via the dense solver `scipy.linalg.eigvals`. If ``eigenvalues`` is set to ``'iterative'``, the eigenvalues are computed via iterative solver `scipy.sparse.linalg.eigsh` (you might tweak its options by changing ``estimator._eigsh_options``). If ``eigenvalues`` is set to ``'estimate'``, the eigenvalues are estimated by :math:`\|U^{-1}A\|_1` and :math:`-\|U^{-1}A\|_1` using `scipy.sparse.linalg.onenormest`, except for :math:`A_{qq}`, where the smallest eigenvalue is estimated by zero. For ``'iterative'``, the smallest eigenvalue of :math:`A_{qq}` is computed with :math:`A_{qq}^{-1} = B_q^{-1} V B_q^{-T}` for square :math:`B_q` (with a direct solver, so use ``'estimate'`` if this factorization is too large); it is zero for singular or rectangular :math:`B_q` (exact for singular :math:`B_q`, a lower bound otherwise). Alternatively, a custom function can be provided that returns bounds for the eigenvalues and is called with ``eigenvalues((q,), B)`` in the coercive Galerkin case and ``eigenvalues((p, q), B)`` otherwise.
+            How the box constraints of the linear program are computed: ``'direct'`` (dense), ``'iterative'`` or ``'estimate'``.
         """
         super().__init__(B)
         
         if self.B.U.is_parametric or self.B.V.is_parametric:
             raise ValueError("SCM does not support parametric inner products.")
         
-        if isinstance(eigenvalues, str) and eigenvalues not in ['direct', 'iterative', 'estimate']:
-            raise ValueError("Invalid value for 'eigenvalues' parameter. Expected 'direct', 'iterative', 'estimate' or a callable.")
+        if eigenvalues not in ['direct', 'iterative', 'estimate']:
+            raise ValueError("Invalid value for 'eigenvalues' parameter. Expected 'direct', 'iterative' or 'estimate'.")
         
         self._mus = np.array(mus)
         self._Me = Me
@@ -178,7 +180,7 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
         r"""Whether the constant is estimated via the :math:`Q` symmetric parts :math:`0.5 (B_q + B_q^T)` (coercive Galerkin case). Otherwise, the squared Petrov-Galerkin formulation with :math:`Q(Q+1)/2` terms is used (with :math:`V = U` for Galerkin operators)."""
         raise NotImplementedError("This property should be implemented in the subclass.")
         
-    def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray]:
+    def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray | None]:
         raise NotImplementedError("This method should be implemented in the subclass.")
     
     def _lower_bound(self, mu: Mu) -> float:
@@ -218,7 +220,8 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
         self._sigmas_LB = np.zeros(len(self._mus))
         self._thetas_LB = np.vstack([self._eval_theta(mu) for mu in self._mus])
         self._C = self._mus[:0] # get empty array with correct shape
-        self._W = np.zeros((self.B.U.shape[0], 0)) # eigenvectors at self._C, for warm starts
+        self._C_W = self._mus[:0] # parameters of self._C with an eigenvector
+        self._W = np.zeros((self.B.U.shape[0], 0)) # eigenvectors at self._C_W, for warm starts
         self._sigmas = np.zeros(0,)
         self._thetas = np.zeros((0, self._thetas_LB.shape[1]))
         self._box, W = self._get_box()
@@ -232,16 +235,18 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
         self._thetas_LB = np.delete(self._thetas_LB, idx, axis=0)
         
         theta = self._eval_theta(mu)
-        sigma, w = self._get_exact_constant(mu, _start_vector(mu, self._C, self._W, self._dist))
-        w = w.reshape(-1,1)
+        sigma, w = self._get_exact_constant(mu, _start_vector(mu, self._C_W, self._W, self._dist))
         if not self._coercive_branch:
             sigma = sigma**2
         
         self._C      = np.concatenate((self._C, [mu]), axis=0)
-        self._W      = np.hstack([self._W, w])
         self._sigmas = np.append(self._sigmas, sigma)
         self._thetas = np.vstack([self._thetas, theta.reshape(1,-1)])
-        self._Y_UB   = np.vstack([self._Y_UB, self._eval_y(w)])
+        if w is not None:
+            w = w.reshape(-1,1)
+            self._C_W  = np.concatenate((self._C_W, [mu]), axis=0)
+            self._W    = np.hstack([self._W, w])
+            self._Y_UB = np.vstack([self._Y_UB, self._eval_y(w)])
         
         if self._coercive_branch:
             self._sigmas_LB = np.array([self(mu_) for mu_ in self._mus])
@@ -288,61 +293,72 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
             lower = np.zeros((len(self.B.B),))
             upper = np.zeros((len(self.B.B),))
             for p in range(len(self.B.B)):
-                A = 0.5 * (self.B.B.data[p].T + self.B.B.data[p])
-                (lower[p], upper[p]), W = self._eigenpairs(A, (p,))
+                lower[p], upper[p], W = self._compute_box_bounds(p, p)
                 vectors.append(W)
         else:
             lower = np.zeros((len(self.B.B), len(self.B.B)))
             upper = np.zeros((len(self.B.B), len(self.B.B)))
             for p in range(len(self.B.B)):
-                # A_pp = B_p^T V^{-1} B_p is the natural norm of the constant operator B_p, its inverse (for square B_p) the dual
-                B_p = self.B.B.data[p]
-                norm = ParametricOperator(B_p, self.B.U, self.B.V, solver=DirectSolver())._natural_norm()
-                Ainv = norm.dual(NO_MU) if self._eigenvalue_solver == 'iterative' and B_p.shape[0] == B_p.shape[1] else None
-                (lower[p,p], upper[p,p]), W = self._eigenpairs(norm(NO_MU), (p, p), Ainv)
+                lower[p,p], upper[p,p], W = self._compute_box_bounds(p,p)
                 vectors.append(W)
                 for q in range(p):
-                    def matmul(v: np.ndarray) -> np.ndarray:
-                        val  = self.B.B.data[p].T @ self.B.V.dual.riesz(NO_MU, self.B.B.data[q] @ v)
-                        val += self.B.B.data[q].T @ self.B.V.dual.riesz(NO_MU, self.B.B.data[p] @ v)
-                        return val
-                    A = LinearOperator(self.B.U.shape, matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=float)
-                    (lower[p,q], upper[p,q]), W = self._eigenpairs(A, (p, q))
+                    lower[p,q], upper[p,q], W = self._compute_box_bounds(p,q)
                     vectors.append(W)
             lower = lower[np.tril_indices(lower.shape[0])]
             upper = upper[np.tril_indices(upper.shape[0])]
         return np.hstack([lower.reshape(-1,1), upper.reshape(-1,1)]), np.hstack(vectors)
-        
-        
-    def _eigenpairs(self, A: Matrix | LinearOperator, pq: tuple[int, ...], Ainv: Matrix | LinearOperator | None = None) -> tuple[np.ndarray, np.ndarray]:
-        r"""Solves the eigenvalue problem :math:`Av = \lambda Uv` for the smallest and largest eigenvalue.
+    
+    def _compute_box_bounds(self, p: int, q: int) -> tuple[float, float, np.ndarray]:
+        r"""
+        Lower and upper bound of the unknown :math:`y_{pq}` of the linear program.
         
         Parameters
         ----------
-        A
-            Symmetric matrix or linear operator defining the eigenvalue problem.
-        pq
-            Tuple ``(q,)`` (Galerkin) and ``(p,q)`` (Petrov-Galerkin). Used to check if ``p==q``, as only in this case it is known, that the spectrum is positive semi-definite.
-        Ainv
-            Optional, inverse of ``A`` for the smallest eigenvalue of a semi-definite ``A``, see `ulmRBM.solver._eigenvalues`.
+        p, q
+            Indices of the unknown.
         
         Returns
         -------
-        Array of the two eigenvalues and matrix with the corresponding eigenvectors as columns. There are no eigenvectors if the eigenvalues are only estimated or given by a custom function, or for a smallest eigenvalue of a semi-definite ``A`` replaced by zero.
+        Lower and upper bound, and the eigenvectors computed for them as columns.
         """
-        no_vectors = np.zeros((A.shape[0], 0))
-        if not isinstance(self._eigenvalue_solver, str):
-            return np.sort(self._eigenvalue_solver(pq, self.B)), no_vectors
+        Bq = self.B.B.data[q]
         
-        semidefinite = len(pq) == 2 and pq[0] == pq[1]
-        result = _eigenvalues(A, self.B.U(NO_MU), 'BE', self._eigenvalue_solver, 'semidefinite' if semidefinite else 'indefinite',
-                              Ainv, self.B.U.dual(NO_MU), self._eigenvalue_solver != 'estimate', self._eigsh_options)
-        if self._eigenvalue_solver == 'estimate':
-            return result, no_vectors
-        vals, vecs = result
-        vecs = [v.reshape(-1, 1) for v in vecs if v is not None]
-        return vals, np.hstack([no_vectors] + vecs)
-    
+        if self._coercive_branch:
+            if p != q:
+                raise ValueError("For coercive operators, only the diagonal unknowns are used.")
+            A = 0.5 * (Bq.T + Bq)
+            Ainv = None
+            definite = 'indefinite'
+        else:
+            if p == q:
+                def matmul(v: np.ndarray) -> np.ndarray:
+                    val  = Bq.T @ self.B.V.dual.riesz(NO_MU, Bq @ v)
+                    return val
+                A = LinearOperator(self.B.U.shape, matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=float)
+                definite = 'semidefinite'
+                # A_qq is only semidefinite; the inverse via a square B_q lets the iterative solver compute the smallest eigenvalue instead of the bound 0 (0 again if B_q is singular)
+                 # Not happy with the solution as it sets a solver the user never decided for, but missing the lower bound is also bad. To change in future, just always set Ainv=None
+                if (self._eigenvalue_solver == 'iterative' and Bq.shape[0] == Bq.shape[1]):
+                    Ainv = ParametricOperator(Bq, self.B.U, self.B.V, solver=DirectSolver())._natural_norm().dual(NO_MU)
+                else:
+                    Ainv = None
+                
+            else:
+                Bp = self.B.B.data[p]
+                def matmul(v: np.ndarray) -> np.ndarray:
+                    val  = Bp.T @ self.B.V.dual.riesz(NO_MU, Bq @ v)
+                    val += Bq.T @ self.B.V.dual.riesz(NO_MU, Bp @ v)
+                    return val
+                A = LinearOperator(self.B.U.shape, matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=float)
+                Ainv = None
+                definite = 'indefinite'
+        (lower, upper), vecs = _eigenvalues(A, self.B.U(NO_MU), 
+                                            'BE', self._eigenvalue_solver, definite, 
+                                            Ainv, self.B.U.dual(NO_MU), 
+                                            True, self._eigsh_options)
+        W = np.hstack([np.zeros((A.shape[0], 0))] + [vec.reshape(-1, 1) for vec in vecs if vec is not None])
+        return lower, upper, W
+
     
 class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
     r"""
@@ -360,8 +376,7 @@ class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
     def _coercive_branch(self) -> bool:
         return isinstance(self.B, ParametricGalerkinOperator) and self.B.coercive
     
-    def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray]:
-        # in the coercive branch, the stability constant is the coercivity constant (respecting a custom ``stability`` option)
+    def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray | None]:
         return self.B.stability(mu, eigenvector=True, v0=v0)
     
     def _lower_bound(self, mu: Mu) -> float:
@@ -377,7 +392,7 @@ class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
     
     def _upper_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
-        return np.min(self._Y_UB @ theta)
+        return np.min(self._Y_UB @ theta, initial=np.inf)
     
     
 class SCMContinuity(_SCMBase[Mu], ContinuityEstimator[Mu]):
@@ -394,12 +409,12 @@ class SCMContinuity(_SCMBase[Mu], ContinuityEstimator[Mu]):
     def _coercive_branch(self) -> bool:
         return isinstance(self.B, ParametricGalerkinOperator) and self.B.coercive and self.B.symmetric
     
-    def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray]:
+    def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray | None]:
         return self.B.continuity(mu, eigenvector=True, v0=v0)
     
     def _lower_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
-        return np.max(self._Y_UB @ theta)
+        return np.max(self._Y_UB @ theta, initial=0.0)
     
     def _upper_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)

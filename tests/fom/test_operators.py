@@ -101,12 +101,13 @@ class OperatorContract:
         assert 0 < op.stability(MU) <= problem.stability(MU) * (1 + 1e-10)
         assert op.continuity(MU) >= problem.continuity(MU) * (1 - 1e-10)
 
-    def test_estimate_with_eigenvector_falls_back(self, case):
+    def test_no_eigenvector_available(self, case):
+        """Estimates and custom constants without eigenvector return ``None`` as eigenvector."""
         op, problem = case
-        op = self.make(problem, stability='estimate')
-        with pytest.warns(UserWarning):
-            val, _ = op.stability(MU, eigenvector=True)
-        np.testing.assert_allclose(val, problem.stability(MU), rtol=RTOL)
+        op = self.make(problem, stability='estimate', continuity=lambda mu, op: 3.0)
+        val, vec = op.stability(MU, eigenvector=True)
+        assert vec is None and val == op.stability(MU)
+        assert op.continuity(MU, eigenvector=True) == (3.0, None)
 
     def test_custom_constants(self, case):
         op, problem = case

@@ -175,7 +175,7 @@ class ParametricOperator(_SolvableObject[Mu]):
         mu
             Parameter value at which to compute the stability constant.
         eigenvector
-            Whether to return the corresponding eigenvector of the underlying eigenvalue problem defining the stability constant.
+            Whether to also return the corresponding eigenvector of the underlying eigenvalue problem defining the stability constant, ``None`` if not available (``'estimate'``, or a custom function without eigenvector).
         v0
             Optional, start vector for the iterative eigenvalue solver, e.g. the eigenvector of a nearby parameter. Ignored if a start vector is set in ``op._eigsh_options_stability`` or if the constant is not computed iteratively.
                 
@@ -200,7 +200,7 @@ class ParametricOperator(_SolvableObject[Mu]):
         mu
             Parameter value at which to compute the continuity constant.
         eigenvector
-            Whether to also return the corresponding eigenvector of the underlying eigenvalue problem defining the continuity constant.
+            Whether to also return the corresponding eigenvector of the underlying eigenvalue problem defining the continuity constant, ``None`` if not available (``'estimate'``, or a custom function without eigenvector).
         v0
             Optional, start vector for the iterative eigenvalue solver, e.g. the eigenvector of a nearby parameter. Ignored if a start vector is set in ``op._eigsh_options_continuity`` or if the constant is not computed iteratively.
                 
@@ -220,7 +220,7 @@ class ParametricOperator(_SolvableObject[Mu]):
         mu
             Parameter value :math:`\mu`.
         eigenvector
-            Whether to also return the eigenvector.
+            Whether to also return the eigenvector, ``None`` if not available.
         constant
             ``'stability'`` or ``'continuity'``.
         method
@@ -232,23 +232,16 @@ class ParametricOperator(_SolvableObject[Mu]):
         
         Returns
         -------
-        The constant, and the eigenvector if ``eigenvector`` is ``True``.
+        The constant, and the eigenvector (``None`` if not available) if ``eigenvector`` is ``True``.
         """
         if isinstance(method, str):
-            if method == 'estimate' and eigenvector:
-                warn(f"{constant.capitalize()} estimation does not provide an eigenvector, but 'eigenvector=True' was requested. Using default iterative implementation.")
-                method = 'iterative'
             val, vec = _solve_eigenproblem(self._get_eigenvalue_problem(mu, constant), largest, method, eigsh_options, eigenvector)
-        
         else:
             val_vec = method(mu, self)
             try:
                 val, vec = val_vec
             except:
-                val = val_vec
-                if eigenvector:
-                    warn(f"Provided {constant} function does not return an eigenvector, but 'eigenvector=True' was requested. Using default iterative implementation.")
-                    val, vec = _solve_eigenproblem(self._get_eigenvalue_problem(mu, constant), largest, 'iterative', eigsh_options, True)
+                val, vec = val_vec, None
 
         if eigenvector:
             return val, vec
@@ -590,7 +583,7 @@ def _solve_eigenproblem(P: _EigenProblem, largest: bool, method: str, eigsh_opti
     eigsh_options
         Options for `scipy.sparse.linalg.eigsh`.
     eigenvector
-        Whether to compute the eigenvector (not for ``'estimate'``).
+        Whether to also compute the eigenvector, as far as possible.
     
     Returns
     -------
@@ -599,13 +592,13 @@ def _solve_eigenproblem(P: _EigenProblem, largest: bool, method: str, eigsh_opti
     which = ('LM' if largest else 'SM') if P.kind == 'symmetric' else ('LA' if largest else 'SA')
     definiteness = 'indefinite' if P.kind == 'symmetric' else 'definite'
     result = _eigenvalues(P.A, P.M, which, method, definiteness, P.Ainv, P.Minv, eigenvector, eigsh_options)
-    vals, vecs = result if eigenvector else (result, [None])
-    val = vals[0]
+    vals, vecs = result if eigenvector else (result, None)
+    val, vec = vals[0], (vecs[0] if vecs is not None else None)
     if P.kind != 'coercive':
         val = np.abs(val)
     if P.kind == 'normal':
         val = np.sqrt(val)
-    return val, vecs[0]
+    return val, vec
 
 
 def _is_symmetric(A) -> bool | None:

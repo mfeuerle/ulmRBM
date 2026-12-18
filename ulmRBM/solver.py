@@ -579,13 +579,16 @@ def _eigenvalues(A: Matrix, M: Matrix, which: str, method: str, definiteness: st
     Minv
         :math:`M^{-1}`, required for ``'iterative'`` without shift and for ``'estimate'``.
     eigenvectors
-        Whether to return the eigenvectors; ``'estimate'`` provides none and raises a ``ValueError``.
+        Whether to also return the eigenvectors, if available (see Returns).
     eigsh_options
         Optional, options for `scipy.sparse.linalg.eigsh`, e.g. a start vector ``v0``.
     
     Returns
     -------
-    The eigenvalues :math:`\lambda` of shape ``(1,)``, ``(2,)`` for ``'BE'`` (smallest, largest). For ``eigenvectors``, also a list with an eigenvector of shape ``(n,)`` for each eigenvalue, ``None`` for an eigenvalue that is not computed (see notes).
+    The eigenvalues :math:`\lambda` of shape ``(1,)``, ``(2,)`` for ``'BE'`` (smallest, largest). For ``eigenvectors``, also a list of the same length with an eigenvector of shape ``(n,)`` for each eigenvalue, ``None`` if not available, i.e.
+    
+    - for ``'estimate'``,
+    - for an eigenvalue of a semidefinite ``A`` set to ``0`` (``'SA'``, ``'SM'`` and the lower end of ``'BE'`` for ``'iterative'`` without ``Ainv`` or if the shift-invert fails, see notes).
     
     .. note::
         Eigenvalues close to zero (``'SA'``, ``'SM'`` and the lower end of ``'BE'``) for ``'iterative'``:
@@ -611,14 +614,12 @@ def _eigenvalues(A: Matrix, M: Matrix, which: str, method: str, definiteness: st
         raise ValueError(f"Invalid value '{definiteness}' for 'definiteness'.")
     
     if method == 'estimate':
-        if eigenvectors:
-            raise ValueError("Estimates provide no eigenvectors.")
-        return np.asarray(_eig_estimate(A, M, which, definiteness, Ainv, Minv), dtype=float)
-    if method == 'direct':
+        vals, vecs = _eig_estimate(A, M, which, definiteness, Ainv, Minv)
+    elif method == 'direct':
         vals, vecs = _eig_direct(A, M, which)
     else:
         vals, vecs = _eig_iterative(A, M, which, definiteness, Ainv, Minv, eigsh_options or {})
-    vals = np.asarray(vals, dtype=float)
+    vals = np.asarray(vals)
     return (vals, vecs) if eigenvectors else vals
 
 
@@ -694,7 +695,7 @@ def _eig_iterative(A: Matrix, M: Matrix, which: str, definiteness: str, Ainv: Ma
     return run('BE', k=2)
 
 
-def _eig_estimate(A: Matrix, M: Matrix, which: str, definiteness: str, Ainv: Matrix | None, Minv: Matrix | None) -> list[float]:
+def _eig_estimate(A: Matrix, M: Matrix, which: str, definiteness: str, Ainv: Matrix | None, Minv: Matrix | None) -> tuple[list[float], list[None]]:
     r"""
     Bounds of the selected eigenvalues of :math:`A x = \lambda M x` by `scipy.sparse.linalg.onenormest`, see `_eigenvalues`.
     
@@ -705,7 +706,7 @@ def _eig_estimate(A: Matrix, M: Matrix, which: str, definiteness: str, Ainv: Mat
     
     Returns
     -------
-    The bounds.
+    The bounds, and ``None`` for each as no eigenvectors are computed.
     """
     if Minv is None:
         raise ValueError("Minv is required for estimates.")
@@ -728,7 +729,7 @@ def _eig_estimate(A: Matrix, M: Matrix, which: str, definiteness: str, Ainv: Mat
     
     lower = lambda: -upper() if definiteness == 'indefinite' else lower_abs()
     match which:
-        case 'LA' | 'LM': return [upper()]
-        case 'SA': return [lower()]
-        case 'SM': return [lower_abs()]
-        case 'BE': return [lower(), upper()]
+        case 'LA' | 'LM': return [upper()], [None]
+        case 'SA': return [lower()], [None]
+        case 'SM': return [lower_abs()], [None]
+        case 'BE': return [lower(), upper()], [None, None]

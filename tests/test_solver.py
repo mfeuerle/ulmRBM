@@ -416,10 +416,15 @@ class TestEigenvalues:
         else:
             assert 0 < est('SM')[0] <= np.abs(lam).min()
 
+    @pytest.mark.parametrize('which', ['SA', 'BE'])
+    def test_estimate_without_eigenvectors(self, which):
+        """Estimates provide ``None`` for each eigenvalue."""
+        A, M, _ = eigenproblem('definite')
+        vals, vecs = _eigenvalues(A, M, which, 'estimate', 'definite', Minv=np.linalg.inv(M), eigenvectors=True)
+        assert len(vecs) == len(vals) and all(vec is None for vec in vecs)
+
     def test_invalid_requests(self):
         A, M, _ = eigenproblem('definite')
-        with pytest.raises(ValueError):
-            _eigenvalues(A, M, 'SA', 'estimate', 'definite', Minv=np.linalg.inv(M), eigenvectors=True)
         with pytest.raises(ValueError):
             _eigenvalues(A, M, 'LA', 'iterative', 'definite')
         with pytest.raises(ValueError):
