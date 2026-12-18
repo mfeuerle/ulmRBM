@@ -6,6 +6,7 @@ from __future__ import annotations
 
 __all__ = [
     'NaturalNormSCMCore',
+    'NaturalNormSCMStability',
 ]
 
 from collections.abc import Callable
@@ -16,11 +17,11 @@ import numpy as np
 from scipy.sparse.linalg import LinearOperator
 
 from ulmRBM.core import Mu, Matrix, NO_MU, _copy_mu, _same_mu, _ensure_dense, _warn_if_not_dense
-from ulmRBM.fom import ParametricOperator
+from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
 from ulmRBM.solver import _eigenvalues
 
-from ._interface import TwoSidedConstantEstimator
-from ._scm import _solve_lp, _start_vector, _euclidean_distance
+from ._interface import StabilityEstimator, TwoSidedConstantEstimator
+from ._scm import _solve_lp, _start_vector, _euclidean_distance, _nearest_neighbors
 
 
 class _Anchor(TwoSidedConstantEstimator[Mu]):
@@ -275,6 +276,8 @@ class NaturalNormSCMCore(Generic[Mu]):
     def __init__(self,
                  B: ParametricOperator[Mu],
                  M: int = 20,
+                 Mmin: int = 2,
+                 Mmax: int | None = None,
                  box: str | None = None,
                  eigenvalues: str = 'direct',
                  tau: str = 'direct',
@@ -287,7 +290,11 @@ class NaturalNormSCMCore(Generic[Mu]):
         B
             The operator :math:`B(\mu) = \sum_q \theta_q(\mu) B_q`, with parameter-independent :math:`V`.
         M
-            Number of anchors nearest to :math:`\mu` used online.
+            Number of anchors nearest to :math:`\mu` evaluated online.
+        Mmin
+            Number of anchors with a positive lower bound of :math:`\tau_k(\mu)` searched for online: if less than ``Mmin`` of the ``M`` nearest anchors give one, further anchors are evaluated in the order of their distance to :math:`\mu`, up to ``Mmax``.
+        Mmax
+            Optional, maximal number of anchors evaluated online, defaults to ``2 M``.
         box
             Optional, box of the linear programs (see `_Anchor`): ``'exact'``, the eigenvalues of :math:`\frac12 (B_q^T V^{-1} B(\bar\mu) + B(\bar\mu)^T V^{-1} B_q)` relative to :math:`B(\bar\mu)^T V^{-1} B(\bar\mu)`, or ``'bound'``, :math:`|y_q| \leq \gamma_q / \beta(\bar\mu)` with :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}`. Defaults to ``'bound'``, for parametric :math:`U` to ``'exact'``.
         eigenvalues
@@ -299,6 +306,9 @@ class NaturalNormSCMCore(Generic[Mu]):
         eigsh_options
             Optional, options for `scipy.sparse.linalg.eigsh`.
         """
+        Mmax = 2 * M if Mmax is None else Mmax
+        if not Mmin <= M <= Mmax:
+            raise ValueError(f"Expected Mmin <= M <= Mmax, got Mmin={Mmin}, M={M}, Mmax={Mmax}.")
         if B.V.is_parametric:
             raise ValueError("The natural-norm SCM requires a parameter-independent inner product V.")
         if box is None:
@@ -320,6 +330,8 @@ class NaturalNormSCMCore(Generic[Mu]):
         self._eigsh_options: dict = dict(eigsh_options or {})
         self._dist = dist if dist is not None else _euclidean_distance
         self._M: int = M
+        self._Mmin: int = Mmin
+        self._Mmax: int = Mmax
         self._gammas: np.ndarray | None = None
         r""":math:`\gamma_q` for ``'bound'`` and parameter-independent :math:`U`."""
         self._anchors: list[_Anchor[Mu]] = []
@@ -441,3 +453,126 @@ class NaturalNormSCMCore(Generic[Mu]):
                                 None, self.B.U.dual(mu), False, self._eigsh_options)
             gammas.append(np.sqrt(max(vals[0], 0.0)))
         return np.array(gammas)
+
+
+class _NaturalNormSCMEstimator(Generic[Mu]):
+    r"""
+    Base class of the estimators on a `NaturalNormSCMCore`: follows the pool of the core and selects the anchors with a positive lower bound :math:`\tau_k^{\text{LB}}(\mu) > 0` online.
+    
+    Subclasses implement ``_add_vectors`` for the data they need of each new vector :math:`w`.
+    """
+    
+    def __init__(self, core: NaturalNormSCMCore[Mu]):
+        r"""
+        
+        Parameters
+        ----------
+        core
+            The core.
+        """
+        self._core: NaturalNormSCMCore[Mu] = core
+        self._num_vectors: int = 0
+        r"""Number of vectors of the pool already passed to ``_add_vectors``."""
+    
+    @property
+    def core(self) -> NaturalNormSCMCore[Mu]:
+        r"""The core."""
+        return self._core
+    
+    def _update(self):
+        r"""Assemble the core and pass the vectors added to its pool since the last call to ``_add_vectors``."""
+        self.core.assemble()
+        W = self.core.W[:, self._num_vectors:]
+        if W.shape[1] > 0:
+            self._add_vectors(W)
+            self._num_vectors += W.shape[1]
+    
+    def _add_vectors(self, W: np.ndarray):
+        r"""
+        Process new vectors of the pool. Does nothing by default.
+        
+        Parameters
+        ----------
+        W
+            The new vectors :math:`w` as columns, their Gram matrices are the last entries of ``core.grams``.
+        """
+        pass
+    
+    def _positive_anchors(self, mu: Mu) -> list[tuple[_Anchor[Mu], float]]:
+        r"""
+        The anchors with :math:`\tau_k^{\text{LB}}(\mu) > 0`: the ``M`` nearest ones, and further ones up to ``Mmax`` until ``Mmin`` are found, see `NaturalNormSCMCore`.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        
+        Returns
+        -------
+        Pairs of anchor and :math:`\tau_k^{\text{LB}}(\mu)`.
+        """
+        core = self.core
+        anchors = core.anchors
+        order = _nearest_neighbors(mu, [anchor.anchor for anchor in anchors], core._Mmax, core._dist)
+        positive = []
+        for i, k in enumerate(order):
+            if i >= core._M and len(positive) >= core._Mmin:
+                break
+            tau = anchors[k].lower_bound(mu)
+            if tau > 0:
+                positive.append((anchors[k], tau))
+        return positive
+
+
+class NaturalNormSCMStability(_NaturalNormSCMEstimator[Mu], StabilityEstimator[Mu], TwoSidedConstantEstimator[Mu]):
+    r"""
+    Natural-norm SCM bounds of the inf-sup constant :math:`\beta(\mu)`,
+    
+    .. math::
+        \max_k \beta(\bar\mu_k)\, \tau_k^{\text{LB}}(\mu) \leq \beta(\mu) \leq \min_w \frac{\|B(\mu) w\|_{V'}}{\|w\|_U},
+    
+    with the anchors :math:`\bar\mu_k` (with :math:`\tau_k^{\text{LB}}(\mu) > 0`) and the vectors :math:`w` of a `NaturalNormSCMCore`, :math:`\beta(\bar\mu_k)` given by ``B.stability``.
+    
+    The lower bound is :math:`0` if no anchor has :math:`\tau_k^{\text{LB}}(\mu) > 0`, the upper bound :math:`\infty` without vectors.
+    """
+    
+    def __init__(self, core: NaturalNormSCMCore[Mu]):
+        r"""
+        
+        Parameters
+        ----------
+        core
+            The core, with parameter-independent :math:`U`.
+        """
+        StabilityEstimator.__init__(self, core.B)
+        _NaturalNormSCMEstimator.__init__(self, core)
+        if self.B.U.is_parametric:
+            raise ValueError("NaturalNormSCMStability requires a parameter-independent inner product U.")
+        if isinstance(self.B, ParametricGalerkinOperator) and self.B.coercive:
+            warn("The operator is coercive: NaturalNormSCMStability bounds the inf-sup constant, which is not necessarily "
+                 "a lower bound of the coercivity constant given by B.stability.", UserWarning)
+        self._norms_U: np.ndarray = np.zeros(0)
+        r""":math:`\|w\|_U^2` of the vectors of the pool."""
+    
+    def _add_vectors(self, W: np.ndarray):
+        self._norms_U = np.append(self._norms_U, [self.B.U.norm(NO_MU, w)**2 for w in W.T])
+    
+    def lower_bound(self, mu: Mu) -> float:
+        self._update()
+        positive = self._positive_anchors(mu)
+        if not positive:
+            warn("No anchor with a positive lower bound of tau_k(mu) among the nearest anchors; the lower bound of the "
+                 "stability constant is 0.", RuntimeWarning)
+            return 0.0
+        return max(anchor.beta * tau for anchor, tau in positive)
+    
+    def upper_bound(self, mu: Mu) -> float:
+        self._update()
+        if len(self._norms_U) == 0:
+            warn("No vectors w for the upper bound of the stability constant, it is infinite. Possible reasons: no "
+                 "eigenvectors were computed (box 'estimate', B.stability without eigenvectors, no samples besides the "
+                 "anchors).", RuntimeWarning)
+            return np.inf
+        theta = np.array([theta(mu) for theta in self.B.B.theta], dtype=float)
+        norms_V = (self.core.grams[:len(self._norms_U)] @ theta) @ theta  # ||B(mu) w||_{V'}^2
+        return float(np.sqrt(max(np.min(norms_V / self._norms_U), 0.0)))

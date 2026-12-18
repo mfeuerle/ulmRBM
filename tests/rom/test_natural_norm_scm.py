@@ -9,7 +9,9 @@ from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import ParametricOperator
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.solver import DirectSolver
-from ulmRBM.rom.estimators._constants._natural_norm_scm import _Anchor, NaturalNormSCMCore
+from ulmRBM.rom.estimators._constants._natural_norm_scm import _Anchor, NaturalNormSCMCore, NaturalNormSCMStability
+from ulmRBM.rom.estimators import StabilityDualError
+from ulmRBM.fom import FOM
 from ulmRBM.rom.estimators._constants._scm import _euclidean_distance
 from tests.problems import StationaryProblem, CountingSolver, parameter_grid, THETA
 
@@ -217,3 +219,81 @@ def test_core_options(problem):
         NaturalNormSCMCore(ParametricOperator(op.B, op.U, V, solver=DirectSolver()))
     with pytest.raises(ValueError):
         make_core(problem, tau='estimate')
+
+
+# --- NaturalNormSCMStability
+
+def beta(problem, mu) -> float:
+    B = problem.B(mu)
+    return np.sqrt(eigh(problem.product(B, B), problem.MU, eigvals_only=True)[0])
+
+
+def make_stability(problem, anchors=(MU_BAR, np.array([2.0, 0.5])), **kwargs):
+    core = make_core(problem, **kwargs)
+    for mu_bar in anchors:
+        core.add_anchor(mu_bar)
+        for mu in TRAIN[::6]:
+            core.enrich_anchor(mu)
+    return NaturalNormSCMStability(core)
+
+
+@pytest.mark.parametrize("box", ['exact', 'bound'])
+def test_stability_bounds_enclose_beta(problem, box):
+    stability = make_stability(problem, box=box)
+    for mu in TEST:
+        exact = beta(problem, mu)
+        assert 0 < stability.lower_bound(mu) <= exact * (1 + RTOL) and exact <= stability.upper_bound(mu) * (1 + RTOL)
+        assert stability(mu) == stability.lower_bound(mu)
+    for mu_bar in (MU_BAR, np.array([2.0, 0.5])):
+        np.testing.assert_allclose(stability.lower_bound(mu_bar), beta(problem, mu_bar), rtol=RTOL)
+
+
+def test_stability_follows_core(problem):
+    """Vectors and anchors added to the core after the construction are used, each vector is processed once."""
+    stability = make_stability(problem, anchors=(MU_BAR,))
+    mu = np.array([2.0, 0.5])
+    before = stability.lower_bound(mu), stability.upper_bound(mu)
+    stability.core.add_anchor(mu)
+    np.testing.assert_allclose([stability.lower_bound(mu), stability.upper_bound(mu)], beta(problem, mu), rtol=RTOL)
+    assert before[0] <= stability.lower_bound(mu) and stability.upper_bound(mu) <= before[1]
+    assert len(stability._norms_U) == stability.core.W.shape[1]
+
+
+def test_stability_anchor_search(problem, monkeypatch):
+    """At least ``M`` anchors are evaluated, further ones until ``Mmin`` are positive, at most ``Mmax``."""
+    anchors = [np.array([0.5 + 0.25 * i, 1.0]) for i in range(6)]
+    stability = make_stability(problem, anchors=anchors, M=2, Mmin=2, Mmax=4)
+    taus = {}
+    monkeypatch.setattr(_Anchor, 'lower_bound', lambda self, mu: taus[tuple(self.anchor)])
+    mu = anchors[0]
+    order = [tuple(a) for a in anchors]  # sorted by distance to mu
+    for values, expected in [((1, 1, 1, 1, 1, 1), 2), ((-1, 1, 1, 1, 1, 1), 2), ((-1, -1, 1, 1, 1, 1), 2), ((-1, -1, -1, 1, 1, 1), 1), ((-1,) * 6, 0)]:
+        taus.update(zip(order, values))
+        assert len(stability._positive_anchors(mu)) == expected
+
+
+def test_stability_nn_scm_output_bound():
+    """NN-SCM: ``StabilityDualError`` with the natural-norm SCM bounds the dual norm :math:`\\|B(\\mu)^{-*} l(\\mu)\\|_V`."""
+    problem = Problem(galerkin=False)
+    base = StationaryProblem(galerkin=False)
+    fom = FOM(AffineLinear(THETA, problem.terms), base.f, MatrixInnerProduct(problem.MU), MatrixInnerProduct(problem.MV),
+              l=base.l, stability='direct', continuity='direct', solver=DirectSolver())
+    core = NaturalNormSCMCore(fom)
+    core.add_anchor(MU_BAR)
+    for mu in TRAIN[::6]:
+        core.enrich_anchor(mu)
+    dual_error = StabilityDualError(NaturalNormSCMStability(core))
+    for mu in TEST:
+        exact = np.sqrt(np.linalg.solve(problem.B(mu).T, base.l_dense(mu)) @ problem.MV @ np.linalg.solve(problem.B(mu).T, base.l_dense(mu)))
+        assert exact <= dual_error(mu, 0) * (1 + RTOL)
+
+
+def test_stability_options(problem):
+    op = problem.operator()
+    U = MatrixInnerProduct(AffineLinear([lambda mu: 1.0 + mu[0]], [problem.MU]))
+    with pytest.raises(ValueError, match="parameter-independent inner product U"):
+        NaturalNormSCMStability(NaturalNormSCMCore(ParametricOperator(op.B, U, op.V, solver=DirectSolver())))
+    with pytest.raises(ValueError, match="Mmin <= M <= Mmax"):
+        make_core(problem, M=3, Mmin=4)
+    with pytest.raises(ValueError, match="Mmin <= M <= Mmax"):
+        make_core(problem, M=3, Mmax=2)
