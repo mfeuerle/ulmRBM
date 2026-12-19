@@ -479,7 +479,31 @@ class _NaturalNormSCMEstimator(Generic[Mu]):
         r"""The core."""
         return self._core
     
-    def _update(self):
+    def add_anchor(self, mu: Mu):
+        r"""
+        Add the anchor :math:`\bar\mu = \mu`. Does nothing if :math:`\mu` is already an anchor.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        """
+        self.core.add_anchor(mu)
+        
+    def enrich_anchor(self, mu: Mu, anchor: int = -1):
+        r"""
+        Enrich ``self.core.anchors[anchor]`` at ``mu`` by an offline sample to increase its accuracy. Does nothing if it was already added.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        anchor
+            Index :math:`k` of the anchor, defaults to the last added one.
+        """
+        self.core.enrich_anchor(mu, anchor)
+    
+    def assemble(self):
         r"""Assemble the core and pass the vectors added to its pool since the last call to ``_add_vectors``."""
         self.core.assemble()
         W = self.core.W[:, self._num_vectors:]
@@ -498,7 +522,7 @@ class _NaturalNormSCMEstimator(Generic[Mu]):
         """
         pass
     
-    def _positive_anchors(self, mu: Mu) -> list[tuple[_Anchor[Mu], float]]:
+    def _positive_anchors(self, mu: Mu) -> list[tuple[int, float]]:
         r"""
         The anchors with :math:`\tau_k^{\text{LB}}(\mu) > 0`: the ``M`` nearest ones, and further ones up to ``Mmax`` until ``Mmin`` are found, see `NaturalNormSCMCore`.
         
@@ -509,7 +533,7 @@ class _NaturalNormSCMEstimator(Generic[Mu]):
         
         Returns
         -------
-        Pairs of anchor and :math:`\tau_k^{\text{LB}}(\mu)`.
+        Pairs of the index :math:`k` in ``core.anchors`` and :math:`\tau_k^{\text{LB}}(\mu)`.
         """
         core = self.core
         anchors = core.anchors
@@ -520,7 +544,7 @@ class _NaturalNormSCMEstimator(Generic[Mu]):
                 break
             tau = anchors[k].lower_bound(mu)
             if tau > 0:
-                positive.append((anchors[k], tau))
+                positive.append((k, tau))
         return positive
 
 
@@ -558,16 +582,16 @@ class NaturalNormSCMStability(_NaturalNormSCMEstimator[Mu], StabilityEstimator[M
         self._norms_U = np.append(self._norms_U, [self.B.U.norm(NO_MU, w)**2 for w in W.T])
     
     def lower_bound(self, mu: Mu) -> float:
-        self._update()
+        self.assemble()
         positive = self._positive_anchors(mu)
         if not positive:
             warn("No anchor with a positive lower bound of tau_k(mu) among the nearest anchors; the lower bound of the "
                  "stability constant is 0.", RuntimeWarning)
             return 0.0
-        return max(anchor.beta * tau for anchor, tau in positive)
+        return max(self.core.anchors[k].beta * tau for k, tau in positive)
     
     def upper_bound(self, mu: Mu) -> float:
-        self._update()
+        self.assemble()
         if len(self._norms_U) == 0:
             warn("No vectors w for the upper bound of the stability constant, it is infinite. Possible reasons: no "
                  "eigenvectors were computed (box 'estimate', B.stability without eigenvectors, no samples besides the "

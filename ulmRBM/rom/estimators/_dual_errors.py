@@ -8,6 +8,7 @@ __all__ = [
     'DualErrorEstimator',
     'StabilityDualError',
     'ExactDualError',
+    'NaturalNormDualError',
 ]
 
 from abc import abstractmethod
@@ -15,13 +16,18 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from warnings import warn
+
 from ulmRBM.core import Mu, Vector
 from ulmRBM.affine import AffineLinear
 
-from .._following import _BasisFollower
+from ulmRBM.products import MatrixInnerProduct
+
+from .._following import _BasisFollower, _FollowableBasisProvider, BasisKey
 from ._enrichable import _Enrichable
 from ._norms import _NormEvaluator, _FullNormEvaluator, _AffineNormEvaluator
 from .._utils import _quotient, OnlineEfficiencyWarning
+from ._constants._natural_norm_scm import NaturalNormSCMCore, _NaturalNormSCMEstimator
 
 if TYPE_CHECKING:
     from ulmRBM.fom import FOM
@@ -185,3 +191,72 @@ class ExactDualError(DualErrorEstimator[Mu]):
     
     def _bound(self, mu: Mu, x: Vector | str | None) -> float | np.ndarray:
         return self._norm(mu, x)
+
+
+class NaturalNormDualError(_NaturalNormSCMEstimator[Mu], DualErrorEstimator[Mu]):
+    r"""
+    Output natural-norm SCM (ONN-SCM) bound
+    
+    .. math::
+        \|B(\mu)^{-*} g(\mu)\|_V \leq \min_k \frac{\|B(\bar\mu_k)^{-*} g(\mu)\|_V}{\tau_k^{\text{LB}}(\mu)}, \qquad g(\mu) = l(\mu) - B(\mu)^* W v,
+    
+    with the anchors :math:`\bar\mu_k` (with :math:`\tau_k^{\text{LB}}(\mu) > 0`) of a `NaturalNormSCMCore`, by :math:`\|B(\mu) u\|_{V'} \geq \tau_k(\mu) \|B(\bar\mu_k) u\|_{V'}`. The bound is infinite if no anchor has :math:`\tau_k^{\text{LB}}(\mu) > 0`.
+    
+    The norms :math:`\|B(\bar\mu_k)^{-*} g(\mu)\|_V` are evaluated online-efficiently, with ``'min'`` minimized for each anchor.
+    """
+    
+    def __init__(self, core: NaturalNormSCMCore[Mu]):
+        r"""
+        
+        Parameters
+        ----------
+        core
+            The core, its operator a full-order model with output functional.
+        """
+        self._evaluators: list[_AffineNormEvaluator[Mu]] = []
+        r"""Evaluators of :math:`\|B(\bar\mu_k)^{-*} g(\mu)\|_V`, one per anchor of the core, following the same basis as the estimator."""
+        DualErrorEstimator.__init__(self, core.B)
+        _NaturalNormSCMEstimator.__init__(self, core)
+        self._add_evaluators()
+    
+    def _add_evaluators(self):
+        r"""Create the evaluators of the anchors added to the core since the last call and let them follow the basis the estimator follows."""
+        fom = self.fom
+        for anchor in self.core.anchors[len(self._evaluators):]:
+            ip = MatrixInnerProduct(fom._natural_norm().dual(anchor.anchor))
+            evaluator = _AffineNormEvaluator(ip, fom.l, fom.B.T)
+            if self._follows is not None:
+                self._follows[0]._add_follower(evaluator, self._follows[1])
+            self._evaluators.append(evaluator)
+    
+    def _subscribe(self, provider: _FollowableBasisProvider[Mu], key: BasisKey):
+        super()._subscribe(provider, key)
+        for evaluator in self._evaluators:
+            provider._add_follower(evaluator, key)
+    
+    def _reset_basis(self):
+        pass
+    
+    def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
+        pass
+    
+    def _rotate_basis(self, rotation: np.ndarray):
+        pass
+    
+    def assemble(self):
+        r"""Perform the computations for all recorded changes of the basis, the anchors and the vectors of the core."""
+        DualErrorEstimator.assemble(self)
+        _NaturalNormSCMEstimator.assemble(self)
+        self._add_evaluators()
+        for evaluator in self._evaluators:
+            evaluator.assemble()
+    
+    def _bound(self, mu: Mu, x: Vector | str | None) -> float | np.ndarray:
+        bounds = [self._evaluators[k](mu, x) / tau for k, tau in self._positive_anchors(mu)]
+        if not bounds:
+            warn("No anchor with a positive lower bound of tau_k(mu) among the nearest anchors; the bound of the dual norm is infinite.", RuntimeWarning)
+            return np.full(np.shape(self.fom.l.data[0])[1:], np.inf)[()]
+        return np.min(bounds, axis=0)  # per output
+    
+    def _enrich(self, mu: Mu):
+        raise NotImplementedError("Use add_anchor and enrich_anchor instead.")

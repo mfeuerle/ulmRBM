@@ -10,7 +10,8 @@ from ulmRBM.fom import ParametricOperator
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.solver import DirectSolver
 from ulmRBM.rom.estimators._constants._natural_norm_scm import _Anchor, NaturalNormSCMCore, NaturalNormSCMStability
-from ulmRBM.rom.estimators import StabilityDualError
+from ulmRBM.rom.estimators import StabilityDualError, NaturalNormDualError
+from ulmRBM.rom._following import _FollowableBasisProvider, BasisKey
 from ulmRBM.fom import FOM
 from ulmRBM.rom.estimators._constants._scm import _euclidean_distance
 from tests.problems import StationaryProblem, CountingSolver, parameter_grid, THETA
@@ -297,3 +298,110 @@ def test_stability_options(problem):
         make_core(problem, M=3, Mmin=4)
     with pytest.raises(ValueError, match="Mmin <= M <= Mmax"):
         make_core(problem, M=3, Mmax=2)
+
+
+
+# --- NaturalNormDualError
+
+ANCHORS = (MU_BAR, np.array([2.0, 0.5]))
+
+
+def make_fom(problem):
+    base = StationaryProblem(galerkin=False)
+    return FOM(AffineLinear(THETA, problem.terms), base.f, MatrixInnerProduct(problem.MU), MatrixInnerProduct(problem.MV),
+               l=base.l, stability='direct', continuity='direct', solver=DirectSolver()), base
+
+
+def make_onn(fom, anchors=ANCHORS, **kwargs):
+    core = NaturalNormSCMCore(fom, **kwargs)
+    for mu_bar in anchors:
+        core.add_anchor(mu_bar)
+        for mu in TRAIN[::6]:
+            core.enrich_anchor(mu)
+    return NaturalNormDualError(core)
+
+
+def dual_norm(problem, base, mu, W=None, v=None) -> float:
+    r""":math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, with the minimizing :math:`v` for ``v='min'``."""
+    z = np.linalg.solve(problem.B(mu).T, base.l_dense(mu))
+    if v is not None:
+        if isinstance(v, str):
+            L = np.linalg.cholesky(problem.MV)
+            v = np.linalg.lstsq(L.T @ W, L.T @ z, rcond=None)[0]
+        z = z - W @ v
+    return np.sqrt(z @ problem.MV @ z)
+
+
+class Provider(_FollowableBasisProvider):
+    r"""Provider of a trial basis, as a reduced-order model."""
+
+    def _basis_changed(self, key):
+        pass
+
+
+def follow(estimator, basis) -> Provider:
+    r"""Let ``estimator`` follow a provider with the basis ``basis``."""
+    provider = Provider()
+    provider._add_follower(estimator, BasisKey.TRIAL)
+    provider._append_basis(BasisKey.TRIAL, basis)
+    return provider
+
+
+@pytest.fixture
+def basis(problem):
+    return np.random.default_rng(7).standard_normal((problem.MU.shape[0], 3))
+
+
+def test_dual_error_bounds(problem, basis):
+    """Dual norm <= ONN-SCM bound <= NN-SCM bound, for v = 0, coefficients and 'min'."""
+    fom, base = make_fom(problem)
+    onn = make_onn(fom)
+    nn = StabilityDualError(NaturalNormSCMStability(onn.core))
+    follow(onn, basis)
+    nn.add_basis(basis)
+    v = np.array([0.3, -0.2, 0.1])
+    for mu in TEST:
+        exact = dual_norm(problem, base, mu)
+        assert exact <= onn(mu, 0) * (1 + RTOL)
+        assert onn(mu, 0) <= nn(mu, 0) * (1 + RTOL)
+        assert dual_norm(problem, base, mu, basis, v) <= onn(mu, v) * (1 + RTOL)
+        assert dual_norm(problem, base, mu, basis, 'min') <= onn(mu, 'min') * (1 + RTOL) <= onn(mu, 0) * (1 + 2 * RTOL)
+
+
+def test_dual_error_exact_at_anchor(problem):
+    """At an anchor, :math:`\tau = 1` and the bound is the exact dual norm."""
+    fom, base = make_fom(problem)
+    onn = make_onn(fom)
+    for mu_bar in ANCHORS:
+        np.testing.assert_allclose(onn(mu_bar, 0), dual_norm(problem, base, mu_bar), rtol=RTOL)
+
+
+def test_dual_error_follows_basis(problem, basis):
+    """Evaluators of anchors existing before following and added later get the current basis and all changes, also a rotation."""
+    fom, base = make_fom(problem)
+    onn = make_onn(fom, anchors=ANCHORS[:1])
+    provider = Provider()
+    provider._append_basis(BasisKey.TRIAL, basis[:, :2])
+    provider._add_follower(onn, BasisKey.TRIAL)
+    onn(MU_BAR, 0)  # assembled with one anchor
+    onn.core.add_anchor(ANCHORS[1])
+    for mu in TRAIN[::6]:
+        onn.core.enrich_anchor(mu)
+    provider._append_basis(BasisKey.TRIAL, basis[:, 2:])
+    Q = np.linalg.qr(np.random.default_rng(2).standard_normal((3, 3)))[0]
+    provider._rotate_basis(BasisKey.TRIAL, Q)
+    v = np.array([0.3, -0.2, 0.1])
+    for mu in TEST[::3]:
+        assert dual_norm(problem, base, mu, basis @ Q, v) <= onn(mu, v) * (1 + RTOL)
+        assert dual_norm(problem, base, mu, basis, 'min') <= onn(mu, 'min') * (1 + RTOL)
+    np.testing.assert_allclose(onn(ANCHORS[1], v), dual_norm(problem, base, ANCHORS[1], basis @ Q, v), rtol=RTOL)
+
+
+def test_dual_error_shared_core(problem):
+    """A core shared with the stability estimator gives the same bounds as a separate one."""
+    fom, _ = make_fom(problem)
+    shared = make_onn(fom)
+    NaturalNormSCMStability(shared.core).lower_bound(TEST[0])  # also adds the vectors of beta to the pool
+    separate = make_onn(fom)
+    for mu in TEST[::3]:
+        np.testing.assert_allclose(shared(mu, 0), separate(mu, 0), rtol=1e-8)

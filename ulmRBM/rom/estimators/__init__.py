@@ -35,6 +35,10 @@ Bounds of the output error :math:`|s(\mu) - s_N(\mu)|`.
     
     ResidualOutputEstimator
     OrthogonalResidualOutputEstimator
+    
+Rules of thumb:
+
+    The `OrthogonalResidualOutputEstimator` is always sharper than the `ResidualOutputEstimator`, but might be a little slower. If possible, a `PrimalDualOutputEstimator` is recommended for an sharp output bound. Note, however, that this requires a dual reduced basis, which is more expensive to compute and store.
 
 Primal-Dual Output Estimators
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -54,20 +58,15 @@ Bounds of the state errors at all time points of `StationaryTimeSteppingGalerkin
     
     TimeSteppingResidualStateEstimator
 
-Rules of Thumb
-~~~~~~~~~~~~~~
-- State error: `ResidualStateEstimator`. Its lower bound (and the relative lower bound) requires an additional continuity estimator.
-- Output error: `ResidualOutputEstimator` is cheap, but the bound only decays like the residual. `OrthogonalResidualOutputEstimator` is never worse and decays faster if the test basis also approximates the dual solution :math:`B(\mu)^{-*} l(\mu)`, but is more expensive for a parameter-dependent test basis. For accurate output bounds, use a primal-dual model with `PrimalDualResidualOutputEstimator`, whose bound decays like the product of primal and dual residual, at the cost of an additional dual reduced basis.
-
 Building Blocks of Error Estimators
 -----------------------------------
 The error estimators are based on
 
-- **stability estimators**: lower bounds of the stability constant, for `ResidualStateEstimator`, `StabilityDualError` and (of the implicit operator) `TimeSteppingResidualStateEstimator`,
+- **stability estimators**: lower bounds of the stability constant, for `ResidualStateEstimator` and (of the implicit operator) `TimeSteppingResidualStateEstimator`,
 - **continuity estimators**: upper bounds of the continuity constant, for the lower bound of `ResidualStateEstimator` and (of the explicit operator) `TimeSteppingResidualStateEstimator`,
 - **dual error estimators**: upper bounds of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, for `ResidualOutputEstimator`, `OrthogonalResidualOutputEstimator` and `PrimalDualResidualOutputEstimator`.
 
-Estimators of constants can be shared by several error estimators, e.g. by the state and the output estimator, and are then enriched only once.
+Estimators of constants can be shared by several error estimators, e.g. by the state and the output estimator.
 
 Interface
 ~~~~~~~~~
@@ -88,12 +87,14 @@ Stability Estimators
     ExactStability
     MinThetaStability
     SCMStability
+    NaturalNormSCMStability
 
 Rules of thumb:
 
-- `ExactStability`: not online-efficient (unless the constant is known analytically), mainly a reference.
+- `ExactStability`: not online-efficient (unless the constant is known analytically).
 - `MinThetaStability`: the cheapest bound, but only for coercive Galerkin operators with positive coefficients :math:`\theta_q(\mu)` and positive semi-definite affine terms.
-- `SCMStability`: coercive Galerkin operators in general. For inf-sup constants, the classical SCM works with :math:`Q(Q+1)/2` affine terms and is mostly only practical for few terms.
+- `SCMStability`: coercive Galerkin operators in general. For inf-sup constants, the still applicable but with more computational effort.
+- `NaturalNormSCMStability`: generally the sharpest online efficient bound, for general inf-sup stable problems. For coercive Galerkin operators, `SCMStability` might be cheaper and simmilar sharp.
 
 Continuity Estimators
 ~~~~~~~~~~~~~~~~~~~~~
@@ -111,13 +112,25 @@ Dual Error Estimators
 .. autosummary::
     :toctree: generated/
     
-    StabilityDualError
     ExactDualError
+    StabilityDualError
+    NaturalNormDualError
 
 Rules of thumb:
 
-- `StabilityDualError`: online-efficient for a parameter-independent trial space inner product, as sharp as the stability estimator it is based on.
-- `ExactDualError`: the exact value with a full-order solve in each evaluation, mainly a reference.
+- `ExactDualError`: the exact value, not online efficient.
+- `StabilityDualError`: online efficient.
+- `NaturalNormDualError`: online efficient and usually sharper than `StabilityDualError`.
+
+
+Natural-Norm SCM
+~~~~~~~~~~~~~~~~
+Anchors and their offline samples of `NaturalNormSCMStability` and `NaturalNormDualError`, shared by both.
+
+.. autosummary::
+    :toctree: generated/
+    
+    NaturalNormSCMCore
 
 Algorithms
 ~~~~~~~~~~

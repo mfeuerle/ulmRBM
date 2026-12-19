@@ -197,7 +197,7 @@ class _FollowableBasisProvider(Generic[Mu]):
         follower.reset_basis()
         if self._basis(key) is not None:
             follower.add_basis(self._basis(key))
-        follower._follows = self
+        follower._subscribe(self, key)
         self._followers[key].append(follower)
     
     def _assemble_followers(self):
@@ -216,11 +216,24 @@ class _BasisFollower(Generic[Mu]):
     Subclasses implement the computations in ``_reset_basis``, ``_add_basis`` and ``_rotate_basis``.
     """
     
-    _follows: _FollowableBasisProvider[Mu] | None = None
-    r"""The object whose basis is followed, ``None`` if the basis is set by hand."""
+    _follows: tuple[_FollowableBasisProvider[Mu], BasisKey] | None = None
+    r"""The object and the key of the basis followed, ``None`` if the basis is set by hand."""
     
     def __init__(self):
         self.reset_basis()
+    
+    def _subscribe(self, provider: _FollowableBasisProvider[Mu], key: BasisKey):
+        r"""
+        Record that the basis ``key`` of ``provider`` is followed, called by `_FollowableBasisProvider._add_follower`, dont call it directly.
+        
+        Parameters
+        ----------
+        provider
+            The object whose basis is followed.
+        key
+            The basis followed.
+        """
+        self._follows = (provider, key)
     
     def add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
         r"""
