@@ -68,10 +68,10 @@ coercivity_theta = estimators.MinThetaStability(fom)
 coercivity_LB = []
 coercivity_UB = []
 def coercivity_callback(estimator, mu):
-    coercivity_LB.append([estimator.lower_bound(mu) for mu in mu_train_coercivity])
-    coercivity_UB.append([estimator.upper_bound(mu) for mu in mu_train_coercivity])
+    coercivity_LB.append([estimator.bounds(mu, lower=True) for mu in mu_train_coercivity])
+    coercivity_UB.append([estimator.bounds(mu, upper=True) for mu in mu_train_coercivity])
     
-estimators.greedy_constant_estimator(coercivity_theta, mu_train_coercivity, Nmax, callback=coercivity_callback)
+estimators.greedy_estimator(coercivity_theta, mu_train_coercivity, Nmax, callback=coercivity_callback)
 
 coercivity_LB = np.asarray(coercivity_LB)
 coercivity_UB = np.asarray(coercivity_UB)
@@ -85,10 +85,10 @@ continuity_theta = estimators.MaxThetaContinuity(fom)
 continuity_LB = []
 continuity_UB = []
 def continuity_callback(estimator, mu):
-    continuity_LB.append([estimator.lower_bound(mu) for mu in mu_train_continuity])
-    continuity_UB.append([estimator.upper_bound(mu) for mu in mu_train_continuity])
+    continuity_LB.append([estimator.bounds(mu, lower=True) for mu in mu_train_continuity])
+    continuity_UB.append([estimator.bounds(mu, upper=True) for mu in mu_train_continuity])
 
-estimators.greedy_constant_estimator(continuity_theta, mu_train_continuity, Nmax, callback=continuity_callback)
+estimators.greedy_estimator(continuity_theta, mu_train_continuity, Nmax, callback=continuity_callback)
 
 continuity_LB = np.asarray(continuity_LB)
 continuity_UB = np.asarray(continuity_UB)

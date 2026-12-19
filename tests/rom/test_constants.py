@@ -11,10 +11,12 @@ from scipy.linalg import block_diag
 from scipy.optimize import OptimizeResult
 
 from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
-from ulmRBM.rom.estimators import StabilityEstimator, ContinuityEstimator, TwoSidedConstantEstimator, ExactStability, ExactContinuity, MinThetaStability, MaxThetaContinuity, SCMStability, SCMContinuity, greedy_constant_estimator
+from ulmRBM.rom.estimators import StabilityEstimator, ContinuityEstimator, ExactStability, ExactContinuity, MinThetaStability, MaxThetaContinuity, SCMStability, SCMContinuity, greedy_estimator
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import EuclideanInnerProduct
 from ulmRBM.rom.estimators._constants._scm import _solve_lp
+from ulmRBM.rom.estimators._mixins import _TwoSided
+from ulmRBM.rom.estimators._enrichable import _Enrichable
 from tests.problems import StationaryProblem, parameter_grid, THETA
 
 TRAIN = parameter_grid(5)
@@ -82,42 +84,30 @@ class EstimatorContract:
             estimator.enrich(mu)
         return estimator
 
-    def test_counts_updates(self, operator):
-        estimator = self.make(operator)
-        assert estimator.num_samples == 0
-        estimator.enrich(TRAIN[0])
-        estimator.enrich(TRAIN[1])
-        assert estimator.num_samples == 2
-        assert estimator.B is operator
-
-    def test_skips_known_parameters(self, operator):
-        """A parameter already used is skipped, also with other parameters in between and for numpy arrays with the same entries."""
-        estimator = self.make(operator)
-        for mu in [TRAIN[0], TRAIN[1], TRAIN[0], TRAIN[0].copy()]:
-            estimator.enrich(mu)
-        assert estimator.num_samples == 2
+    def test_operator(self, operator):
+        assert self.make(operator).B is operator
 
     def test_rigorous_bound(self, estimator, problem):
         for mu in TEST:
             if self.constant == 'stability':
                 assert isinstance(estimator, StabilityEstimator)
-                assert 0 <= estimator.lower_bound(mu) <= self.exact(problem, mu) * (1 + RTOL)
-                assert estimator(mu) == estimator.lower_bound(mu)
+                assert 0 <= estimator._lower_bound(mu) <= self.exact(problem, mu) * (1 + RTOL)
+                assert estimator(mu) == estimator._lower_bound(mu)
             else:
                 assert isinstance(estimator, ContinuityEstimator)
-                assert estimator.upper_bound(mu) >= self.exact(problem, mu) * (1 - RTOL)
-                assert estimator(mu) == estimator.upper_bound(mu)
+                assert estimator._upper_bound(mu) >= self.exact(problem, mu) * (1 - RTOL)
+                assert estimator(mu) == estimator._upper_bound(mu)
 
     def test_efficient_bounds_enclose_constant(self, estimator, problem):
-        assert isinstance(estimator, TwoSidedConstantEstimator)
+        assert isinstance(estimator, _TwoSided)
         for mu in TEST:
-            lb, ub, exact = estimator.lower_bound(mu), estimator.upper_bound(mu), self.exact(problem, mu)
+            lb, ub, exact = estimator._lower_bound(mu), estimator._upper_bound(mu), self.exact(problem, mu)
             assert lb <= exact * (1 + RTOL) and exact <= ub * (1 + RTOL)
-            rel, abs_ = estimator.gap(mu, rel=True, abs=True)
-            np.testing.assert_allclose(abs_, abs(ub - lb), rtol=1e-12, atol=1e-14)
-            np.testing.assert_allclose(rel, abs(ub - lb) / lb, rtol=1e-12, atol=1e-14)
-            assert estimator.gap(mu) == rel
-            assert estimator.gap(mu, rel=False, abs=True) == abs_
+            assert estimator.bounds(mu, lower=True, upper=True) == (lb, ub)
+            assert estimator.bounds(mu, lower=True) == lb and estimator.bounds(mu, upper=True) == ub
+            abs_err, rel_err = estimator.error_bounds(mu, abs=True, rel=True)
+            np.testing.assert_allclose([abs_err, rel_err], [ub - lb, (ub - lb) / lb], rtol=1e-12, atol=1e-14)
+            assert estimator.indicator(mu) == rel_err
 
     def test_exact_at_sampled_parameters(self, estimator, problem):
         for mu in TRAIN[::6]:
@@ -126,18 +116,32 @@ class EstimatorContract:
     def test_improves_with_updates(self, operator):
         estimator = self.make(operator)
         estimator.enrich(TRAIN[0])
-        before = max(estimator.gap(mu) for mu in TEST)
+        before = max(estimator.indicator(mu) for mu in TEST)
         for mu in TRAIN[1::3]:
             estimator.enrich(mu)
-        assert max(estimator.gap(mu) for mu in TEST) <= before * (1 + 1e-10)
+        assert max(estimator.indicator(mu) for mu in TEST) <= before * (1 + 1e-10)
 
 
 class OfflineEstimatorContract(EstimatorContract):
     """Estimators that require offline samples before evaluation."""
 
+    def test_counts_updates(self, operator):
+        estimator = self.make(operator)
+        assert estimator.num_samples == 0
+        estimator.enrich(TRAIN[0])
+        estimator.enrich(TRAIN[1])
+        assert estimator.num_samples == 2
+
+    def test_skips_known_parameters(self, operator):
+        """A parameter already used is skipped, also with other parameters in between and for numpy arrays with the same entries."""
+        estimator = self.make(operator)
+        for mu in [TRAIN[0], TRAIN[1], TRAIN[0], TRAIN[0].copy()]:
+            estimator.enrich(mu)
+        assert estimator.num_samples == 2
+
     def test_requires_update(self, operator):
         with pytest.raises(RuntimeError):
-            self.make(operator).lower_bound(TEST[0])
+            self.make(operator)._lower_bound(TEST[0])
 
     def test_rejects_parametric_inner_products(self, problem):
         U = problem.U
@@ -155,13 +159,15 @@ class TestExactStability(EstimatorContract):
         return ExactStability(operator)
 
     def test_zero_error(self, estimator):
-        assert estimator.gap(TEST[0]) == 0.0
-        assert estimator.gap(TEST[0], abs=True) == (0.0, 0.0)
+        exact = estimator(TEST[0])
+        assert estimator.indicator(TEST[0]) == 0.0
+        assert estimator.bounds(TEST[0], lower=True, upper=True) == (exact, exact)
+        assert estimator.error_bounds(TEST[0], abs=True, rel=True) == (0.0, 0.0)
 
 
-def test_parameters_compared_by_value(operator):
+def test_parameters_compared_by_value():
     """Samples are recognized by their values; arrays are stored as copies, so changing them in place gives a new sample."""
-    estimator = ExactStability(operator)
+    estimator = _Enrichable()
     estimator.enrich([0.5, 1.0])
     estimator.enrich([0.5, 1.0])
     assert estimator.num_samples == 1
@@ -193,15 +199,15 @@ class TestThetaStability(RequiresCoerciveGalerkin, OfflineEstimatorContract):
         estimator = self.make(op)
         estimator.enrich(TRAIN[0])
         for mu in TEST:
-            np.testing.assert_allclose(estimator.lower_bound(mu), getattr(op, self.constant)(mu), rtol=1e-10)
-            np.testing.assert_allclose(estimator.upper_bound(mu), getattr(op, self.constant)(mu), rtol=1e-10)
+            np.testing.assert_allclose(estimator._lower_bound(mu), getattr(op, self.constant)(mu), rtol=1e-10)
+            np.testing.assert_allclose(estimator._upper_bound(mu), getattr(op, self.constant)(mu), rtol=1e-10)
 
     def test_rejects_sign_changing_coefficients(self):
         B = AffineLinear([lambda mu: mu], [np.eye(2)])
         estimator = self.make(ParametricGalerkinOperator(B, EuclideanInnerProduct(2), stability='direct', continuity='direct', coercive=True))
         estimator.enrich(1.0)
         with pytest.raises(ValueError):
-            estimator.lower_bound(-1.0)
+            estimator._lower_bound(-1.0)
 
 
     def test_rejects_non_coercive_galerkin(self):
@@ -215,7 +221,7 @@ class TestThetaStability(RequiresCoerciveGalerkin, OfflineEstimatorContract):
         for mu in TRAIN[::6]:
             estimator.enrich(mu)
         for mu in TEST:
-            assert estimator.lower_bound(mu) <= problem.stability(mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
+            assert estimator._lower_bound(mu) <= problem.stability(mu) * (1 + RTOL) <= estimator._upper_bound(mu) * (1 + 2 * RTOL)
 
 
 class TestThetaContinuity(TestThetaStability):
@@ -260,7 +266,7 @@ class TestSCMStability(OfflineEstimatorContract):
         for mu in TRAIN[::6]:
             estimator.enrich(mu)
         for mu in TEST:
-            assert estimator.lower_bound(mu) <= self.exact(problem, mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
+            assert estimator._lower_bound(mu) <= self.exact(problem, mu) * (1 + RTOL) <= estimator._upper_bound(mu) * (1 + 2 * RTOL)
 
     def test_without_sample_eigenvectors(self, operator, problem):
         """Without eigenvectors at the samples (custom constant without eigenvector), the bounds stay rigorous."""
@@ -270,7 +276,7 @@ class TestSCMStability(OfflineEstimatorContract):
             estimator.enrich(mu)
         assert estimator._W.shape[1] == 0
         for mu in TEST:
-            assert estimator.lower_bound(mu) <= self.exact(problem, mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
+            assert estimator._lower_bound(mu) <= self.exact(problem, mu) * (1 + RTOL) <= estimator._upper_bound(mu) * (1 + 2 * RTOL)
 
     def test_invalid_eigenvalue_method(self, operator):
         with pytest.raises(ValueError):
@@ -285,8 +291,8 @@ class TestSCMStability(OfflineEstimatorContract):
         reference._Y_UB = reference._Y_UB[-1:]  # only the sample
         improved = False
         for mu in TEST:
-            lb, ub, exact = estimator.lower_bound(mu), estimator.upper_bound(mu), self.exact(problem, mu)
-            lb_ref, ub_ref = reference.lower_bound(mu), reference.upper_bound(mu)
+            lb, ub, exact = estimator._lower_bound(mu), estimator._upper_bound(mu), self.exact(problem, mu)
+            lb_ref, ub_ref = reference._lower_bound(mu), reference._upper_bound(mu)
             assert lb <= exact * (1 + RTOL) and exact <= ub * (1 + RTOL)
             if self.constant == 'stability':
                 np.testing.assert_allclose(lb, lb_ref, rtol=1e-3)
@@ -336,7 +342,7 @@ class TestSCMStability(OfflineEstimatorContract):
             estimator.enrich(mu)
             np.testing.assert_allclose(estimator(mu), exact(mu), rtol=RTOL)
         for mu in TEST:
-            assert estimator.lower_bound(mu) <= exact(mu) * (1 + RTOL) <= estimator.upper_bound(mu) * (1 + 2 * RTOL)
+            assert estimator._lower_bound(mu) <= exact(mu) * (1 + RTOL) <= estimator._upper_bound(mu) * (1 + 2 * RTOL)
 
 
 @pytest.mark.slow
@@ -371,32 +377,32 @@ def test_scm_branch(estimator_class, coercive, symmetric, expected):
     assert not estimator_class(ParametricOperator(problem.B, problem.U, problem.U), TRAIN)._coercive_branch
 
 
-class TestGreedyConstantEstimator(RequiresCoerciveGalerkin):
+class TestGreedyEstimator(RequiresCoerciveGalerkin):
 
     @pytest.mark.parametrize("estimator_class", [MinThetaStability, MaxThetaContinuity])
     def test_reaches_tolerance(self, operator, estimator_class):
         estimator = estimator_class(operator)
         tol = 0.5
-        flag, err, idx = greedy_constant_estimator(estimator, TRAIN, N=len(TRAIN), tol=tol)
+        flag, err, idx = greedy_estimator(estimator, TRAIN, N=len(TRAIN), tol=tol)
         assert flag == 0
         assert err[-1] <= tol
-        assert max(estimator.gap(mu) for mu in TRAIN) <= tol
+        assert max(estimator.indicator(mu) for mu in TRAIN) <= tol
         assert len(set(idx)) == len(idx) == estimator.num_samples
 
     def test_maximum_number_of_updates(self, operator):
         estimator = MinThetaStability(operator)
-        flag, err, idx = greedy_constant_estimator(estimator, TRAIN, N=2, tol=0.0)
+        flag, err, idx = greedy_estimator(estimator, TRAIN, N=2, tol=0.0)
         assert flag == 1
         assert estimator.num_samples == 2 and len(idx) == 2
         assert np.isnan(err[-1])
 
     def test_training_set_exhausted(self, operator):
         estimator = MinThetaStability(operator)
-        flag, _, idx = greedy_constant_estimator(estimator, TRAIN[:3], N=10, tol=-1.0)
+        flag, _, idx = greedy_estimator(estimator, TRAIN[:3], N=10, tol=-1.0)
         assert flag == 2
         assert sorted(idx) == [0, 1, 2]
 
     def test_callback(self, operator):
         calls = []
-        greedy_constant_estimator(MinThetaStability(operator), TRAIN, N=3, tol=0.0, callback=lambda est, mu: calls.append(mu))
+        greedy_estimator(MinThetaStability(operator), TRAIN, N=3, tol=0.0, callback=lambda est, mu: calls.append(mu))
         assert len(calls) == 3

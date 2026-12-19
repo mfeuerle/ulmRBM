@@ -20,7 +20,9 @@ from ulmRBM.core import Mu, NO_MU, _warn_if_not_dense
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 from ulmRBM.solver import DirectSolver, _eigenvalues
 
-from ._interface import StabilityEstimator, ContinuityEstimator, TwoSidedConstantEstimator
+from .._enrichable import _Enrichable
+from .._mixins import _TwoSided, _OperatorBased
+from ._interface import StabilityEstimator, ContinuityEstimator
 
 
 def _euclidean_distance(mu: Mu, mus: list[Mu]) -> np.ndarray:
@@ -120,7 +122,7 @@ def _solve_lp(c: np.ndarray, A_ub: np.ndarray, b_ub: np.ndarray, bounds: np.ndar
     return res.fun
 
 
-class _SCMBase(TwoSidedConstantEstimator[Mu]):
+class _SCMBase(_TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
     r"""Base class for SCM-based estimators for stability and continuity constants.
     
     See 
@@ -183,26 +185,26 @@ class _SCMBase(TwoSidedConstantEstimator[Mu]):
     def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray | None]:
         raise NotImplementedError("This method should be implemented in the subclass.")
     
+    def _raw_lower_bound(self, mu: Mu) -> float:
+        raise NotImplementedError("This method should be implemented in the subclass.")
+    
+    def _raw_upper_bound(self, mu: Mu) -> float:
+        raise NotImplementedError("This method should be implemented in the subclass.")
+    
     def _lower_bound(self, mu: Mu) -> float:
-        raise NotImplementedError("This method should be implemented in the subclass.")
-    
-    def _upper_bound(self, mu: Mu) -> float:
-        raise NotImplementedError("This method should be implemented in the subclass.")
-    
-    def lower_bound(self, mu: Mu) -> float:
         if not self.num_samples > 0:
             raise RuntimeError("No precomputed constants available. Call 'enrich' at least once.")
         
-        val = abs(self._lower_bound(mu))
+        val = abs(self._raw_lower_bound(mu))
         if not self._coercive_branch: 
             val = np.sqrt(val)
         return val
     
-    def upper_bound(self, mu: Mu) -> float:
+    def _upper_bound(self, mu: Mu) -> float:
         if not self.num_samples > 0:
             raise RuntimeError("No precomputed constants available. Call 'enrich' at least once.")
         
-        val = abs(self._upper_bound(mu))
+        val = abs(self._raw_upper_bound(mu))
         if not self._coercive_branch: 
             val = np.sqrt(val)
         return val
@@ -382,7 +384,7 @@ class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
     def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray | None]:
         return self.B.stability(mu, eigenvector=True, v0=v0)
     
-    def _lower_bound(self, mu: Mu) -> float:
+    def _raw_lower_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
         e = _nearest_neighbors(mu, self._C,   self._Me, self._dist)
         p = _nearest_neighbors(mu, self._mus, self._Mp, self._dist)
@@ -393,7 +395,7 @@ class SCMStability(_SCMBase[Mu], StabilityEstimator[Mu]):
         val = _solve_lp(theta, -A, -b, self._box)
         return 0.0 if val is None else val
     
-    def _upper_bound(self, mu: Mu) -> float:
+    def _raw_upper_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
         return np.min(self._Y_UB @ theta, initial=np.inf)
     
@@ -415,11 +417,11 @@ class SCMContinuity(_SCMBase[Mu], ContinuityEstimator[Mu]):
     def _get_exact_constant(self, mu: Mu, v0: np.ndarray | None) -> tuple[float, np.ndarray | None]:
         return self.B.continuity(mu, eigenvector=True, v0=v0)
     
-    def _lower_bound(self, mu: Mu) -> float:
+    def _raw_lower_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
         return np.max(self._Y_UB @ theta, initial=0.0)
     
-    def _upper_bound(self, mu: Mu) -> float:
+    def _raw_upper_bound(self, mu: Mu) -> float:
         theta = self._eval_theta(mu)
         e = _nearest_neighbors(mu, self._C,   self._Me, self._dist)
         if self._sigmas_LB.max() != 0.0:

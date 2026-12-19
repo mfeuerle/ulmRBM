@@ -19,10 +19,10 @@ from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
 
 from .._following import BasisKey, _FollowableBasisProvider, _BasisFollower
 from .._utils import _quotient, OnlineEfficiencyWarning
-from ..estimators import ErrorEstimator, TwoSidedErrorEstimator
+from ..estimators._mixins import _TwoSided, _ROMBased
 
 
-def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., float], args: tuple,
+def _bounds(estimator: _ROMBased | None, name: str, norm: Callable[..., float], args: tuple,
             aub: bool, rub: bool, alb: bool, rlb: bool) -> float | np.ndarray | dict:
     r"""
     The requested bounds of an estimator, each computed only once and only if needed.
@@ -38,7 +38,7 @@ def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., flo
     norm
         Function evaluating :math:`\|w_N(\mu)\|` as ``norm(*args)``.
     args
-        Arguments of ``estimator.upper_bound(*args)``, i.e. the parameter value and the reduced solution(s).
+        Arguments of ``estimator(*args)``, i.e. the parameter value and the reduced solution(s).
     aub, rub, alb, rlb
         Request the absolute upper, relative upper, absolute lower and relative lower bound.
     
@@ -50,10 +50,10 @@ def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., flo
         raise ValueError(f"No {name} estimator was given to the reduced-order model.")
     if not (aub or rub or alb or rlb):
         raise ValueError("At least one of 'aub', 'rub', 'alb' or 'rlb' must be True.")
-    if (alb or rlb) and not isinstance(estimator, TwoSidedErrorEstimator):
+    if (alb or rlb) and not isinstance(estimator, _TwoSided):
         raise ValueError(f"{estimator.__class__.__name__} provides no lower bound.")
-    if aub or rub or rlb: delta = estimator.upper_bound(*args)
-    if alb or rlb: delta_lower = estimator.lower_bound(*args)
+    if aub or rub or rlb: delta = estimator(*args)
+    if alb or rlb: delta_lower = estimator.bounds(*args, lower=True)
     if rub or rlb: w = norm(*args)
     bounds = {}
     if aub: bounds['aub'] = delta
@@ -63,9 +63,9 @@ def _bounds(estimator: ErrorEstimator | None, name: str, norm: Callable[..., flo
     return next(iter(bounds.values())) if len(bounds) == 1 else bounds
 
 
-def _connect_estimator(model: _ResidualProvider[Mu], estimator: ErrorEstimator[Mu] | None, name: str, kind: type) -> ErrorEstimator[Mu] | None:
+def _connect_estimator(model: _ResidualProvider[Mu], estimator: _ROMBased[Mu] | None, name: str, kind: type) -> _ROMBased[Mu] | None:
     r"""
-    Connect an estimator to a model, see `ErrorEstimator.rom`.
+    Connect an estimator to a model, see ``estimator.rom``.
     
     Parameters
     ----------

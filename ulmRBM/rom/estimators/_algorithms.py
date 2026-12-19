@@ -1,11 +1,11 @@
 """
-Algorithms for building constant estimators.
+Algorithms for training estimators.
 """
 
 from __future__ import annotations
 
 __all__ = [
-    'greedy_constant_estimator',
+    'greedy_estimator',
 ]
 
 from collections.abc import Callable
@@ -15,57 +15,54 @@ import numpy as np
 
 from ulmRBM.core import Mu
 
-from ._interface import TwoSidedConstantEstimator, StabilityEstimator
+from ._enrichable import _Enrichable
+from ._mixins import _Assessable, _TwoSided
 
-def _get_max_error(estimator: TwoSidedConstantEstimator[Mu], mu_train: np.ndarray) -> tuple[float, float, int]:
+def _get_max_indicator(estimator: _Assessable, mu_train: np.ndarray) -> tuple[float, int]:
     r"""
-    Largest relative gap of ``estimator`` over ``mu_train``, see `TwoSidedConstantEstimator.gap`.
+    Largest indicator of ``estimator`` over ``mu_train``, see `_Assessable.indicator`.
     
     Parameters
     ----------
     estimator
-        The constant estimator.
+        The estimator.
     mu_train
         Training set of parameter values.
     
     Returns
     -------
-    The largest relative gap and the index of its parameter in ``mu_train``. Among infinite relative gaps, the one with the largest absolute gap.
+    The largest indicator and the index of its parameter in ``mu_train``. Among infinite indicators of a two-sided estimator, the one with the largest absolute error bound.
     """
-    err = np.array([estimator.gap(mu, rel=True, abs=True) for mu in mu_train])
-    rel_err = err[:,0]
-    abs_err = err[:,1]
-    
-    idx = np.argmax(rel_err)
-    rel_max = rel_err[idx]
-    
-    if np.isinf(rel_max):
-        inf_mask = np.argwhere(np.isinf(rel_err)).flatten()
-        idx = inf_mask[np.argmax(abs_err[inf_mask])]
-    return rel_max, idx
+    err = np.array([estimator.indicator(mu) for mu in mu_train])
+    idx = int(np.argmax(err))
+    if np.isinf(err[idx]) and isinstance(estimator, _TwoSided):
+        inf_idx = np.flatnonzero(np.isinf(err))
+        abs_err = [estimator.error_bounds(mu_train[i], abs=True) for i in inf_idx]
+        idx = int(inf_idx[np.argmax(abs_err)])
+    return err[idx], idx
 
 
-def greedy_constant_estimator(
-    estimator: TwoSidedConstantEstimator[Mu],
+def greedy_estimator(
+    estimator: _Assessable | _Enrichable[Mu],
     mu_train: list[Mu],
     N: int = 100,
     tol: float = 1e-1,
-    callback: Callable[[TwoSidedConstantEstimator[Mu], Mu], None] | None = None
+    callback: Callable[[_Enrichable[Mu], Mu], None] | None = None
 ) -> tuple[int, np.ndarray, np.ndarray]:
-    r"""Greedy algorithm to construct a constant estimator.
+    r"""Greedy algorithm to train an estimator.
     
-    Iteratively enriches the estimator using the parameter in ``mu_train`` with the largest relative error.
+    Iteratively enriches the estimator using the parameter in ``mu_train`` with the largest indicator, see `_Assessable.indicator`.
     
     Parameters
     ----------
     estimator
-        The constant estimator to enrich.
+        The estimator to enrich, it must provide an indicator and be enrichable, otherwise a ``TypeError`` is raised.
     mu_train
         Training set of parameter values.
     N
         Maximum number of iterations / samples added to the estimator (not maximum total number of samples, which is ``estimator.num_samples + N``).
     tol
-        Tolerance of the largest relative gap for the stopping criterion.
+        Tolerance of the largest indicator for the stopping criterion.
     callback
         Optional, callback called after each enrichment with signature ``(estimator, mu)``, where ``mu`` is the parameter value of the last enrichment.
             
@@ -74,9 +71,12 @@ def greedy_constant_estimator(
     Tuple ``(flag, err, idx)`` with
     
     - ``flag``: 0 if the tolerance is reached, 1 if ``N`` is reached, 2 if the training set is exhausted,
-    - ``err``: array, ``err[i]`` is the largest relative gap over the training set at iteration ``i``. The last entry might be ``np.nan``, if the error of the last iteration was not computed (e.g. if ``N`` is reached),
+    - ``err``: array, ``err[i]`` is the largest indicator over the training set at iteration ``i``. The last entry might be ``np.nan``, if the error of the last iteration was not computed (e.g. if ``N`` is reached),
     - ``idx``: array of the selected parameter indices, i.e. ``mu_train[idx]`` gives the selected parameter values.
     """
+    
+    if not (isinstance(estimator, _Assessable) and isinstance(estimator, _Enrichable)):
+        raise TypeError(f"{estimator.__class__.__name__} cannot be trained: it needs an indicator and an enrich method.")
     
     print(f"Starting greedy for {estimator.__class__.__name__} estimator")
     start_time = time.time()
@@ -112,7 +112,7 @@ def greedy_constant_estimator(
             flag = 2
             break
     
-        err, idx = _get_max_error(estimator, mu_train)
+        err, idx = _get_max_indicator(estimator, mu_train)
         err_decay.append(err)
         mu_idx = original_idx[idx]
         

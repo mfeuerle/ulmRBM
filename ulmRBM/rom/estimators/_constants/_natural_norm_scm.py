@@ -20,11 +20,13 @@ from ulmRBM.core import Mu, Matrix, NO_MU, _copy_mu, _same_mu, _ensure_dense, _w
 from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
 from ulmRBM.solver import _eigenvalues
 
-from ._interface import StabilityEstimator, TwoSidedConstantEstimator
+from .._enrichable import _Enrichable
+from .._mixins import _LowerBound, _TwoSided, _OperatorBased
+from ._interface import StabilityEstimator
 from ._scm import _solve_lp, _start_vector, _euclidean_distance, _nearest_neighbors
 
 
-class _Anchor(TwoSidedConstantEstimator[Mu]):
+class _Anchor(_LowerBound[Mu], _TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
     r"""
     SCM bounds of the natural-norm stability factor at an anchor :math:`\bar\mu`,
 
@@ -132,17 +134,14 @@ class _Anchor(TwoSidedConstantEstimator[Mu]):
                 self._new_vectors.append(w)
         return self._beta
 
-    def __call__(self, mu: Mu) -> float:
-        return self.lower_bound(mu)
-
-    def lower_bound(self, mu: Mu) -> float:
+    def _lower_bound(self, mu: Mu) -> float:
         theta = self._theta(mu)
         val = _solve_lp(theta, -self._thetas, -self._taus, self._box, self._theta_bar.reshape(1, -1), np.ones(1))
         if val is None:
             val = np.sum(np.minimum(theta * self._box[:, 0], theta * self._box[:, 1]))
         return val
 
-    def upper_bound(self, mu: Mu) -> float:
+    def _upper_bound(self, mu: Mu) -> float:
         return np.min(self._Y @ self._theta(mu), initial=np.inf)
 
     def _enrich(self, mu: Mu):
@@ -542,13 +541,13 @@ class _NaturalNormSCMEstimator(Generic[Mu]):
         for i, k in enumerate(order):
             if i >= core._M and len(positive) >= core._Mmin:
                 break
-            tau = anchors[k].lower_bound(mu)
+            tau = anchors[k](mu)
             if tau > 0:
                 positive.append((k, tau))
         return positive
 
 
-class NaturalNormSCMStability(_NaturalNormSCMEstimator[Mu], StabilityEstimator[Mu], TwoSidedConstantEstimator[Mu]):
+class NaturalNormSCMStability(_NaturalNormSCMEstimator[Mu], StabilityEstimator[Mu], _TwoSided):
     r"""
     Natural-norm SCM bounds of the inf-sup constant :math:`\beta(\mu)`,
     
@@ -581,7 +580,7 @@ class NaturalNormSCMStability(_NaturalNormSCMEstimator[Mu], StabilityEstimator[M
     def _add_vectors(self, W: np.ndarray):
         self._norms_U = np.append(self._norms_U, [self.B.U.norm(NO_MU, w)**2 for w in W.T])
     
-    def lower_bound(self, mu: Mu) -> float:
+    def _lower_bound(self, mu: Mu) -> float:
         self.assemble()
         positive = self._positive_anchors(mu)
         if not positive:
@@ -590,7 +589,7 @@ class NaturalNormSCMStability(_NaturalNormSCMEstimator[Mu], StabilityEstimator[M
             return 0.0
         return max(self.core.anchors[k].beta * tau for k, tau in positive)
     
-    def upper_bound(self, mu: Mu) -> float:
+    def _upper_bound(self, mu: Mu) -> float:
         self.assemble()
         if len(self._norms_U) == 0:
             warn("No vectors w for the upper bound of the stability constant, it is infinite. Possible reasons: no "

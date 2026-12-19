@@ -113,8 +113,8 @@ class TestGreedy:
 
     def test_infinite_error_bound_is_selected(self, problem):
         class VanishingStability(ExactStability):
-            def lower_bound(self, mu):
-                return 0.0 if np.allclose(mu, TRAIN[5]) else super().lower_bound(mu)
+            def _lower_bound(self, mu):
+                return 0.0 if np.allclose(mu, TRAIN[5]) else super()._lower_bound(mu)
 
         rom = make_rom(problem, stability_class=VanishingStability)
         _, _, idx = greedy_rbm(rom, TRAIN, N=2, tol=0.0, display=False)
@@ -122,8 +122,8 @@ class TestGreedy:
 
     def test_all_infinite_error_bounds_can_be_selected(self, problem):
         class VanishingStability(ExactStability):
-            def lower_bound(self, mu):
-                return 0.0 if np.allclose(mu, TRAIN[4]) or np.allclose(mu, TRAIN[5]) else super().lower_bound(mu)
+            def _lower_bound(self, mu):
+                return 0.0 if np.allclose(mu, TRAIN[4]) or np.allclose(mu, TRAIN[5]) else super()._lower_bound(mu)
 
         selected = set()
         np.random.seed(0)

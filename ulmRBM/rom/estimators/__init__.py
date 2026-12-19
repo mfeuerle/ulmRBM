@@ -5,13 +5,28 @@ Error Estimators
 ----------------
 A-posteriori bounds of the error between a reduced-order model and its full-order model. An estimator is passed to the constructor of the model and linked to it, see `ROM`; the model provides the bounds by `ROM.error_bound` and `ROM.output_error_bound`.
 
+Common Interface
+~~~~~~~~~~~~~~~~
+All estimators, also the building blocks below, are evaluated by ``estimator(mu, ...)``; the arguments after :math:`\mu` are fixed by the family, e.g. the reduced solution of a `StateEstimator`. Each estimator has only the capabilities it needs:
+
+- ``bounds(mu, ..., lower=..., upper=...)`` and ``error_bounds(mu, ..., abs=..., rel=...)``: guaranteed lower and upper bound and the bounds of the estimation error, for estimators with both bounds,
+- ``indicator(mu)``: quality of the estimator, larger is worse,
+- ``enrich(mu)``: improve the estimator by an offline sample.
+
+`greedy_estimator` trains every estimator with ``indicator`` and ``enrich``. Estimators built from others, e.g. `ResidualOutputEstimator` from a `DualErrorEstimator`, take ``indicator`` and ``enrich`` from these.
+
+Algorithms
+~~~~~~~~~~~~~~~~
+.. autosummary::
+    :toctree: generated/
+    
+    greedy_estimator
+
 Interface
 ~~~~~~~~~
 .. autosummary::
     :toctree: generated/
     
-    ErrorEstimator
-    TwoSidedErrorEstimator
     StateEstimator
     OutputEstimator
     PrimalDualOutputEstimator
@@ -36,9 +51,9 @@ Bounds of the output error :math:`|s(\mu) - s_N(\mu)|`.
     ResidualOutputEstimator
     OrthogonalResidualOutputEstimator
     
-Rules of thumb:
+**Rules of thumb:**
 
-    The `OrthogonalResidualOutputEstimator` is always sharper than the `ResidualOutputEstimator`, but might be a little slower. If possible, a `PrimalDualOutputEstimator` is recommended for an sharp output bound. Note, however, that this requires a dual reduced basis, which is more expensive to compute and store.
+The `OrthogonalResidualOutputEstimator` is always sharper than the `ResidualOutputEstimator`, but might be a little slower. If possible, a `PrimalDualOutputEstimator` is recommended for an sharp output bound. Note, however, that this requires a dual reduced basis, which is more expensive to compute and store.
 
 Primal-Dual Output Estimators
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -73,8 +88,6 @@ Interface
 .. autosummary::
     :toctree: generated/
      
-    ConstantEstimator
-    TwoSidedConstantEstimator
     StabilityEstimator
     ContinuityEstimator
     DualErrorEstimator
@@ -89,7 +102,7 @@ Stability Estimators
     SCMStability
     NaturalNormSCMStability
 
-Rules of thumb:
+**Rules of thumb:**
 
 - `ExactStability`: not online-efficient (unless the constant is known analytically).
 - `MinThetaStability`: the cheapest bound, but only for coercive Galerkin operators with positive coefficients :math:`\theta_q(\mu)` and positive semi-definite affine terms.
@@ -105,7 +118,7 @@ Continuity Estimators
     MaxThetaContinuity
     SCMContinuity
 
-Rules of thumb: as for the stability estimators.
+**Rules of thumb:** as for the stability estimators.
 
 Dual Error Estimators
 ~~~~~~~~~~~~~~~~~~~~~
@@ -116,7 +129,7 @@ Dual Error Estimators
     StabilityDualError
     NaturalNormDualError
 
-Rules of thumb:
+**Rules of thumb:**
 
 - `ExactDualError`: the exact value, not online efficient.
 - `StabilityDualError`: online efficient.
@@ -132,17 +145,10 @@ Anchors and their offline samples of `NaturalNormSCMStability` and `NaturalNormD
     
     NaturalNormSCMCore
 
-Algorithms
-~~~~~~~~~~
-Setting up any `TwoSidedConstantEstimator`.
-
-.. autosummary::
-    :toctree: generated/
-    
-    greedy_constant_estimator
 """
 
 from ._interface import *
+from ._algorithms import *
 from ._residual import *
 from ._dual_errors import *
 from ._constants import *

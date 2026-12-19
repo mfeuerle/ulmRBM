@@ -7,7 +7,6 @@ from ._exact import *
 from ._scm import *
 from ._natural_norm_scm import *
 from ._min_theta import *
-from ._algorithms import *
 
 _submodules = [
 ]

@@ -79,8 +79,8 @@ def solve_rom(mu):
 #########################
 start_time = time.time()
 
-greedy_constant_estimator(LI_coercivity, mu_train, N=5)
-greedy_constant_estimator(LE_continuity, mu_train, N=5)
+greedy_estimator(LI_coercivity, mu_train, N=5)
+greedy_estimator(LE_continuity, mu_train, N=5)
 
 ec_0 = LE_continuity(mu_range[0])/LI_coercivity(mu_range[0])
 ec_1 = LE_continuity(mu_range[1])/LI_coercivity(mu_range[1])

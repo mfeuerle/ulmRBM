@@ -74,9 +74,6 @@ rom_BiV = ROM(fom_BiV, ResidualStateEstimator(ExactStability(fom_BiV), ExactCont
 
 mu_train = np.linspace(*mu_range, n_train)
 
-greedy_constant_estimator(stability_H10,  mu_train, N_max)
-greedy_constant_estimator(continuity_H10, mu_train, N_max)
-
 err_H10, mus_H10 = greedy_rbm(rom_H10, mu_train, N_max, 1e-99, strong)[1:]
 err_BiV, mus_BiV = greedy_rbm(rom_BiV, mu_train, N_max, 1e-99, False)[1:]     # strong and weak coincide
 

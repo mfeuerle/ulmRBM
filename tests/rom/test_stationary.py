@@ -153,7 +153,7 @@ class ROMContract:
         estimator = ResidualStateEstimator(ExactStability(fom))
         estimator.rom = rom
         for mu in mus:
-            np.testing.assert_allclose(estimator.upper_bound(mu, rom.solve(mu)), reference.error_bound(mu), rtol=1e-8)
+            np.testing.assert_allclose(estimator(mu, rom.solve(mu)), reference.error_bound(mu), rtol=1e-8)
 
     # --- solutions
 
@@ -346,7 +346,7 @@ class ROMContract:
         assert rom._residual is residual
 
     def test_bounds_computed_once(self, rom, mus):
-        upper, lower = count_calls(rom._state, 'upper_bound'), count_calls(rom._state, 'lower_bound')
+        upper, lower = count_calls(rom._state, '_upper_bound'), count_calls(rom._state, '_lower_bound')
         rom.error_bound(mus[0], aub=True, rub=True, alb=True, rlb=True)
         assert len(upper) == 1 and len(lower) == 1
 
@@ -361,7 +361,7 @@ class ROMContract:
 
     def test_continuity_only_for_lower_bounds(self, fom, problem, mus):
         continuity = ExactContinuity(fom)
-        calls = count_calls(continuity, 'upper_bound')
+        calls = count_calls(continuity, '_exact')
         rom = self.make_rom(fom, state=ResidualStateEstimator(ExactStability(fom), continuity))
         self.add_basis(rom, self.snapshots(problem), self.dual_snapshots(problem))
         rom.error_bound(mus[0], rub=True)

@@ -41,31 +41,34 @@ class TestResidualStateEstimator:
 
     def test_bounds(self, problem, rom):
         estimator = self.make(rom)
-        assert estimator.rom is rom and estimator.lower_bound_available
+        assert estimator.rom is rom
         for mu in TEST_MUS:
             u = rom.solve(mu)
             error = rom.fom.U.norm(mu, problem.solution(mu) - rom.reconstruct(mu, u))
-            ub, lb = estimator.upper_bound(mu, u), estimator.lower_bound(mu, u)
+            ub, lb = estimator(mu, u), estimator._lower_bound(mu, u)
             assert 0 < lb <= error * (1 + 1e-8) and error <= ub * (1 + 1e-8)
             r = problem.f_dense(mu) - problem.B_dense(mu) @ rom.reconstruct(mu, u)
             r = np.sqrt(r @ np.linalg.solve(problem.MV, r))
             np.testing.assert_allclose([lb, ub], [r / problem.continuity(mu), r / problem.stability(mu)], rtol=1e-6)
+            assert estimator.bounds(mu, u, lower=True, upper=True) == (lb, ub)
+            np.testing.assert_allclose(estimator.error_bounds(mu, u, rel=True), (ub - lb) / lb, rtol=1e-12)
+            assert estimator.indicator(mu) == 0.0  # exact constants
 
     def test_several_estimators(self, rom):
         """Several estimators can belong to the same model."""
         first, second = self.make(rom), self.make(rom, continuity=False)
         u = rom.solve(TEST_MUS[0])
         assert first.rom is second.rom is rom
-        assert first.upper_bound(TEST_MUS[0], u) == second.upper_bound(TEST_MUS[0], u)
+        assert first(TEST_MUS[0], u) == second(TEST_MUS[0], u)
 
     def test_vanishing_stability(self, rom):
         class VanishingStability(StabilityEstimator):
-            def lower_bound(self, mu):
+            def _lower_bound(self, mu):
                 return 0.0
         estimator = ResidualStateEstimator(VanishingStability(rom.fom), ExactContinuity(rom.fom))
         estimator.rom = rom
         u = rom.solve(TEST_MUS[0])
-        assert estimator.upper_bound(TEST_MUS[0], u) == np.inf
+        assert estimator(TEST_MUS[0], u) == np.inf
 
     def test_update(self, rom):
         """The update is passed on to the estimators of the constants."""
@@ -84,9 +87,8 @@ class TestResidualStateEstimator:
 
     def test_lower_bound_requires_continuity(self, rom):
         estimator = self.make(rom, continuity=False)
-        assert not estimator.lower_bound_available
         with pytest.raises(ValueError, match="lower bound"):
-            estimator.lower_bound(TEST_MUS[0], rom.solve(TEST_MUS[0]))
+            estimator._lower_bound(TEST_MUS[0], rom.solve(TEST_MUS[0]))
 
     def test_invalid_use(self, problem, rom):
         estimator = self.make(rom)
@@ -97,7 +99,7 @@ class TestResidualStateEstimator:
         with pytest.raises(ValueError, match="does not match"):
             ResidualStateEstimator(ExactStability(other.fom)).rom = rom
         with pytest.raises(ValueError, match="belongs to no"):
-            ResidualStateEstimator(ExactStability(rom.fom)).upper_bound(TEST_MUS[0], np.ones(3))
+            ResidualStateEstimator(ExactStability(rom.fom))(TEST_MUS[0], np.ones(3))
 
 
 class TestResidualOutputEstimator:
@@ -138,7 +140,7 @@ class TestResidualOutputEstimator:
         for mu in TEST_MUS:
             u = rom.solve(mu)
             error = abs(problem.output(mu) - rom.output(mu, u))
-            assert error <= estimator.upper_bound(mu, u) * (1 + 1e-8)
+            assert error <= estimator(mu, u) * (1 + 1e-8)
 
     @pytest.mark.parametrize("kind", ['stability', 'exact'])
     def test_basis(self, problem, rom, kind, rng):
@@ -181,8 +183,7 @@ class TestResidualOutputEstimator:
             dual_error(TEST_MUS[0], np.ones(3))   # W is empty
         with pytest.raises(ValueError, match="Invalid value"):
             dual_error(TEST_MUS[0], 'max')
-        with pytest.raises(TypeError):
-            dual_error(TEST_MUS[0])   # v is mandatory
+        assert dual_error(TEST_MUS[0]) == dual_error(TEST_MUS[0], 0)   # v = 0 by default
         other = self.make_fom(problem)
         with pytest.raises(ValueError, match="does not match"):
             ResidualOutputEstimator(ExactDualError(other)).rom = rom
@@ -254,9 +255,9 @@ class TestOrthogonalResidualOutputEstimator:
         for mu in TEST_MUS:
             u = rom.solve(mu)
             error = abs(problem.output(mu) - rom.output(mu, u))
-            ub = estimator.upper_bound(mu, u)
+            ub = estimator(mu, u)
             assert error <= ub * (1 + 1e-8)
-            assert ub <= residual.upper_bound(mu, u) * (1 + 1e-8)
+            assert ub <= residual(mu, u) * (1 + 1e-8)
             if kind == 'exact':
                 np.testing.assert_allclose(ub, self.exact_bound(problem, rom, mu, u), rtol=1e-6)
 
@@ -268,7 +269,7 @@ class TestOrthogonalResidualOutputEstimator:
         rom.orthonormalize()
         for mu in TEST_MUS:
             u = rom.solve(mu)
-            np.testing.assert_allclose(estimator.upper_bound(mu, u), self.exact_bound(problem, rom, mu, u), rtol=1e-6)
+            np.testing.assert_allclose(estimator(mu, u), self.exact_bound(problem, rom, mu, u), rtol=1e-6)
 
     @pytest.mark.parametrize("kind", ['stability', 'exact'])
     def test_several_outputs(self, problem, kind):
@@ -281,9 +282,9 @@ class TestOrthogonalResidualOutputEstimator:
             self.make_rom(problem, fom, output=estimators[-1])
         for mu in TEST_MUS:
             u = estimators[0].rom.solve(mu)
-            value = estimators[2].upper_bound(mu, u)
+            value = estimators[2](mu, u)
             assert value.shape == (2,)
-            np.testing.assert_allclose(value, [estimators[0].upper_bound(mu, u), estimators[1].upper_bound(mu, u)], rtol=1e-8)
+            np.testing.assert_allclose(value, [estimators[0](mu, u), estimators[1](mu, u)], rtol=1e-8)
 
     def test_other_fom(self, problem, rom):
         with pytest.raises(ValueError, match="does not match"):
@@ -324,7 +325,7 @@ class TestPrimalDualResidualOutputEstimator:
             r = problem.f_dense(mu) - problem.B_dense(mu) @ rom.reconstruct(mu, u)
             r_dual = problem.l_dense(mu) + problem.B_dense(mu).T @ rom.dual.reconstruct(mu, z)
             expected = np.sqrt(r @ np.linalg.solve(problem.MV, r)) * np.sqrt(r_dual @ np.linalg.solve(problem.MU, r_dual)) / problem.stability(mu)
-            np.testing.assert_allclose(estimator.upper_bound(mu, u, z), expected, rtol=1e-6)
+            np.testing.assert_allclose(estimator(mu, u, z), expected, rtol=1e-6)
 
     def test_follows_dual_basis(self, problem, rom):
         """After linking, the dual error estimator follows later changes of the dual trial basis."""
@@ -349,7 +350,7 @@ class TestPrimalDualResidualOutputEstimator:
         for mu in TEST_MUS:
             u, z = rom.solve(mu), rom.dual.solve(mu)
             error = abs(problem.output(mu) - rom.output(mu, u, z))
-            assert error <= estimator.upper_bound(mu, u, z) * (1 + 1e-8)
+            assert error <= estimator(mu, u, z) * (1 + 1e-8)
             if kind == 'exact':
                 e = problem.dual_solution(mu) - rom.dual.U_basis @ z
                 np.testing.assert_allclose(dual_error(mu, -z), np.sqrt(e @ problem.MV @ e), rtol=1e-6)
