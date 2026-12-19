@@ -64,7 +64,7 @@ def greedy_rbm(
     ortho
         If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product.
     enrich_state
-        Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
+        Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_estimator`, or should be enhanced further.
     enrich_output
         Whether to enrich the output estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. Estimators of constants shared with the state estimator are enriched only once.
     display
@@ -341,7 +341,7 @@ def pod_greedy_rbm(
     ortho
         If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `StationaryTimeSteppingGalerkinROM.orthonormalize`, to orthonormalize the basis with respect to that product.
     enrich_state
-        Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `StationaryTimeSteppingGalerkinROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
+        Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `StationaryTimeSteppingGalerkinROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_estimator`, or should be enhanced further.
     W
         Optional, inner product used for the POD. If None, uses ``rom.fom.W`` if it is parameter-independent, otherwise the Euclidean inner product.
     display
@@ -530,7 +530,7 @@ def primaldual_greedy_rbm(
     ortho
         If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product.
     enrich_state
-        Whether to enrich the state estimators of the primal and dual model in each iteration with their selected parameters, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_constant_estimator`, or should be enhanced further.
+        Whether to enrich the state estimators of the primal and dual model in each iteration with their selected parameters, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_estimator`, or should be enhanced further.
     enrich_output
         Whether to enrich the output estimator in each iteration with the parameter selected for the primal model, see `ROM.enrich_estimators`. Estimators of constants shared with the state estimators are enriched only once.
     mu_select_mode

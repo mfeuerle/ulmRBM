@@ -71,8 +71,8 @@ else:
 # ROM: BUILD
 #########################
 start_time = time.time()
-greedy_constant_estimator(coercivity, mu_train)
-greedy_constant_estimator(continuity, mu_train)
+greedy_estimator(coercivity, mu_train)
+greedy_estimator(continuity, mu_train)
 time_constants = time.time() - start_time
 
 start_time = time.time()

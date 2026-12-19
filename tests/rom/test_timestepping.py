@@ -316,7 +316,7 @@ class TestResidualTimeSteppingStateEstimator:
             delta = [np.sqrt(e0 @ M @ e0)]
             for r_k in r:
                 delta.append((fom.LE.continuity(mu) * delta[-1] + r_k) / fom.LI.stability(mu))
-            bound = rom._state.upper_bound(mu, rom.solve(mu))
+            bound = rom._state(mu, rom.solve(mu))
             assert bound.shape == (rom.K + 1,)
             np.testing.assert_allclose(bound, delta, rtol=1e-6)
             np.testing.assert_allclose(rom.error_bound(mu), bound, rtol=1e-12)
@@ -334,7 +334,7 @@ class TestResidualTimeSteppingStateEstimator:
 
     def test_vanishing_stability(self, fom, rom):
         class VanishingStability(StabilityEstimator):
-            def lower_bound(self, mu):
+            def _lower_bound(self, mu):
                 return 0.0
         vanishing = make_rom(fom, state=TimeSteppingResidualStateEstimator(VanishingStability(fom.LI), ExactContinuity(fom.LE)))
         vanishing.add_basis(rom.W_basis)

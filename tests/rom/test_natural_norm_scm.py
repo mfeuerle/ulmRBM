@@ -81,8 +81,8 @@ def test_bounds_enclose_tau(problem, box, eigenvalues, tau):
     train(anchor, problem)
     for mu in TEST:
         exact = problem.tau(mu)
-        assert anchor.lower_bound(mu) <= exact + RTOL and exact <= anchor.upper_bound(mu) + RTOL
-        assert anchor(mu) == anchor.lower_bound(mu)
+        assert anchor._lower_bound(mu) <= exact + RTOL and exact <= anchor._upper_bound(mu) + RTOL
+        assert anchor(mu) == anchor._lower_bound(mu)
 
 
 @pytest.mark.parametrize("box", ['exact', 'bound'])
@@ -90,9 +90,9 @@ def test_exact_at_samples(problem, box):
     """At the anchor both bounds are 1, at the samples :math:`\\tau` itself."""
     anchor = make(problem, box)
     train(anchor, problem)
-    np.testing.assert_allclose([anchor.lower_bound(MU_BAR), anchor.upper_bound(MU_BAR)], 1.0, rtol=RTOL)
+    np.testing.assert_allclose([anchor._lower_bound(MU_BAR), anchor._upper_bound(MU_BAR)], 1.0, rtol=RTOL)
     for mu in TRAIN[::4]:
-        np.testing.assert_allclose([anchor.lower_bound(mu), anchor.upper_bound(mu)], problem.tau(mu), rtol=RTOL, atol=RTOL)
+        np.testing.assert_allclose([anchor._lower_bound(mu), anchor._upper_bound(mu)], problem.tau(mu), rtol=RTOL, atol=RTOL)
 
 
 def test_box_contains_y(problem):
@@ -128,7 +128,7 @@ def test_vectors_reach_upper_bound(problem):
     other_mu = np.array([2.0, 0.5])
     other = make(problem, 'exact', 'estimate', anchor=other_mu, grams=problem.grams(W))
     for mu in TEST:
-        assert problem.tau(mu, other_mu) <= other.upper_bound(mu) + RTOL < np.inf
+        assert problem.tau(mu, other_mu) <= other._upper_bound(mu) + RTOL < np.inf
 
 
 def test_warm_start(problem, monkeypatch):
@@ -196,7 +196,7 @@ def test_core_anchors_share_pool(problem, box):
         assert len(anchor._Y) == core.W.shape[1]
         for mu in TEST:
             exact = problem.tau(mu, mu_bar)
-            assert anchor.lower_bound(mu) <= exact + RTOL and exact <= anchor.upper_bound(mu) + RTOL
+            assert anchor._lower_bound(mu) <= exact + RTOL and exact <= anchor._upper_bound(mu) + RTOL
 
 
 def test_core_gammas(problem):
@@ -243,20 +243,20 @@ def test_stability_bounds_enclose_beta(problem, box):
     stability = make_stability(problem, box=box)
     for mu in TEST:
         exact = beta(problem, mu)
-        assert 0 < stability.lower_bound(mu) <= exact * (1 + RTOL) and exact <= stability.upper_bound(mu) * (1 + RTOL)
-        assert stability(mu) == stability.lower_bound(mu)
+        assert 0 < stability._lower_bound(mu) <= exact * (1 + RTOL) and exact <= stability._upper_bound(mu) * (1 + RTOL)
+        assert stability(mu) == stability._lower_bound(mu)
     for mu_bar in (MU_BAR, np.array([2.0, 0.5])):
-        np.testing.assert_allclose(stability.lower_bound(mu_bar), beta(problem, mu_bar), rtol=RTOL)
+        np.testing.assert_allclose(stability._lower_bound(mu_bar), beta(problem, mu_bar), rtol=RTOL)
 
 
 def test_stability_follows_core(problem):
     """Vectors and anchors added to the core after the construction are used, each vector is processed once."""
     stability = make_stability(problem, anchors=(MU_BAR,))
     mu = np.array([2.0, 0.5])
-    before = stability.lower_bound(mu), stability.upper_bound(mu)
+    before = stability._lower_bound(mu), stability._upper_bound(mu)
     stability.core.add_anchor(mu)
-    np.testing.assert_allclose([stability.lower_bound(mu), stability.upper_bound(mu)], beta(problem, mu), rtol=RTOL)
-    assert before[0] <= stability.lower_bound(mu) and stability.upper_bound(mu) <= before[1]
+    np.testing.assert_allclose([stability._lower_bound(mu), stability._upper_bound(mu)], beta(problem, mu), rtol=RTOL)
+    assert before[0] <= stability._lower_bound(mu) and stability._upper_bound(mu) <= before[1]
     assert len(stability._norms_U) == stability.core.W.shape[1]
 
 
@@ -265,7 +265,7 @@ def test_stability_anchor_search(problem, monkeypatch):
     anchors = [np.array([0.5 + 0.25 * i, 1.0]) for i in range(6)]
     stability = make_stability(problem, anchors=anchors, M=2, Mmin=2, Mmax=4)
     taus = {}
-    monkeypatch.setattr(_Anchor, 'lower_bound', lambda self, mu: taus[tuple(self.anchor)])
+    monkeypatch.setattr(_Anchor, '_lower_bound', lambda self, mu: taus[tuple(self.anchor)])
     mu = anchors[0]
     order = [tuple(a) for a in anchors]  # sorted by distance to mu
     for values, expected in [((1, 1, 1, 1, 1, 1), 2), ((-1, 1, 1, 1, 1, 1), 2), ((-1, -1, 1, 1, 1, 1), 2), ((-1, -1, -1, 1, 1, 1), 1), ((-1,) * 6, 0)]:
@@ -401,7 +401,35 @@ def test_dual_error_shared_core(problem):
     """A core shared with the stability estimator gives the same bounds as a separate one."""
     fom, _ = make_fom(problem)
     shared = make_onn(fom)
-    NaturalNormSCMStability(shared.core).lower_bound(TEST[0])  # also adds the vectors of beta to the pool
+    NaturalNormSCMStability(shared.core)._lower_bound(TEST[0])  # also adds the vectors of beta to the pool
     separate = make_onn(fom)
     for mu in TEST[::3]:
         np.testing.assert_allclose(shared(mu, 0), separate(mu, 0), rtol=1e-8)
+
+
+def test_dual_error_lower_bound(problem, basis):
+    """The test-vector lower bound encloses the dual norm with the upper bound, for v = 0 and coefficients, also after a rotation of the basis."""
+    fom, base = make_fom(problem)
+    onn = make_onn(fom)
+    provider = follow(onn, basis[:, :2])
+    provider._append_basis(BasisKey.TRIAL, basis[:, 2:])
+    Q = np.linalg.qr(np.random.default_rng(3).standard_normal((3, 3)))[0]
+    provider._rotate_basis(BasisKey.TRIAL, Q)
+    v = np.array([0.3, -0.2, 0.1])
+    for mu in TEST:
+        lower, upper = onn.bounds(mu, lower=True, upper=True)
+        assert 0 < lower <= dual_norm(problem, base, mu) * (1 + RTOL) and dual_norm(problem, base, mu) <= upper * (1 + RTOL)
+        lower, upper = onn.bounds(mu, v, lower=True, upper=True)
+        assert lower <= dual_norm(problem, base, mu, basis @ Q, v) * (1 + RTOL) <= upper * (1 + 2 * RTOL)
+        assert onn.indicator(mu) == onn.error_bounds(mu, rel=True) < np.inf
+
+
+def test_dual_error_lower_bound_not_available(problem, basis):
+    fom, _ = make_fom(problem)
+    onn = make_onn(fom)
+    with pytest.raises(NotImplementedError, match="'min'"):
+        onn.bounds(TEST[0], 'min', lower=True)
+    onn.add_basis(AffineLinear([lambda mu: mu[0]], [basis]))
+    with pytest.raises(NotImplementedError, match="basis W"):
+        onn.bounds(TEST[0], np.ones(3), lower=True)
+    assert onn.bounds(TEST[0], lower=True) > 0  # v = 0 needs no basis

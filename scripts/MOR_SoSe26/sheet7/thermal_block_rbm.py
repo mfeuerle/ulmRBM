@@ -70,8 +70,8 @@ else:
 #########################
 start_time = time.time()
 
-greedy_constant_estimator(coercivity, mu_train)
-greedy_constant_estimator(continuity, mu_train)
+greedy_estimator(coercivity, mu_train)
+greedy_estimator(continuity, mu_train)
 
 err_decay = greedy_rbm(rom, mu_train, Nmax, strong=strong, ortho=ortho)[1]
 

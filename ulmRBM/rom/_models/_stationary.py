@@ -121,7 +121,7 @@ class ROM(_Model[Mu], ParametricOperator[Mu], _TrialTestBases[Mu], _ResidualProv
                  trial2test: Callable[[Vector], AffineLinear[Mu, Vector]] = None,
                  solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] = None):
         r"""
-        The estimators are linked to the model, see `ErrorEstimator.rom`. Both are optional; requesting a bound whose estimator is missing raises a ``ValueError``.
+        The estimators are linked to the model, see ``estimator.rom``. Both are optional; requesting a bound whose estimator is missing raises a ``ValueError``.
         
         Parameters
         ----------
@@ -226,7 +226,7 @@ class ROM(_Model[Mu], ParametricOperator[Mu], _TrialTestBases[Mu], _ResidualProv
     
     def enrich_estimators(self, mu: Mu, state: bool = False, output: bool = False):
         r"""
-        Enrich the selected estimators with the offline sample :math:`\mu`, see `ErrorEstimator.enrich`.
+        Enrich the selected estimators with the offline sample :math:`\mu`, see ``estimator.enrich``.
         
         Everything an estimator is based on is enriched as well. Samples already used are skipped, so estimators of constants shared by several estimators are enriched only once.
         

@@ -117,7 +117,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         fom
             Full-order model for which to construct the reduced-order model.
         state
-            Optional, estimator of the state errors, e.g. `TimeSteppingResidualStateEstimator`. Required for `error_bound`. It is linked to the model, see `ErrorEstimator.rom`.
+            Optional, estimator of the state errors, e.g. `TimeSteppingResidualStateEstimator`. Required for `error_bound`. It is linked to the model, see ``estimator.rom``.
         solver
             Optional, solver for the implicit operations. Defaults to `DirectSolver`.
         """
@@ -183,7 +183,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
 
     def enrich_estimators(self, mu: Mu, state: bool = False):
         r"""
-        Enrich the selected estimators with the offline sample :math:`\mu`, see `ErrorEstimator.enrich`.
+        Enrich the selected estimators with the offline sample :math:`\mu`, see ``estimator.enrich``.
         
         Everything an estimator is based on is enriched as well; samples already used are skipped.
         

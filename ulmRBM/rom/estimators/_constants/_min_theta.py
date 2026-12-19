@@ -16,10 +16,12 @@ import numpy as np
 from ulmRBM.core import Mu
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 
-from ._interface import StabilityEstimator, ContinuityEstimator, TwoSidedConstantEstimator
+from .._enrichable import _Enrichable
+from .._mixins import _TwoSided, _OperatorBased
+from ._interface import StabilityEstimator, ContinuityEstimator
 
 
-class _MinThetaBase(TwoSidedConstantEstimator[Mu]):
+class _MinThetaBase(_TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
     r"""
     Min/Max-theta estimator.
     
@@ -65,7 +67,7 @@ class _MinThetaBase(TwoSidedConstantEstimator[Mu]):
             self._sigmas = np.append(self._sigmas, self._get_exact_constant(mu))
             self._thetas = np.vstack([self._thetas, self._eval_theta(mu)])
 
-    def upper_bound(self, mu: Mu):
+    def _upper_bound(self, mu: Mu):
         if not self.num_samples > 0:
             raise RuntimeError("No precomputed constants available. Call 'enrich' at least once.")
         theta = self._eval_theta(mu)
@@ -73,7 +75,7 @@ class _MinThetaBase(TwoSidedConstantEstimator[Mu]):
         if not isinstance(self.B, ParametricGalerkinOperator): max = np.sqrt(max)
         return np.min(self._sigmas * max)
     
-    def lower_bound(self, mu: Mu):
+    def _lower_bound(self, mu: Mu):
         if not self.num_samples > 0:
             raise RuntimeError("No precomputed constants available. Call 'enrich' at least once.")
         theta = self._eval_theta(mu)
