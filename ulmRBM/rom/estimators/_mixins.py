@@ -8,11 +8,12 @@ __all__ = [
 ]
 
 from abc import abstractmethod
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Generic
 
 import numpy as np
 
-from ulmRBM.core import Mu
+from ulmRBM.core import Mu, _same_mu
 from ulmRBM.fom import ParametricOperator
 
 from .._utils import _quotient
@@ -169,7 +170,7 @@ class _TwoSided(_Assessable):
         """
         ...
 
-    def bounds(self, mu: Mu, *args, lower: bool = False, upper: bool = False):
+    def bounds(self, mu: Mu, *args, lower: bool = False, upper: bool = False) -> tuple | np.ndarray | float:
         r"""
         The guaranteed bounds :math:`\delta(\mu) \leq q(\mu) \leq \Delta(\mu)`.
         
@@ -194,12 +195,14 @@ class _TwoSided(_Assessable):
             return self._upper_bound(mu, *args)
         return self._lower_bound(mu, *args), self._upper_bound(mu, *args)
     
-    def error_bounds(self, mu: Mu, *args, abs: bool = False, rel: bool = False):
+    def error_bounds(self, mu: Mu, *args, abs: bool = False, rel: bool = False) -> tuple | np.ndarray | float:
         r"""
         Upper bounds of the error of every estimate :math:`\hat q \in [\delta(\mu), \Delta(\mu)]`, in particular of both bounds:
         
         .. math::
-            |\hat q - q(\mu)| \leq \Delta(\mu) - \delta(\mu), \qquad \frac{|\hat q - q(\mu)|}{q(\mu)} \leq \frac{\Delta(\mu) - \delta(\mu)}{\delta(\mu)}.
+            |\hat q - q(\mu)| \leq \Delta(\mu) - \delta(\mu), \qquad \frac{|\hat q - q(\mu)|}{|q(\mu)|} \leq \frac{\Delta(\mu) - \delta(\mu)}{\min(|\delta(\mu)|, |\Delta(\mu)|)},
+        
+        the relative bound :math:`\infty` if :math:`0 \in [\delta(\mu), \Delta(\mu)]` and the bounds differ.
         
         Parameters
         ----------
@@ -208,7 +211,7 @@ class _TwoSided(_Assessable):
         abs
             Request the absolute error bound.
         rel
-            Request the relative error bound, :math:`\infty` for :math:`\delta(\mu) = 0`.
+            Request the relative error bound.
         
         Returns
         -------
@@ -217,18 +220,26 @@ class _TwoSided(_Assessable):
         if not (abs or rel):
             raise ValueError("At least one of 'abs' or 'rel' must be True.")
         lower, upper = self.bounds(mu, *args, lower=True, upper=True)
+        invalid = np.isnan(lower) | np.isnan(upper)
         with np.errstate(invalid='ignore'):  # equal infinite bounds
-            gap = np.where(np.equal(upper, lower), 0.0, np.subtract(upper, lower))
-        relative = np.where(gap > 0, _quotient(gap, lower, np.inf), 0.0)[()]
-        gap = gap[()]
+            gap = np.where(np.equal(upper, lower), 0.0, np.maximum(np.subtract(upper, lower), 0.0))
+        gap = np.where(invalid, np.inf, gap)
+        gap = float(gap) if gap.ndim == 0 else gap
         if not rel:
             return gap
+        
+        with np.errstate(divide='ignore', invalid='ignore'):
+            rel_gap = gap / np.minimum(np.abs(lower), np.abs(upper))
+        rel_gap = np.where((lower <= 0) & (upper >= 0) | invalid, np.inf, rel_gap)
+        rel_gap = np.where(gap == 0, 0.0, rel_gap)
+        rel_gap = float(rel_gap) if rel_gap.ndim == 0 else rel_gap
         if not abs:
-            return relative
-        return gap, relative
+            return rel_gap
+        
+        return gap, rel_gap
     
     def indicator(self, mu: Mu) -> float:
-        return self.error_bounds(mu, rel=True)
+        return float(np.max(self.error_bounds(mu, rel=True)))
 
 
 class _Exact(_TwoSided, _Enrichable[Mu]):
@@ -316,3 +327,62 @@ class _ROMBased(Generic[Mu]):
             The reduced-order model.
         """
         pass
+
+class _Anchor(Generic[Mu]):
+    r"""An object belonging to an anchor :math:`\bar\mu`, e.g. a local estimator. Subclasses implement :attr:`anchor`."""
+
+    @property
+    @abstractmethod
+    def anchor(self) -> Mu:
+        r"""The anchor :math:`\bar\mu`."""
+        ...
+
+
+class _TrainableAnchor(_Anchor[Mu], _TwoSided, _Enrichable[Mu]):
+    r"""An anchor with guaranteed bounds that is enriched with offline samples."""
+    pass
+
+
+class _AnchorBased[Anchor: _Anchor]:
+    r"""
+    An estimator built on anchors :math:`\bar\mu_k`. Anchors are added by :meth:`add_anchor` and enriched by ``anchors[k].enrich(mu)``.
+
+    Subclasses implement :attr:`anchors` and ``_add_anchor``.
+    """
+
+    @property
+    @abstractmethod
+    def anchors(self) -> Sequence[Anchor]:
+        r"""The anchors, in the order of :meth:`add_anchor`."""
+        ...
+
+    def add_anchor(self, mu: Mu) -> int:
+        r"""
+        Add the anchor :math:`\bar\mu = \mu`. Does nothing if :math:`\mu` is already an anchor.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+
+        Returns
+        -------
+        The index :math:`k` of the anchor in :attr:`anchors`.
+        """
+        for k, anchor in enumerate(self.anchors):
+            if _same_mu(anchor.anchor, mu):
+                return k
+        self._add_anchor(mu)
+        return len(self.anchors) - 1
+
+    @abstractmethod
+    def _add_anchor(self, mu: Mu):
+        r"""
+        Add the new anchor :math:`\bar\mu = \mu` at the end of :attr:`anchors`.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        """
+        ...

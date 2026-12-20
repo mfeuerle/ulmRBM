@@ -263,6 +263,7 @@ class NaturalNormDualError(_NaturalNormSCMEstimator[Mu], DualErrorEstimator[Mu],
             evaluator.assemble()
 
     def _upper_bound(self, mu: Mu, v: Vector | int | str = 0) -> float | np.ndarray:
+        self.assemble()
         x = self._coefficients(v)
         bounds = [self._evaluators[k](mu, x) / tau for k, tau in self._positive_anchors(mu)]
         if not bounds:
@@ -271,6 +272,7 @@ class NaturalNormDualError(_NaturalNormSCMEstimator[Mu], DualErrorEstimator[Mu],
         return np.min(bounds, axis=0)  # per output
     
     def _lower_bound(self, mu: Mu, v: Vector | int | str = 0) -> float | np.ndarray:
+        self.assemble()
         x = self._coefficients(v)
         if isinstance(x, str):
             raise NotImplementedError("The lower bound is not available for v='min'.")

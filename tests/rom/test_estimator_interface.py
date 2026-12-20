@@ -75,6 +75,15 @@ def test_error_bounds():
         estimator.error_bounds(0.0)
 
 
+def test_relative_error_bounds_without_sign():
+    """Relative to the smallest |q| in [lower, upper]: infinite if 0 lies in between, 0 for equal bounds."""
+    assert Interval(-3.0, -2.0).error_bounds(0.0, rel=True) == 0.5
+    assert Interval(-1.0, 1.0).error_bounds(0.0, rel=True) == np.inf
+    assert Interval(0.0, 1.0).error_bounds(0.0, rel=True) == np.inf
+    assert Interval(-np.inf, -2.0).error_bounds(0.0, rel=True) == np.inf
+    assert Interval(0.0, 0.0).error_bounds(0.0, rel=True) == 0.0
+
+
 def test_bounds_compute_only_what_is_requested():
     class Counting(Interval):
         calls = []
