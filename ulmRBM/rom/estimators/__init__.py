@@ -21,6 +21,11 @@ Algorithms
     :toctree: generated/
     
     greedy_estimator
+    natural_norm_scm_greedy
+    certified_natural_norm_scm_greedy
+    joint_natural_norm_scm_greedy
+
+`natural_norm_scm_greedy` and `certified_natural_norm_scm_greedy` implement Algorithms 1 and 2 of Chen (2016), the natural-norm SCM and its certified variant; `joint_natural_norm_scm_greedy` trains several estimators on one core.
 
 Interface
 ~~~~~~~~~

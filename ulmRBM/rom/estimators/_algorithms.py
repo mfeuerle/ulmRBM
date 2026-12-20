@@ -6,9 +6,14 @@ from __future__ import annotations
 
 __all__ = [
     'greedy_estimator',
+    'natural_norm_scm_greedy',
+    'certified_natural_norm_scm_greedy',
+    'joint_natural_norm_scm_greedy',
 ]
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Sequence
+from itertools import count
+from numbers import Integral
 
 import time
 import numpy as np
@@ -16,7 +21,24 @@ import numpy as np
 from ulmRBM.core import Mu
 
 from ._enrichable import _Enrichable
-from ._mixins import _Assessable, _TwoSided
+from ._mixins import _Assessable, _TwoSided, _AnchorBased, _TrainableAnchor
+from ._constants._natural_norm_scm import _NaturalNormSCMEstimator
+
+
+class TrainableEstimator(_Assessable, _Enrichable[Mu]):
+    r"""
+    An estimator that can be trained using a greedy algorithm.
+    """
+    pass
+
+
+class AnchorBasedTrainableEstimator[Anchor: _TrainableAnchor](_Assessable, _AnchorBased[Anchor]):
+    r"""
+    An estimator on anchors that can be trained by a natural-norm SCM algorithm: each anchor has guaranteed bounds and is enrichable.
+    """
+    pass
+
+
 
 def _get_max_indicator(estimator: _Assessable, mu_train: np.ndarray) -> tuple[float, int]:
     r"""
@@ -43,7 +65,7 @@ def _get_max_indicator(estimator: _Assessable, mu_train: np.ndarray) -> tuple[fl
 
 
 def greedy_estimator(
-    estimator: _Assessable | _Enrichable[Mu],
+    estimator: TrainableEstimator[Mu],
     mu_train: list[Mu],
     N: int = 100,
     tol: float = 1e-1,
@@ -139,5 +161,385 @@ def greedy_estimator(
         err_decay.append(np.nan)
 
     return flag, np.array(err_decay),  np.array(selected_mu_idx, dtype=int)
-    
-    
+
+
+def _check_nn_scm(estimator, tol: float, global_tol: float | None = None, max_rounds: int | None = None):
+    r"""
+    Check the arguments of the natural-norm SCM algorithms.
+
+    Parameters
+    ----------
+    estimator
+        The estimator, it must be anchor based, and assessable if ``global_tol`` is given.
+    tol, global_tol, max_rounds
+        See `certified_natural_norm_scm_greedy`.
+    """
+    if not isinstance(estimator, _AnchorBased):
+        raise TypeError(f"{estimator.__class__.__name__} cannot be trained by the natural-norm SCM: it has no anchors.")
+    if global_tol is not None and not isinstance(estimator, _Assessable):
+        raise TypeError(f"{estimator.__class__.__name__} cannot be trained by the certified natural-norm SCM: it needs an indicator.")
+    if not tol > 0:
+        raise ValueError("tol must be positive.")
+    if global_tol is not None and not global_tol >= 0:
+        raise ValueError("global_tol must be non-negative.")
+    if max_rounds is not None and (isinstance(max_rounds, bool) or not isinstance(max_rounds, Integral) or max_rounds < 1):
+        raise ValueError("max_rounds must be a positive integer or None.")
+
+
+def _local_step(
+    anchor: _TrainableAnchor,
+    mus: list[Mu],
+    idx: set[int],
+    tol: float,
+    phi: Callable[[Mu, Mu], float],
+    previous: set[int] | None,
+) -> tuple[dict[int, float], set[int], float, int | None]:
+    r"""
+    One step of the local enrichment of an anchor :math:`\bar\mu` on the remaining training set :math:`\Xi`: the covered set
+
+    .. math::
+        R^* = \{\mu \in \Xi : \tau^{\text{LB}}(\mu) > \varphi(\mu, \bar\mu)\},
+
+    and the next sample, the largest indicator among the candidates :math:`\mu \in \Xi` with :math:`\tau^{\text{UB}}(\mu) > 0` that are no samples yet. The enrichment stops if :math:`R^* = \Xi`, if there is no candidate, or if :math:`R^*` did not grow and the largest indicator is at most ``tol``.
+
+    Parameters
+    ----------
+    anchor
+        The anchor.
+    mus
+        Training set.
+    idx
+        Indices of :math:`\Xi` in ``mus``.
+    tol
+        Tolerance of the indicator.
+    phi
+        Threshold :math:`\varphi(\mu, \bar\mu)`.
+    previous
+        :math:`R^*` of the previous step, ``None`` in the first one.
+
+    Returns
+    -------
+    Tuple ``(lower, covered, quality, sample)``: :math:`\tau^{\text{LB}}` for each index of :math:`\Xi`, the indices of :math:`R^*`, the largest indicator of the candidates (``nan`` if not computed) and the index of the next sample, ``None`` to stop.
+    """
+    lower = {i: anchor.bounds(mus[i], lower=True) for i in idx}
+    covered = {i for i in idx if lower[i] > phi(mus[i], anchor.anchor)}
+    if covered == idx:
+        return lower, covered, np.nan, None
+    candidates = [i for i in sorted(idx)
+                  if not anchor._has_sample(mus[i]) and anchor.bounds(mus[i], upper=True) > 0]
+    if not candidates:
+        return lower, covered, np.nan, None
+    quality, j = _get_max_indicator(anchor, [mus[i] for i in candidates])
+    if covered == previous and quality <= tol:
+        return lower, covered, quality, None
+    return lower, covered, quality, candidates[j]
+
+
+def _decomposition_round(
+    estimator: AnchorBasedTrainableEstimator,
+    mus: list[Mu],
+    start: int,
+    tol: float,
+    phi: Callable[[Mu, Mu], float],
+) -> tuple[list[int], list[float]]:
+    r"""
+    One decomposition of the training set :math:`\Xi` (Algorithm 1 of Chen 2016): starting with the control point ``mus[start]``, add the anchor, enrich it locally (see `_local_step`), remove the covered points from :math:`\Xi` and continue with the smallest lower bound of the last anchor over the rest, until :math:`\Xi` is empty.
+
+    Parameters
+    ----------
+    estimator
+        The estimator, enriched in place.
+    mus
+        Training set.
+    start
+        Index of the first control point.
+    tol
+        Tolerance of the local indicator.
+    phi
+        Threshold :math:`\varphi(\mu, \bar\mu)`, with :math:`\varphi(\bar\mu, \bar\mu) < 1`.
+
+    Returns
+    -------
+    The indices of the control points in ``mus`` and the largest local indicator before each enrichment.
+    """
+    idx = set(range(len(mus)))
+    ctrl = start
+    controls: list[int] = []
+    err: list[float] = []
+    while idx:
+        if phi(mus[ctrl], mus[ctrl]) >= 1:
+            raise ValueError("phi(anchor, anchor) must be less than 1 to cover each control point.")
+        k = estimator.add_anchor(mus[ctrl])
+        controls.append(ctrl)
+        anchor = estimator.anchors[k]
+        previous = None
+        while True:
+            lower, covered, quality, sample = _local_step(anchor, mus, idx, tol, phi, previous)
+            if sample is None:
+                break
+            anchor.enrich(mus[sample])
+            err.append(quality)
+            previous = covered
+        idx -= covered  # contains ctrl: tau(anchor) = 1 > phi
+        if idx:
+            ctrl = min(sorted(idx), key=lower.__getitem__)
+    return controls, err
+
+
+def _training_state(estimator: AnchorBasedTrainableEstimator) -> tuple[int, int]:
+    r"""
+    Number of anchors and of their samples, to detect a round without progress.
+
+    Parameters
+    ----------
+    estimator
+        The estimator.
+
+    Returns
+    -------
+    The number of anchors and the total number of samples.
+    """
+    return len(estimator.anchors), sum(anchor.num_samples for anchor in estimator.anchors)
+
+
+def natural_norm_scm_greedy(
+    estimator: AnchorBasedTrainableEstimator,
+    mu_train: Sequence[Mu],
+    tol: float = 1e-1,
+    phi: Callable[[Mu, Mu], float] | None = None,
+) -> tuple[int, np.ndarray, np.ndarray]:
+    r"""Natural-norm SCM greedy algorithm (Algorithm 1 of Chen 2016).
+
+    Decomposes ``mu_train`` into the domains of anchors :math:`\bar\mu_k`: each anchor is enriched at the points of its domain of relevance (:math:`\tau_k^{\text{UB}} > 0`) with the largest indicator, until its covered set
+    :math:`\{\mu : \tau_k^{\text{LB}}(\mu) > \varphi(\mu, \bar\mu_k)\}` stops growing and the largest indicator is at most ``tol``; the next anchor is the uncovered point with the smallest :math:`\tau_k^{\text{LB}}`.
+
+    See
+        D. Huynh, D. Knezevic, Y. Chen, J. Hesthaven, and A. Patera. A natural-norm Successive Constraint Method for inf-sup lower bounds. Computer Methods in Applied Mechanics and Engineering 199 (2010), pp. 1963-1975.
+
+    Parameters
+    ----------
+    estimator
+        The estimator, e.g. a `NaturalNormSCMCore`, `NaturalNormSCMStability` or `NaturalNormDualError`, enriched in place.
+    mu_train
+        Training set of parameter values.
+    tol
+        Tolerance of the local indicator of the anchors.
+    phi
+        Optional threshold :math:`\varphi(\mu, \bar\mu) < 1` of the covered set, defaults to :math:`0`.
+
+    Returns
+    -------
+    Tuple ``(flag, err, idx)`` with
+
+    - ``flag``: always 0, the whole training set is covered,
+    - ``err``: the largest local indicator before each enrichment,
+    - ``idx``: indices of the control points in ``mu_train``.
+    """
+    phi = (lambda mu, mu_bar: 0.0) if phi is None else phi
+    _check_nn_scm(estimator, tol)
+    controls, err = _decomposition_round(estimator, list(mu_train), 0, tol, phi)
+    return 0, np.array(err), np.array(controls, dtype=int)
+
+
+def certified_natural_norm_scm_greedy(
+    estimator: AnchorBasedTrainableEstimator,
+    mu_train: Sequence[Mu],
+    tol: float = 1e-1,
+    global_tol: float = 1e-1,
+    phi: Callable[[Mu, Mu], float] | None = None,
+    max_rounds: int | None = None,
+) -> tuple[int, np.ndarray, np.ndarray]:
+    r"""Certified natural-norm SCM greedy algorithm (Algorithm 2 of Chen 2016).
+
+    Repeats the decomposition of `natural_norm_scm_greedy` until the largest indicator of the estimator over ``mu_train`` is at most ``global_tol``; each further round starts at the parameter with the largest indicator.
+
+    See
+        Y. Chen. A certified natural-norm successive constraint method for parametric inf-sup lower bounds. Applied Numerical Mathematics 99 (2016), pp. 98-108.
+
+    Parameters
+    ----------
+    estimator
+        The estimator, e.g. `NaturalNormSCMStability` or `NaturalNormDualError`, enriched in place.
+    mu_train
+        Training set of parameter values.
+    tol
+        Tolerance of the local indicator of the anchors.
+    global_tol
+        Tolerance of the indicator of the estimator.
+    phi
+        Optional threshold :math:`\varphi(\mu, \bar\mu) < 1` of the covered set, defaults to :math:`0`.
+    max_rounds
+        Optional maximum number of decompositions.
+
+    Returns
+    -------
+    Tuple ``(flag, err, idx)`` with
+
+    - ``flag``: 0 if ``global_tol`` is reached, 1 if ``max_rounds`` is reached, 2 if a round added nothing,
+    - ``err``: the largest indicator of the estimator after each round,
+    - ``idx``: indices of the control points in ``mu_train``.
+    """
+    phi = (lambda mu, mu_bar: 0.0) if phi is None else phi
+    _check_nn_scm(estimator, tol, global_tol, max_rounds)
+    mus = list(mu_train)
+    start_time = time.time()
+    print(f"Starting certified natural-norm SCM for {estimator.__class__.__name__} estimator")
+
+    start = 0
+    err: list[float] = []
+    controls: list[int] = []
+    for n in count(1):
+        before = _training_state(estimator)
+        controls += _decomposition_round(estimator, mus, start, tol, phi)[0]
+        quality, start = _get_max_indicator(estimator, mus)
+        err.append(quality)
+        print(f"{time.time() - start_time:6.1f}s: Round {n:3d} ({len(estimator.anchors)} anchors): max. indicator={quality:.2e}")
+        if quality <= global_tol:
+            flag = 0
+        elif max_rounds is not None and n >= max_rounds:
+            flag = 1
+        elif _training_state(estimator) == before:
+            flag = 2
+        else:
+            continue
+        return flag, np.array(err), np.array(controls, dtype=int)
+
+
+def _certified_steps(
+    estimator: AnchorBasedTrainableEstimator,
+    mus: list[Mu],
+    tol: float,
+    global_tol: float,
+    phi: Callable[[Mu, Mu], float],
+    max_rounds: int | None,
+) -> Generator[tuple, int | None, tuple[int, np.ndarray, np.ndarray]]:
+    r"""
+    `certified_natural_norm_scm_greedy` step by step: instead of changing the anchors, it yields each change,
+
+    - ``('anchor', mu)``: add the anchor :math:`\mu`, its index :math:`k` is sent back,
+    - ``('enrich', k, mu)``: enrich anchor :math:`k` at :math:`\mu`,
+
+    and expects it to be done before the next step.
+
+    Parameters
+    ----------
+    estimator, mus, tol, global_tol, phi, max_rounds
+        See `certified_natural_norm_scm_greedy`.
+
+    Returns
+    -------
+    The result of `certified_natural_norm_scm_greedy`.
+    """
+    start = 0
+    err: list[float] = []
+    controls: list[int] = []
+    for n in count(1):
+        before = _training_state(estimator)
+        idx = set(range(len(mus)))
+        ctrl = start
+        while idx:
+            if phi(mus[ctrl], mus[ctrl]) >= 1:
+                raise ValueError("phi(anchor, anchor) must be less than 1 to cover each control point.")
+            k = yield ('anchor', mus[ctrl])
+            controls.append(ctrl)
+            previous = None
+            while True:
+                lower, covered, _, sample = _local_step(estimator.anchors[k], mus, idx, tol, phi, previous)
+                if sample is None:
+                    break
+                yield ('enrich', k, mus[sample])
+                previous = covered
+            idx -= covered
+            if idx:
+                ctrl = min(sorted(idx), key=lower.__getitem__)
+        quality, start = _get_max_indicator(estimator, mus)
+        err.append(quality)
+        if quality <= global_tol:
+            flag = 0
+        elif max_rounds is not None and n >= max_rounds:
+            flag = 1
+        elif _training_state(estimator) == before:
+            flag = 2
+        else:
+            continue
+        return flag, np.array(err), np.array(controls, dtype=int)
+
+
+def joint_natural_norm_scm_greedy(
+    estimators: Sequence[_NaturalNormSCMEstimator],
+    mu_train: Sequence[Mu],
+    tol: float = 1e-1,
+    global_tol: float | Sequence[float] = 1e-1,
+    phi: Callable[[Mu, Mu], float] | None = None,
+    max_rounds: int | None = None,
+) -> tuple[list[tuple[int, np.ndarray, np.ndarray]], dict]:
+    r"""Train several estimators on the same `NaturalNormSCMCore` by `certified_natural_norm_scm_greedy`, taking turns.
+
+    In turn, each estimator that has not reached its tolerance makes one step: it adds an anchor or enriches one; then all of them are assembled. The time is measured separately for
+
+    - ``'core'``: the computations of the core (anchors, enrichments, pool of vectors),
+    - ``'assemble'``: the computations of each estimator on top of the core,
+    - ``'select'``: the evaluations of the indicators of each estimator to select its steps.
+
+    Parameters
+    ----------
+    estimators
+        The estimators, all on the same core, enriched in place.
+    mu_train
+        Training set of parameter values.
+    tol, phi, max_rounds
+        See `certified_natural_norm_scm_greedy`.
+    global_tol
+        Tolerance of the indicator of each estimator, one for all or one per estimator.
+
+    Returns
+    -------
+    Tuple ``(results, times)``: the result of `certified_natural_norm_scm_greedy` for each estimator, and the times in seconds, ``times['core']`` a float, ``times['assemble']`` and ``times['select']`` arrays with one entry per estimator.
+    """
+    phi = (lambda mu, mu_bar: 0.0) if phi is None else phi
+    n = len(estimators)
+    global_tol = np.broadcast_to(np.asarray(global_tol, dtype=float), (n,))
+    for estimator, gtol in zip(estimators, global_tol):
+        if not isinstance(estimator, _NaturalNormSCMEstimator):
+            raise TypeError(f"{estimator.__class__.__name__} is not an estimator on a natural-norm SCM core.")
+        _check_nn_scm(estimator, tol, gtol, max_rounds)
+    core = estimators[0].core
+    if any(estimator.core is not core for estimator in estimators):
+        raise ValueError("All estimators must use the same core.")
+    mus = list(mu_train)
+
+    times = {'core': 0.0, 'assemble': np.zeros(n), 'select': np.zeros(n)}
+    results: list = [None] * n
+    steps = [_certified_steps(estimators[e], mus, tol, global_tol[e], phi, max_rounds) for e in range(n)]
+    answers: list[int | None] = [None] * n
+    active = list(range(n))
+    while active:
+        for e in list(active):
+            tic = time.perf_counter()
+            try:
+                action = steps[e].send(answers[e])
+            except StopIteration as stop:
+                results[e] = stop.value
+                active.remove(e)
+                continue
+            finally:
+                times['select'][e] += time.perf_counter() - tic
+
+            tic = time.perf_counter()
+            if action[0] == 'anchor':
+                answers[e] = core.add_anchor(action[1])
+            else:
+                core.anchors[action[1]].enrich(action[2])
+                answers[e] = None
+            times['core'] += time.perf_counter() - tic
+
+            for f in active:
+                tic = time.perf_counter()
+                estimators[f].assemble()
+                times['assemble'][f] += time.perf_counter() - tic
+
+    for f in range(n):  # estimators finished early catch up
+        tic = time.perf_counter()
+        estimators[f].assemble()
+        times['assemble'][f] += time.perf_counter() - tic
+    return results, times

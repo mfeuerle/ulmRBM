@@ -9,8 +9,14 @@ from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import ParametricOperator
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.solver import DirectSolver
-from ulmRBM.rom.estimators._constants._natural_norm_scm import _Anchor, NaturalNormSCMCore, NaturalNormSCMStability
-from ulmRBM.rom.estimators import StabilityDualError, NaturalNormDualError
+from ulmRBM.rom.estimators._constants._natural_norm_scm import _NaturalNormAnchor, NaturalNormSCMCore, NaturalNormSCMStability
+from ulmRBM.rom.estimators import (
+    StabilityDualError,
+    NaturalNormDualError,
+    certified_natural_norm_scm_greedy,
+    natural_norm_scm_greedy,
+    joint_natural_norm_scm_greedy,
+)
 from ulmRBM.rom._following import _FollowableBasisProvider, BasisKey
 from ulmRBM.fom import FOM
 from ulmRBM.rom.estimators._constants._scm import _euclidean_distance
@@ -63,15 +69,18 @@ def problem(request):
     return Problem(galerkin=request.param == 'galerkin')
 
 
-def make(problem, box='exact', eigenvalues='direct', tau='direct', solver=None, anchor=MU_BAR, grams=None):
+def make(problem, box='exact', eigenvalues='direct', tau='direct', solver=None, anchor=MU_BAR, grams=None, transferred=None):
     gammas = problem.gammas() if box == 'bound' else None
-    return _Anchor(problem.operator(solver), anchor, box, eigenvalues, tau, {'rng': 0}, _euclidean_distance, gammas, grams)
+    def transfer(sender, W):
+        if transferred is not None:
+            transferred.append(W)
+        return problem.grams(W)
+    return _NaturalNormAnchor(problem.operator(solver), anchor, box, eigenvalues, tau, {'rng': 0}, _euclidean_distance, gammas, grams, transfer)
 
 
 def train(anchor, problem, mus=TRAIN[::4]):
     for mu in mus:
         anchor.enrich(mu)
-    anchor._receive_grams(problem.grams(anchor._transfer_new_vectors()))
 
 
 @pytest.mark.parametrize("box, eigenvalues, tau", [
@@ -118,13 +127,15 @@ def test_eigenpairs(problem):
 
 
 def test_vectors_reach_upper_bound(problem):
-    """All computed vectors are handed over once; with their Gram matrices, also another anchor's upper bound is valid."""
-    anchor = make(problem)
+    """All computed vectors are transferred once; with their Gram matrices, also another anchor's upper bound is valid."""
+    transferred = []
+    anchor = make(problem, transferred=transferred)
     anchor.enrich(TRAIN[0])
     anchor.enrich(MU_BAR)  # the anchor is a sample from the start
     anchor.beta
-    W = anchor._transfer_new_vectors()
-    assert W.shape[1] == 2 * len(problem.terms) + 2 and anchor._transfer_new_vectors().shape[1] == 0
+    anchor.beta
+    W = np.column_stack(transferred)
+    assert W.shape[1] == len(anchor._Y) == 2 * len(problem.terms) + 2
     other_mu = np.array([2.0, 0.5])
     other = make(problem, 'exact', 'estimate', anchor=other_mu, grams=problem.grams(W))
     for mu in TEST:
@@ -155,7 +166,7 @@ def test_invalid_options(problem):
     op = problem.operator()
     for box, eigenvalues, tau in (('foo', 'direct', 'direct'), ('exact', 'foo', 'direct'), ('exact', 'direct', 'estimate'), ('bound', 'direct', 'direct')):
         with pytest.raises(ValueError):
-            _Anchor(op, MU_BAR, box, eigenvalues, tau, {}, _euclidean_distance, None, None)
+            _NaturalNormAnchor(op, MU_BAR, box, eigenvalues, tau, {}, _euclidean_distance, None, None, lambda sender, W: problem.grams(W))
 
 
 # --- NaturalNormSCMCore
@@ -168,7 +179,7 @@ def test_core_grams(problem):
     r""":math:`\theta(\mu)^T G_w \theta(\mu) = \|B(\mu) w\|_{V'}^2` for all vectors of the pool."""
     core = make_core(problem, 'exact')
     core.add_anchor(MU_BAR)
-    core.enrich_anchor(TRAIN[0])
+    core.anchors[-1].enrich(TRAIN[0])
     assert core.W.shape[1] == len(core.grams) == 2 * len(problem.terms) + 1
     for mu in TEST[::3]:
         theta = np.array([t(mu) for t in THETA])
@@ -183,14 +194,13 @@ def test_core_anchors_share_pool(problem, box):
     anchors = [MU_BAR, np.array([2.0, 0.5])]
     core.add_anchor(anchors[0])
     for mu in TRAIN[::8]:
-        core.enrich_anchor(mu)
+        core.anchors[-1].enrich(mu)
     core.add_anchor(anchors[1])
     core.add_anchor(anchors[0])  # skipped
     for mu in TRAIN[1::8]:
-        core.enrich_anchor(mu)
-        core.enrich_anchor(mu, anchor=0)
-    core.anchors[0].beta  # its eigenvector reaches the pool by assemble
-    core.assemble()
+        core.anchors[-1].enrich(mu)
+        core.anchors[0].enrich(mu)
+    core.anchors[0].beta  # its eigenvector reaches the pool by the callback
     assert len(core.anchors) == 2
     for anchor, mu_bar in zip(core.anchors, anchors):
         assert len(anchor._Y) == core.W.shape[1]
@@ -234,7 +244,7 @@ def make_stability(problem, anchors=(MU_BAR, np.array([2.0, 0.5])), **kwargs):
     for mu_bar in anchors:
         core.add_anchor(mu_bar)
         for mu in TRAIN[::6]:
-            core.enrich_anchor(mu)
+            core.anchors[-1].enrich(mu)
     return NaturalNormSCMStability(core)
 
 
@@ -265,7 +275,7 @@ def test_stability_anchor_search(problem, monkeypatch):
     anchors = [np.array([0.5 + 0.25 * i, 1.0]) for i in range(6)]
     stability = make_stability(problem, anchors=anchors, M=2, Mmin=2, Mmax=4)
     taus = {}
-    monkeypatch.setattr(_Anchor, '_lower_bound', lambda self, mu: taus[tuple(self.anchor)])
+    monkeypatch.setattr(_NaturalNormAnchor, '_lower_bound', lambda self, mu: taus[tuple(self.anchor)])
     mu = anchors[0]
     order = [tuple(a) for a in anchors]  # sorted by distance to mu
     for values, expected in [((1, 1, 1, 1, 1, 1), 2), ((-1, 1, 1, 1, 1, 1), 2), ((-1, -1, 1, 1, 1, 1), 2), ((-1, -1, -1, 1, 1, 1), 1), ((-1,) * 6, 0)]:
@@ -282,7 +292,7 @@ def test_stability_nn_scm_output_bound():
     core = NaturalNormSCMCore(fom)
     core.add_anchor(MU_BAR)
     for mu in TRAIN[::6]:
-        core.enrich_anchor(mu)
+        core.anchors[-1].enrich(mu)
     dual_error = StabilityDualError(NaturalNormSCMStability(core))
     for mu in TEST:
         exact = np.sqrt(np.linalg.solve(problem.B(mu).T, base.l_dense(mu)) @ problem.MV @ np.linalg.solve(problem.B(mu).T, base.l_dense(mu)))
@@ -298,6 +308,78 @@ def test_stability_options(problem):
         make_core(problem, M=3, Mmin=4)
     with pytest.raises(ValueError, match="Mmin <= M <= Mmax"):
         make_core(problem, M=3, Mmax=2)
+
+
+def test_natural_norm_scm_greedy_covers_training_set(problem):
+    mus = TRAIN[::8]
+    estimator = NaturalNormSCMStability(make_core(problem, box='exact'))
+
+    flag, err, idx = natural_norm_scm_greedy(estimator, mus, tol=0.2)
+
+    assert flag == 0
+    assert len(idx) == len(estimator.core.anchors)
+    assert len(idx) > 0
+    assert np.all(np.isfinite(err))
+    for mu in mus:
+        assert any(anchor.bounds(mu, lower=True) > 0 for anchor in estimator.core.anchors)
+
+
+def test_certified_natural_norm_scm_greedy_stability(problem):
+    estimator = NaturalNormSCMStability(make_core(problem, box='exact'))
+
+    flag, err, idx = certified_natural_norm_scm_greedy(
+        estimator, [MU_BAR], global_tol=0.1, max_rounds=1
+    )
+
+    assert flag == 0
+    assert err.shape == idx.shape == (1,)
+    assert err[0] <= 0.1
+    np.testing.assert_array_equal(idx, [0])
+
+
+def test_certified_natural_norm_scm_greedy_dual_error_round_limit(problem):
+    fom, _ = make_fom(problem)
+    estimator = NaturalNormDualError(NaturalNormSCMCore(fom, box='bound'))
+
+    flag, err, idx = certified_natural_norm_scm_greedy(
+        estimator, [MU_BAR], global_tol=0.1, max_rounds=1
+    )
+
+    assert flag == 1
+    assert err.shape == idx.shape == (1,)
+    assert err[0] > 0.1
+    np.testing.assert_array_equal(idx, [0])
+
+
+def test_natural_norm_scm_greedy_supports_dual_error(problem):
+    fom, _ = make_fom(problem)
+    estimator = NaturalNormDualError(NaturalNormSCMCore(fom, box='exact'))
+    mus = TRAIN[::8]
+
+    flag, _, idx = natural_norm_scm_greedy(estimator, mus, tol=0.2)
+
+    assert flag == 0
+    assert len(idx) == len(estimator.core.anchors)
+    for mu in mus:
+        assert any(anchor.bounds(mu, lower=True) > 0 for anchor in estimator.core.anchors)
+
+
+
+def test_joint_natural_norm_scm_greedy(problem):
+    fom, _ = make_fom(problem)
+    core = NaturalNormSCMCore(fom, box='exact')
+    estimators = [NaturalNormSCMStability(core), NaturalNormDualError(core)]
+    mus = TRAIN[::8]
+
+    results, times = joint_natural_norm_scm_greedy(estimators, mus, tol=0.2, global_tol=10.0, max_rounds=3)
+
+    for flag, err, idx in results:
+        assert flag in (0, 1, 2)
+        assert len(err) >= 1 and len(idx) >= 1
+    assert times['core'] > 0
+    assert np.all(times['assemble'] >= 0) and np.all(times['select'] > 0)
+    for mu in mus:
+        assert any(anchor.bounds(mu, lower=True) > 0 for anchor in core.anchors)
 
 
 
@@ -317,7 +399,7 @@ def make_onn(fom, anchors=ANCHORS, **kwargs):
     for mu_bar in anchors:
         core.add_anchor(mu_bar)
         for mu in TRAIN[::6]:
-            core.enrich_anchor(mu)
+            core.anchors[-1].enrich(mu)
     return NaturalNormDualError(core)
 
 
@@ -386,7 +468,7 @@ def test_dual_error_follows_basis(problem, basis):
     onn(MU_BAR, 0)  # assembled with one anchor
     onn.core.add_anchor(ANCHORS[1])
     for mu in TRAIN[::6]:
-        onn.core.enrich_anchor(mu)
+        onn.core.anchors[-1].enrich(mu)
     provider._append_basis(BasisKey.TRIAL, basis[:, 2:])
     Q = np.linalg.qr(np.random.default_rng(2).standard_normal((3, 3)))[0]
     provider._rotate_basis(BasisKey.TRIAL, Q)
@@ -430,6 +512,6 @@ def test_dual_error_lower_bound_not_available(problem, basis):
     with pytest.raises(NotImplementedError, match="'min'"):
         onn.bounds(TEST[0], 'min', lower=True)
     onn.add_basis(AffineLinear([lambda mu: mu[0]], [basis]))
-    with pytest.raises(NotImplementedError, match="affine"):
+    with pytest.raises(NotImplementedError, match="basis W"):
         onn.bounds(TEST[0], np.ones(3), lower=True)
     assert onn.bounds(TEST[0], lower=True) > 0  # v = 0 needs no basis

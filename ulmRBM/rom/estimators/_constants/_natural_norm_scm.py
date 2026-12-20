@@ -10,7 +10,6 @@ __all__ = [
 ]
 
 from collections.abc import Callable
-from typing import Generic
 from warnings import warn
 
 import numpy as np
@@ -20,13 +19,12 @@ from ulmRBM.core import Mu, Matrix, NO_MU, _copy_mu, _same_mu, _ensure_dense, _w
 from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
 from ulmRBM.solver import _eigenvalues
 
-from .._enrichable import _Enrichable
-from .._mixins import _LowerBound, _TwoSided, _OperatorBased
+from .._mixins import _LowerBound, _TwoSided, _OperatorBased, _TrainableAnchor, _AnchorBased
 from ._interface import StabilityEstimator
 from ._scm import _solve_lp, _start_vector, _euclidean_distance, _nearest_neighbors
 
 
-class _Anchor(_LowerBound[Mu], _TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
+class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[Mu]):
     r"""
     SCM bounds of the natural-norm stability factor at an anchor :math:`\bar\mu`,
 
@@ -40,6 +38,8 @@ class _Anchor(_LowerBound[Mu], _TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
     - Upper bound: :math:`\min_w \theta(\mu) \cdot y(w)` over all vectors :math:`w` whose Gram matrices were received.
 
     The anchor :math:`\bar\mu` is a sample from the start.
+
+    The indicator is the relative error bound of `_TwoSided`; it is :math:`\infty` where :math:`0` lies between the bounds, in particular outside the domain of relevance of the anchor.
     """
 
     def __init__(self,
@@ -51,7 +51,8 @@ class _Anchor(_LowerBound[Mu], _TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
                  eigsh_options: dict,
                  dist: Callable[[Mu, list[Mu]], np.ndarray],
                  gammas: np.ndarray | None,
-                 grams: np.ndarray | None):
+                 grams: np.ndarray | None,
+                 transfer: Callable[[_NaturalNormAnchor[Mu], np.ndarray], np.ndarray]):
         r"""
 
         Parameters
@@ -77,6 +78,8 @@ class _Anchor(_LowerBound[Mu], _TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
             :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}` for ``'bound'``, else ``None``.
         grams
             Gram matrices of already known vectors :math:`w`, see `_receive_grams`.
+        transfer
+            Receives every newly computed set of vectors :math:`w`, ``transfer(anchor, W)`` with the vectors as columns, and returns their Gram matrices, see `_receive_grams`.
         """
         super().__init__(B)
         if box not in ('exact', 'bound'):
@@ -96,8 +99,7 @@ class _Anchor(_LowerBound[Mu], _TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
         self._Z: np.ndarray | None = None
         r""":math:`V^{-1} B(\bar\mu)` as dense matrix, for the direct eigenvalue solver."""
         self._beta: float | None = None
-        self._new_vectors: list[np.ndarray] = []
-        r"""Vectors :math:`w` not yet transferred, see `_transfer_new_vectors`."""
+        self._transfer = transfer
 
         self.B.factorize(self.anchor)
         self._B_bar: Matrix = self.B.B(self.anchor)
@@ -131,7 +133,7 @@ class _Anchor(_LowerBound[Mu], _TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
         if self._beta is None:
             self._beta, w = self.B.stability(self.anchor, eigenvector=True)
             if w is not None:
-                self._new_vectors.append(w)
+                self._add_vectors(w.reshape(-1, 1))
         return self._beta
 
     def _lower_bound(self, mu: Mu) -> float:
@@ -152,19 +154,18 @@ class _Anchor(_LowerBound[Mu], _TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
         self._thetas = np.vstack([self._thetas, self._theta(mu)])
         self._taus = np.append(self._taus, tau)
         self._tau_vectors = np.column_stack([self._tau_vectors, w])
-        self._new_vectors.append(w)
+        self._add_vectors(w.reshape(-1, 1))
 
-    def _transfer_new_vectors(self) -> np.ndarray:
+    def _add_vectors(self, W: np.ndarray):
         r"""
-        Hand over the vectors :math:`w` computed since the last call.
-
-        Returns
-        -------
-        The vectors :math:`w` as columns.
+        Transfer new vectors :math:`w` and add them to the upper bound.
+        
+        Parameters
+        ----------
+        W
+            The vectors :math:`w` as columns.
         """
-        W = np.column_stack(self._new_vectors) if self._new_vectors else np.zeros((self.B.U.shape[0], 0))
-        self._new_vectors = []
-        return W
+        self._receive_grams(self._transfer(self, W))
 
     def _receive_grams(self, grams: np.ndarray):
         r"""
@@ -250,11 +251,13 @@ class _Anchor(_LowerBound[Mu], _TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):
         for B_q in self.B.B.data:
             vals, vecs = self._eigenpairs(B_q, 'BE', eigenvalues, self._eigsh_options)
             box.append(vals)
-            self._new_vectors += [w for w in vecs if w is not None]
+            vecs = [w for w in vecs if w is not None]
+            if vecs:
+                self._add_vectors(np.column_stack(vecs))
         return np.array(box, dtype=float)
 
 
-class NaturalNormSCMCore(Generic[Mu]):
+class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
     r"""
     Core of the natural-norm SCM: anchors :math:`\bar\mu_k` with SCM bounds of
     
@@ -275,7 +278,7 @@ class NaturalNormSCMCore(Generic[Mu]):
     def __init__(self,
                  B: ParametricOperator[Mu],
                  M: int = 20,
-                 Mmin: int = 2,
+                 Mmin: int | None = None,
                  Mmax: int | None = None,
                  box: str | None = None,
                  eigenvalues: str = 'direct',
@@ -291,11 +294,11 @@ class NaturalNormSCMCore(Generic[Mu]):
         M
             Number of anchors nearest to :math:`\mu` evaluated online.
         Mmin
-            Number of anchors with a positive lower bound of :math:`\tau_k(\mu)` searched for online: if less than ``Mmin`` of the ``M`` nearest anchors give one, further anchors are evaluated in the order of their distance to :math:`\mu`, up to ``Mmax``.
+            Number of anchors with a positive lower bound of :math:`\tau_k(\mu)` searched for online: if less than ``Mmin`` of the ``M`` nearest anchors give one, further anchors are evaluated in the order of their distance to :math:`\mu`, up to ``Mmax``. Defaults to ``ceil(0.2 * M)``.
         Mmax
             Optional, maximal number of anchors evaluated online, defaults to ``2 M``.
         box
-            Optional, box of the linear programs (see `_Anchor`): ``'exact'``, the eigenvalues of :math:`\frac12 (B_q^T V^{-1} B(\bar\mu) + B(\bar\mu)^T V^{-1} B_q)` relative to :math:`B(\bar\mu)^T V^{-1} B(\bar\mu)`, or ``'bound'``, :math:`|y_q| \leq \gamma_q / \beta(\bar\mu)` with :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}`. Defaults to ``'bound'``, for parametric :math:`U` to ``'exact'``.
+            Optional, box of the linear programs (see `_NaturalNormAnchor`): ``'exact'``, the eigenvalues of :math:`\frac12 (B_q^T V^{-1} B(\bar\mu) + B(\bar\mu)^T V^{-1} B_q)` relative to :math:`B(\bar\mu)^T V^{-1} B(\bar\mu)`, or ``'bound'``, :math:`|y_q| \leq \gamma_q / \beta(\bar\mu)` with :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}`. Defaults to ``'bound'``, for parametric :math:`U` to ``'exact'``.
         eigenvalues
             How the eigenvalues of the box are computed: ``'direct'``, ``'iterative'`` or ``'estimate'``.
         tau
@@ -305,6 +308,7 @@ class NaturalNormSCMCore(Generic[Mu]):
         eigsh_options
             Optional, options for `scipy.sparse.linalg.eigsh`.
         """
+        Mmin = int(np.ceil(0.2 * M)) if Mmin is None else Mmin
         Mmax = 2 * M if Mmax is None else Mmax
         if not Mmin <= M <= Mmax:
             raise ValueError(f"Expected Mmin <= M <= Mmax, got Mmin={Mmin}, M={M}, Mmax={Mmax}.")
@@ -333,7 +337,7 @@ class NaturalNormSCMCore(Generic[Mu]):
         self._Mmax: int = Mmax
         self._gammas: np.ndarray | None = None
         r""":math:`\gamma_q` for ``'bound'`` and parameter-independent :math:`U`."""
-        self._anchors: list[_Anchor[Mu]] = []
+        self._anchors: list[_NaturalNormAnchor[Mu]] = []
         n = B.U.shape[0]
         self._W: np.ndarray = np.zeros((n, 0))
         self._grams: np.ndarray = np.zeros((0, len(B.B.theta), len(B.B.theta)))
@@ -344,7 +348,7 @@ class NaturalNormSCMCore(Generic[Mu]):
         return self._B
     
     @property
-    def anchors(self) -> tuple[_Anchor[Mu], ...]:
+    def anchors(self) -> tuple[_NaturalNormAnchor[Mu], ...]:
         r"""The anchors, in the order of `add_anchor`."""
         return tuple(self._anchors)
     
@@ -358,17 +362,7 @@ class NaturalNormSCMCore(Generic[Mu]):
         r"""The Gram matrices :math:`G_w` of the columns of `W`, of shape ``(k, Q, Q)``."""
         return self._grams
     
-    def add_anchor(self, mu: Mu):
-        r"""
-        Add the anchor :math:`\bar\mu = \mu`. Does nothing if :math:`\mu` is already an anchor.
-        
-        Parameters
-        ----------
-        mu
-            Parameter value :math:`\mu`.
-        """
-        if any(_same_mu(anchor.anchor, mu) for anchor in self._anchors):
-            return
+    def _add_anchor(self, mu: Mu):
         gammas = None
         if self._box == 'bound':
             if self.B.U.is_parametric:
@@ -377,39 +371,37 @@ class NaturalNormSCMCore(Generic[Mu]):
                 if self._gammas is None:
                     self._gammas = self._compute_gammas(NO_MU)
                 gammas = self._gammas
-        self._anchors.append(_Anchor(self.B, mu, 
+        self._anchors.append(_NaturalNormAnchor(self.B, mu, 
                                      self._box, 
                                      self._eigenvalue_method, 
                                      self._tau_method,
                                      self._eigsh_options, 
                                      self._dist, gammas, 
-                                     self._grams))
-        self.assemble()
+                                     self._grams,
+                                     self._receive_vectors))
     
-    def enrich_anchor(self, mu: Mu, anchor: int = -1):
+    def _receive_vectors(self, sender: _NaturalNormAnchor[Mu], W: np.ndarray) -> np.ndarray:
         r"""
-        Add the constraint :math:`\tau_k(\mu)` to an anchor. Does nothing if it was already added.
+        Add new vectors :math:`w` of an anchor to the pool and pass their Gram matrices to all other anchors.
         
         Parameters
         ----------
-        mu
-            Parameter value :math:`\mu`.
-        anchor
-            Index :math:`k` of the anchor, defaults to the last added one.
+        sender
+            The anchor that computed the vectors.
+        W
+            The vectors :math:`w` as columns.
+        
+        Returns
+        -------
+        Their Gram matrices, for the sender.
         """
-        self._anchors[anchor].enrich(mu)
-        self.assemble()
-    
-    def assemble(self):
-        r"""Add all new vectors :math:`w` of the anchors to the pool and pass their Gram matrices to all anchors, ensuring that every one is up to date."""
-        W = np.column_stack([anchor._transfer_new_vectors() for anchor in self._anchors] or [np.zeros((self._W.shape[0], 0))])
-        if W.shape[1] == 0:
-            return
         grams = self._compute_grams(W)
         for anchor in self._anchors:
-            anchor._receive_grams(grams)
+            if anchor is not sender:
+                anchor._receive_grams(grams)
         self._W = np.column_stack([self._W, W])
         self._grams = np.concatenate([self._grams, grams])
+        return grams
     
     def _compute_grams(self, W: np.ndarray) -> np.ndarray:
         r"""
@@ -454,7 +446,7 @@ class NaturalNormSCMCore(Generic[Mu]):
         return np.array(gammas)
 
 
-class _NaturalNormSCMEstimator(Generic[Mu]):
+class _NaturalNormSCMEstimator(_AnchorBased[_NaturalNormAnchor[Mu]]):
     r"""
     Base class of the estimators on a `NaturalNormSCMCore`: follows the pool of the core and selects the anchors with a positive lower bound :math:`\tau_k^{\text{LB}}(\mu) > 0` online.
     
@@ -478,33 +470,16 @@ class _NaturalNormSCMEstimator(Generic[Mu]):
         r"""The core."""
         return self._core
     
-    def add_anchor(self, mu: Mu):
-        r"""
-        Add the anchor :math:`\bar\mu = \mu`. Does nothing if :math:`\mu` is already an anchor.
-        
-        Parameters
-        ----------
-        mu
-            Parameter value :math:`\mu`.
-        """
+    @property
+    def anchors(self) -> tuple[_NaturalNormAnchor[Mu], ...]:
+        r"""The anchors of the core."""
+        return self.core.anchors
+    
+    def _add_anchor(self, mu: Mu):
         self.core.add_anchor(mu)
-        
-    def enrich_anchor(self, mu: Mu, anchor: int = -1):
-        r"""
-        Enrich ``self.core.anchors[anchor]`` at ``mu`` by an offline sample to increase its accuracy. Does nothing if it was already added.
-        
-        Parameters
-        ----------
-        mu
-            Parameter value :math:`\mu`.
-        anchor
-            Index :math:`k` of the anchor, defaults to the last added one.
-        """
-        self.core.enrich_anchor(mu, anchor)
     
     def assemble(self):
-        r"""Assemble the core and pass the vectors added to its pool since the last call to ``_add_vectors``."""
-        self.core.assemble()
+        r"""Pass the vectors added to the pool of the core since the last call to ``_add_vectors``."""
         W = self.core.W[:, self._num_vectors:]
         if W.shape[1] > 0:
             self._add_vectors(W)
@@ -576,6 +551,12 @@ class NaturalNormSCMStability(_NaturalNormSCMEstimator[Mu], StabilityEstimator[M
                  "a lower bound of the coercivity constant given by B.stability.", UserWarning)
         self._norms_U: np.ndarray = np.zeros(0)
         r""":math:`\|w\|_U^2` of the vectors of the pool."""
+    
+    def assemble(self):
+        r"""Compute :math:`\beta(\bar\mu_k)` of new anchors and process the new vectors of the pool."""
+        for anchor in self.core.anchors:
+            anchor.beta  # trigger computation of betas
+        super().assemble()
     
     def _add_vectors(self, W: np.ndarray):
         self._norms_U = np.append(self._norms_U, [self.B.U.norm(NO_MU, w)**2 for w in W.T])
