@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 import numpy as np
 import scipy as sp
+from itertools import product
 
 from mpi4py import MPI
 from dolfinx import mesh, fem
@@ -20,6 +21,7 @@ from ulmRBM.fom import crank_nicolson, explicit_euler, implicit_euler
 __all__ = [
     'heat_equation',
     'simple_heat',
+    'instationary_thermal_block',
     'heat_equation_timestepping',
     'simple_heat_timestepping',
 ]
@@ -33,7 +35,9 @@ def heat_equation(msh: dict[SpaceTimeKey, mesh.Mesh],
                 g: float | Callable[[float, np.ndarray], float] | AffineFunction[Mu] = 0,
                 u0: float | AffineObject = 0,
                 dbdry: Callable[[np.ndarray[float]], np.ndarray[bool]] = None,
-                output_mode: int=0) -> tuple[AffineLinear[Mu,Matrix], AffineLinear[Mu,Vector], SpaceTimeFEniCSxSpaceWithDirichletBCs, SpaceTimeFEniCSxSpaceWithDirichletBCs, AffineLinear[Mu,Vector], AffineLinear[Mu,Number]]:
+                output_mode: int=0,
+                h: float | Callable[[float, np.ndarray], float] | AffineFunction[Mu] = 0,
+                nbdry: Callable[[np.ndarray[float]], np.ndarray[bool]] = None) -> tuple[AffineLinear[Mu,Matrix], AffineLinear[Mu,Vector], SpaceTimeFEniCSxSpaceWithDirichletBCs, SpaceTimeFEniCSxSpaceWithDirichletBCs, AffineLinear[Mu,Vector], AffineLinear[Mu,Number]]:
     r"""Parametric heat equation.
     
     For some time interval :math:`I` and a spatial domain :math:`\Omega \subset\mathbb{R}^d`, consider the parametric heat equation
@@ -42,7 +46,9 @@ def heat_equation(msh: dict[SpaceTimeKey, mesh.Mesh],
         \begin{aligned}
         u_t(t,x) + A_\mu(x) u(t,x) &= f_\mu(t,x) \quad\text{for all $(t,x)\in I\times\Omega$}, \\
         u(0,x) &= u0_\mu(x) \quad\text{for all $x\in\Omega$}, \\
-        u(t,x) &= g_\mu(t,x) \quad\text{for all $(t,x)\in I\times\partial\Omega$},
+        u(t,x) &= g_\mu(t,x) \quad\text{for all $(t,x)\in I\times\Gamma_D$}, \\
+        -\uline{A}_\mu(x) \nabla_x u(t,x) \cdot n &= h_\mu(t,x) \quad\text{for all $(t,x)\in I\times\Gamma_N$}, \\
+        -\uline{A}_\mu(x) \nabla_x u(t,x) \cdot n &= 0 \quad\text{for all $(t,x)\in I\times(\partial\Omega\setminus(\Gamma_D\cup\Gamma_N))$},
         \end{aligned}
         
     with
@@ -59,7 +65,7 @@ def heat_equation(msh: dict[SpaceTimeKey, mesh.Mesh],
     
     .. math::
         b_\mu(u,v) := (\partial_t u, v)_{L^2(I\times\Omega)} - (\uline{A}_\mu \nabla_x u, \nabla_x v)_{L^2(I\times\Omega)} + (\uline{b}_\mu \cdot \nabla_x u, v)_{L^2(I\times\Omega)} + (\uline{c}_\mu u, v)_{L^2(I\times\Omega)},\\
-        f_\mu(v) := (f_\mu, v)_{L^2(I\times\Omega)}.
+        f_\mu(v) := (f_\mu, v)_{L^2(I\times\Omega)} + (h_\mu, v)_{L^2(I\times\Gamma_N)}.
 
     The outputs are defined for the terminal time point. For ``outputmode = 1`` the output is
     defined as the flux over the domain boundary, i.e.
@@ -74,7 +80,13 @@ def heat_equation(msh: dict[SpaceTimeKey, mesh.Mesh],
         s_\mu(u_\mu(T,x)) = u_\mu(T,[0.25, 0.25, 0.25]) - u_\mu(T,[0.75, 0.75, 0.75])
 
     For :math:`d<3` the additional dimensions in the points are treated as zero.
-    
+
+    For ``outputmode = 3`` the output is the total heat leaving the domain through :math:`\Gamma_D` over the whole time horizon,
+    evaluated via the energy balance, i.e. the residual tested with :math:`v \equiv 1`,
+
+    .. math::
+        s_\mu(u_\mu) = \int_I \int_{\Gamma_D} -\uline{A}_\mu \nabla_x u_\mu \cdot n \, \text{d}x \, \text{d}t = f_\mu(1) - b_\mu(u_\mu, 1).
+
     Parameters
     ----------
     msh
@@ -88,9 +100,13 @@ def heat_equation(msh: dict[SpaceTimeKey, mesh.Mesh],
     u0
         (Parametric) Initial condition. A scalar or an (affine) function with signature ``u0(x)`` or ``u0(mu)(x)``.
     dbdry
-        Optional, function that takes as input points on the spatial domain boundary and returns a boolean array indicating which of these points are on the spatial part of the Dirichlet boundary, on which the Dirichlet boundary condition ``g`` is applied. If None, the Dirichlet boundary condition will be applied on the entire spatial boundary :math:`\partial\Omega`.
+        Optional, function that takes as input points on the spatial domain boundary and returns a boolean array indicating which of these points are on the spatial part of the Dirichlet boundary :math:`\Gamma_D`, on which the Dirichlet boundary condition ``g`` is applied. If None, :math:`\Gamma_D = \partial\Omega`.
     output_mode
-            Choose output (at terminal time). 0 for no output. 1 for flux over boundary. 2 for temperature difference beteen coordinates [0.25, 0.25, 0.25] and [0.75, 0.75, 0.75]
+        Choose output. 0 for no output. 1 for flux over boundary at terminal time. 2 for temperature difference beteen coordinates [0.25, 0.25, 0.25] and [0.75, 0.75, 0.75] at terminal time. 3 for total heat leaving through :math:`\Gamma_D` over :math:`I`.
+    h
+        (Parametric) Neumann data, inflowing heat flux :math:`h_\mu` on :math:`\Gamma_N`. A scalar or an (affine) function with signature ``h(t,x)`` or ``h(mu)(t,x)``.
+    nbdry
+        Optional, like ``dbdry`` but for the Neumann boundary :math:`\Gamma_N`. If None, :math:`\Gamma_N = \emptyset`.
             
     Returns
     -------
@@ -136,6 +152,9 @@ def heat_equation(msh: dict[SpaceTimeKey, mesh.Mesh],
     f  = AffineLinear( f.apply2data(lambda fq : interpolate_space_time(F_space, fq)))
     g  = AffineLinear( g.apply2data(lambda gq : interpolate_space_time(U,  gq)))
     u0 = AffineLinear(u0.apply2data(lambda u0q: interpolate_space_time(U,  u0q if np.isscalar(u0q) else lambda t, x: u0q(x))))
+    if nbdry is not None:
+        if not isinstance(h, AffineObject): h = AffineObject([1.0], [h])
+        h = AffineLinear(h.apply2data(lambda hq: interpolate_space_time(U, hq)))
     
     A_, b_, c_ = A
     A_ = A_.apply2data(lambda Aq: utils.interpolate_function(A_space, Aq))
@@ -154,7 +173,7 @@ def heat_equation(msh: dict[SpaceTimeKey, mesh.Mesh],
     
     dbcs_U = [(TIME,  u0,  lambda t: np.isclose(t[0], msh[TIME].geometry.x[:,0].min())),
               (SPACE, g,   dbdry)]
-    dbcs_V = [(SPACE, 0.0, lambda x: np.ones(x.shape[1], dtype=bool))]
+    dbcs_V = [(SPACE, 0.0, dbdry)]
     
     dbcs_U = [SpaceTimeAffineDirichletBC(KEY, U, g, get_entities(KEY, dbdry)) for KEY, g, dbdry in dbcs_U]
     dbcs_V = [SpaceTimeAffineDirichletBC(KEY, V, g, get_entities(KEY, dbdry)) for KEY, g, dbdry in dbcs_V]
@@ -183,6 +202,12 @@ def heat_equation(msh: dict[SpaceTimeKey, mesh.Mesh],
     F = {KEY: ufl.inner(ufl.TrialFunction(F_space[KEY]), ufl.TestFunction(V.space[KEY])) * ufl.dx for KEY in SpaceTimeKey}
     F = {KEY: utils.assemble_matrix(F[KEY]) for KEY in SpaceTimeKey}
     f  = (F[SPACE] @ f @ F[TIME].T).apply2data(lambda fq: fq.reshape(-1,))
+    
+    if nbdry is not None:
+        ds_N = utils.create_measure("ds", msh[SPACE], tdim[SPACE]-1, [get_entities(SPACE, nbdry)])
+        N = {SPACE: utils.assemble_matrix(ufl.inner(ufl.TrialFunction(U.space[SPACE]), v[SPACE]) * ds_N(0)),
+             TIME:  utils.assemble_matrix(M[TIME])}
+        f = f + (N[SPACE] @ h @ N[TIME].T).apply2data(lambda hq: hq.reshape(-1,))
     
     if output_mode==0: # No output
         B, f = apply_dirichletbc_space_time(B, f, U, V)
@@ -220,10 +245,17 @@ def heat_equation(msh: dict[SpaceTimeKey, mesh.Mesh],
 
         l = affine_kron(l_space, l_time)
 
+    elif output_mode == 3: # Total heat leaving through Dirichlet boundary, s = f(1) - b(u,1)
+        one = {KEY: np.ones(V.space[KEY].dofmap.index_map.size_global) for KEY in SpaceTimeKey}
+        l = - sum([affine_kron(Bi[SPACE].apply2data(lambda q: one[SPACE] @ q), 
+                               Bi[TIME].apply2data(lambda q: one[TIME] @ q)) for Bi in B])
+        f_one = f.apply2data(lambda fq: fq.sum())
+
     else:
         raise ValueError('Unknown output case for heat equation.')
 
     B, f, l, s0 = apply_dirichletbc_space_time(B, f, U, V, l)
+    if output_mode == 3: s0 = s0 + f_one
     
     return B, f, U, V, l, s0
 
@@ -272,6 +304,70 @@ def simple_heat(K: int = 10,
     c = AffineObject([0.0], [1.0])
 
     return heat_equation(msh, (A, b, c), f, g, u0, output_mode=output_mode)
+
+
+def instationary_thermal_block(K: int = 10,
+                               nh: list[int,int] = [10,10],
+                               nblocks: list[int,int] = [2,2],
+                               T: float = 1.0,
+                               h: float | Callable[[float, np.ndarray], float] | AffineFunction[Mu] = 1,
+                               output_mode: int = 3) -> tuple[AffineLinear[Mu,Matrix], AffineLinear[Mu,Vector], SpaceTimeFEniCSxSpaceWithDirichletBCs, SpaceTimeFEniCSxSpaceWithDirichletBCs, AffineLinear[Mu,Vector], AffineLinear[Mu,Number]]:
+    r"""Parametric instationary thermal block problem.
+    
+    See `heat_equation`, with :math:`I=(0,T)`, :math:`\Omega=(0,1)^2` partitioned into
+    :math:`n_{\mathrm{blocks},1} \times n_{\mathrm{blocks},2}` rectangular blocks, :math:`f=0`, :math:`u0=0`,
+    :math:`\uline{b}_\mu = 0`, :math:`\uline{c}_\mu = 0` and the blockwise diffusion tensor of `thermal_block`,
+
+    .. math::
+        \uline{A}_\mu(x) = -\sum_{q=1}^{Q} \mu_q\,\chi_q(x)\,I.
+
+    The heat flux :math:`h` enters at the bottom :math:`\Gamma_N = (0,1)\times\{0\}`, the left and right
+    boundaries are insulated and the top :math:`\Gamma_D = (0,1)\times\{1\}` is held at :math:`g=0`.
+    The default output (``output_mode = 3``) is the total heat leaving through the top over :math:`I`.
+    
+    Parameters
+    ----------
+    K
+        Number of mesh cells in the time direction.
+    nh
+        Number of mesh cells in each spatial direction.
+    nblocks
+        Number of thermal blocks in each spatial direction.
+    T
+        Final time.
+    h, output_mode
+        See `heat_equation`.
+    
+    Returns
+    -------
+    See `heat_equation`.
+    """
+    msh = {SPACE: mesh.create_unit_square(MPI.COMM_WORLD, *nh),
+           TIME:  mesh.create_interval(MPI.COMM_WORLD, K, [0, T])}
+    gdim = msh[SPACE].geometry.dim
+    
+    blocks = [np.linspace(0, 1, nblocks[i]+1) for i in range(2)]
+    
+    def chi(x, block_id):
+        value = np.ones(x.shape[1], dtype=bool)
+        for i,id in enumerate(block_id):
+            if id != 0:
+                value &= blocks[i][id] <= x[i]
+            if id != nblocks[i] - 1:
+                value &= x[i] < blocks[i][id+1]
+        return value
+
+    A = AffineObject()
+    for idx in product(*[range(n) for n in nblocks]):
+        A += [(lambda mu, idx=idx: mu[idx], lambda x, idx=idx: -np.eye(gdim).reshape(-1,1) * chi(x, idx))]
+    b = AffineObject([0.0], [np.zeros(gdim)])
+    c = AffineObject([0.0], [0.0])
+    
+    dbdry = lambda x: np.isclose(x[1], 1.0)
+    nbdry = lambda x: np.isclose(x[1], 0.0)
+    
+    return heat_equation(msh, (A, b, c), f=0, g=0, u0=0, dbdry=dbdry, output_mode=output_mode,
+                         h=h, nbdry=nbdry)
 
 
 def heat_equation_timestepping(msh: mesh.Mesh,

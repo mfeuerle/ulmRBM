@@ -20,6 +20,7 @@ __all__ = [
 
 from collections.abc import Callable
 
+import numpy as np
 from scipy.sparse import csr_array, eye_array, kron
 
 import ufl
@@ -27,7 +28,7 @@ import ufl
 from ulmRBM.core import Matrix, Vector, NO_MU
 from ulmRBM.affine import affine_kron
 from ulmRBM.fenicsx import FEniCSxSpaceWithDirichletBCs, SpaceTimeKey, SpaceTimeFEniCSxSpaceWithDirichletBCs
-from ulmRBM.fenicsx.utils import assemble_matrix
+from ulmRBM.fenicsx.utils import assemble_matrix, point_functional
 from ulmRBM.solver import Solver, DirectSolver
 from ulmRBM.products import MatrixInnerProduct, SchurInnerProduct
 
@@ -153,6 +154,9 @@ def space_time(U: SpaceTimeFEniCSxSpaceWithDirichletBCs, norm: list[dict[SpaceTi
     .. math::
         V_{SPACE \otimes TIME} = \sum_{i=1}^N V_i^{SPACE} \otimes V_i^{TIME}.
     
+    The temporal option ``'end'`` is the point evaluation :math:`e_T e_T^T` at the final time :math:`T`, i.e.
+    ``{TIME: 'end', SPACE: 'l2'}`` adds :math:`\|u(T)\|^2_{L^2(\Omega)}`.
+    
     The suffix ``'dual'`` gives the dual norm with respect to :math:`L^2`, the matrix :math:`M X^{-1} M` with the inner product matrix :math:`X` and the :math:`L^2` matrix :math:`M`, e.g. ``'h10 dual'`` for :math:`H^{-1}(\Omega)`. With dual terms, the inner product is a `SchurInnerProduct`: its matrix and inverse are applied by factorizations of sparse matrices, without assembling the dense :math:`X^{-1}`.
         
     Parameters
@@ -160,7 +164,7 @@ def space_time(U: SpaceTimeFEniCSxSpaceWithDirichletBCs, norm: list[dict[SpaceTi
     U
         Space-time function space
     norm
-        List of dictionaries specifying the space and time inner product matrices, with ``norm[i][KEY]`` being one of the norms provided in this module, such as``'l2'``, ``'h10'``, or ``'h1'``, optionally with the suffix ``'dual'``, and ``KEY`` being a `SpaceTimeKey`.
+        List of dictionaries specifying the space and time inner product matrices, with ``norm[i][KEY]`` being one of the norms provided in this module, such as``'l2'``, ``'h10'``, or ``'h1'``, or ``'end'`` for ``KEY = TIME``, optionally with the suffix ``'dual'``, and ``KEY`` being a `SpaceTimeKey`.
     solver
         Optional, solver used by the inner product for its dual, and for the systems with :math:`X` of the dual terms.
     bcs
@@ -172,7 +176,12 @@ def space_time(U: SpaceTimeFEniCSxSpaceWithDirichletBCs, norm: list[dict[SpaceTi
     """
     
     def matrix(name: str, KEY: SpaceTimeKey):
-        if name.startswith('l2'):
+        if name == 'end':
+            if KEY != TIME: raise ValueError("'end' is only available for TIME.")
+            t_end = np.max(U.space[TIME].mesh.geometry.x, axis=0)
+            eT = np.asarray(point_functional(U.space[TIME], np.array([t_end]))).reshape(-1)
+            M = csr_array(np.outer(eT, eT))
+        elif name.startswith('l2'):
             M = l2(FEniCSxSpaceWithDirichletBCs(U.space[KEY], []), bcs=False)._M(NO_MU)
         elif name.startswith('h10'):
             M = h10(FEniCSxSpaceWithDirichletBCs(U.space[KEY], []), bcs=False)._M(NO_MU)
@@ -194,6 +203,7 @@ def space_time(U: SpaceTimeFEniCSxSpaceWithDirichletBCs, norm: list[dict[SpaceTi
         for KEY in SpaceTimeKey:
             name = n[KEY].removesuffix('dual').strip()
             if n[KEY].endswith('dual'):
+                if name == 'end': raise ValueError("'end' has no dual.")
                 M = matrix('l2', KEY)
                 factors[KEY] = (M, matrix(name, KEY), M)
             else:

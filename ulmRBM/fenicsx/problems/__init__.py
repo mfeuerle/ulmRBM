@@ -17,6 +17,7 @@ Heat Equation Problems
     heat_equation
     heat_equation_timestepping
     simple_heat
+    instationary_thermal_block
     simple_heat_timestepping
     
 Wave Equation Problems

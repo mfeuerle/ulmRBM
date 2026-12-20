@@ -44,3 +44,8 @@ def test_dual_norm(space, dual):
 def test_without_dual_is_matrix(space):
     ip = norms.space_time(space, [{SPACE: 'h10', TIME: 'l2'}], solver=DirectSolver())
     assert not isinstance(ip, SchurInnerProduct)
+
+
+def test_end_has_no_dual(space):
+    with pytest.raises(ValueError):
+        norms.space_time(space, [{SPACE: 'l2', TIME: 'end dual'}])
