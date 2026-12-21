@@ -14,7 +14,7 @@ import pytest
 
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import (
-    InnerProduct, EuclideanInnerProduct, MatrixInnerProduct, OperatorInnerProduct,
+    InnerProduct, EuclideanInnerProduct, MatrixInnerProduct, OperatorInnerProduct, SchurInnerProduct,
     InverseInnerProduct, RestrictedInnerProduct, orthonormalize,
 )
 from ulmRBM.solver import DirectSolver
@@ -143,6 +143,29 @@ class TestParametricMatrixInnerProduct(InnerProductContract):
     def case(self, request):
         M = AffineLinear([lambda mu: mu, 1.0], [to_format(M0, request.param), to_format(M1, request.param)])
         return MatrixInnerProduct(M, solver=DirectSolver()), lambda mu: mu * M0 + M1
+
+
+class TestSchurInnerProduct(InnerProductContract):
+    """M = K + sum_i C_i^T X_i^{-1} C_i with two terms of different sizes."""
+
+    @pytest.fixture(params=['dense', 'sparse'])
+    def case(self, request):
+        rng = np.random.default_rng(5)
+        C1, C2 = rng.standard_normal((4, N)), rng.standard_normal((N + 2, N))
+        X1, X2 = spd(6, 4), spd(7, N + 2)
+        f = lambda A: to_format(A, request.param)
+        ip = SchurInnerProduct(f(M0), [(f(C1.T), f(X1), f(C1)), (f(C2.T), f(X2), f(C2))], solver=DirectSolver())
+        M = M0 + C1.T @ np.linalg.solve(X1, C1) + C2.T @ np.linalg.solve(X2, C2)
+        return ip, lambda mu: M
+
+    def test_dual_by_one_factorization(self, rng):
+        """The dual needs one factorization of the block matrix, the matrix one of each X_i."""
+        solver = CountingSolver()
+        C = rng.standard_normal((4, N))
+        ip = SchurInnerProduct(M0, [(C.T, spd(6, 4), C)], solver=solver)
+        u = rng.standard_normal((N, 2))
+        ip.dual.riesz(None, u), ip.dual.riesz(None, u), ip.riesz(None, u), ip.riesz(None, u)
+        assert solver.count == 2
 
 
 class TestInverseInnerProduct(InnerProductContract):

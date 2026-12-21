@@ -20,7 +20,7 @@ __all__ = [
 
 from collections.abc import Callable
 
-from scipy.linalg import inv
+from scipy.sparse import csr_array, eye_array, kron
 
 import ufl
 
@@ -29,7 +29,7 @@ from ulmRBM.affine import affine_kron
 from ulmRBM.fenicsx import FEniCSxSpaceWithDirichletBCs, SpaceTimeKey, SpaceTimeFEniCSxSpaceWithDirichletBCs
 from ulmRBM.fenicsx.utils import assemble_matrix
 from ulmRBM.solver import Solver, DirectSolver
-from ulmRBM.products import MatrixInnerProduct
+from ulmRBM.products import MatrixInnerProduct, SchurInnerProduct
 
 SPACE = SpaceTimeKey.SPACE
 TIME  = SpaceTimeKey.TIME
@@ -152,41 +152,59 @@ def space_time(U: SpaceTimeFEniCSxSpaceWithDirichletBCs, norm: list[dict[SpaceTi
     
     .. math::
         V_{SPACE \otimes TIME} = \sum_{i=1}^N V_i^{SPACE} \otimes V_i^{TIME}.
+    
+    The suffix ``'dual'`` gives the dual norm with respect to :math:`L^2`, the matrix :math:`M X^{-1} M` with the inner product matrix :math:`X` and the :math:`L^2` matrix :math:`M`, e.g. ``'h10 dual'`` for :math:`H^{-1}(\Omega)`. With dual terms, the inner product is a `SchurInnerProduct`: its matrix and inverse are applied by factorizations of sparse matrices, without assembling the dense :math:`X^{-1}`.
         
     Parameters
     ----------
     U
         Space-time function space
     norm
-        List of dictionaries specifying the space and time inner product matrices, with ``norm[i][KEY]`` being one of the norms provided in this module, such as``'l2'``, ``'h10'``, or ``'h1'``, and ``KEY`` being a `SpaceTimeKey`. In addition, the suffix ``'dual'`` can be used to indicate that the dual inner product matrix should be used, e.g., ``'h10 dual'``.
+        List of dictionaries specifying the space and time inner product matrices, with ``norm[i][KEY]`` being one of the norms provided in this module, such as``'l2'``, ``'h10'``, or ``'h1'``, optionally with the suffix ``'dual'``, and ``KEY`` being a `SpaceTimeKey`.
     solver
-        Optional, solver used by ``MatrixInnerProduct`` for dual inner product of :math:`V_{SPACE \otimes TIME}`.
+        Optional, solver used by the inner product for its dual, and for the systems with :math:`X` of the dual terms.
     bcs
         If ``True``, the inner product is restricted to the free dofs of ``U``.
+    
+    Returns
+    -------
+    The inner product, a `MatrixInnerProduct` without dual terms, otherwise a `SchurInnerProduct`.
     """
     
-    M = []
+    def matrix(name: str, KEY: SpaceTimeKey):
+        if name.startswith('l2'):
+            M = l2(FEniCSxSpaceWithDirichletBCs(U.space[KEY], []), bcs=False)._M(NO_MU)
+        elif name.startswith('h10'):
+            M = h10(FEniCSxSpaceWithDirichletBCs(U.space[KEY], []), bcs=False)._M(NO_MU)
+        elif name.startswith('h1'):
+            M = h1(FEniCSxSpaceWithDirichletBCs(U.space[KEY], []), bcs=False)._M(NO_MU)
+        else:
+            raise ValueError(f"Unknown norm {name} for {KEY}.")
+        return M[:, U.dofs[KEY]][U.dofs[KEY], :] if bcs else M
     
-    for n in norm:
-        Mn = {}
+    names = [{KEY: n[KEY].lower() for KEY in SpaceTimeKey} for n in norm]
+    if not any(n[KEY].endswith('dual') for n in names for KEY in SpaceTimeKey):
+        M = sum([affine_kron(matrix(n[SPACE], SPACE), matrix(n[TIME], TIME)) for n in names])(NO_MU)
+        return MatrixInnerProduct(M, solver)
+    
+    # a dual factor M X^{-1} M is written as L X^{-1} R with L = R = M, another factor F as L = X = I, R = F
+    K, terms = None, []
+    for n in names:
+        factors = {}
         for KEY in SpaceTimeKey:
-            if n[KEY].lower().startswith('l2'):
-                Mn[KEY] = l2(FEniCSxSpaceWithDirichletBCs(U.space[KEY], []), bcs=False)._M(NO_MU)
-            elif n[KEY].lower().startswith('h10'):
-                Mn[KEY] = h10(FEniCSxSpaceWithDirichletBCs(U.space[KEY], []), bcs=False)._M(NO_MU)
-            elif n[KEY].lower().startswith('h1'):
-                Mn[KEY] = h1(FEniCSxSpaceWithDirichletBCs(U.space[KEY], []), bcs=False)._M(NO_MU)
+            name = n[KEY].removesuffix('dual').strip()
+            if n[KEY].endswith('dual'):
+                M = matrix('l2', KEY)
+                factors[KEY] = (M, matrix(name, KEY), M)
             else:
-                raise ValueError(f"Unknown norm {n[KEY]} for {KEY}.")
-        M.append(Mn)
-        
-    if bcs:
-        M = [{KEY: Mi[KEY][:, U.dofs[KEY]][U.dofs[KEY], :] for KEY in SpaceTimeKey} for Mi in M]
-        
-    for i,n in enumerate(norm):
-        for KEY in SpaceTimeKey:
-            if n[KEY].lower().endswith('dual'):
-                M[i][KEY] = inv(M[i][KEY].toarray(), assume_a='pos')
-        
-    M = sum([affine_kron(Mi[SPACE], Mi[TIME]) for Mi in M])(NO_MU)
-    return MatrixInnerProduct(M, solver)
+                F = matrix(name, KEY)
+                I = eye_array(F.shape[0], format='csr')
+                factors[KEY] = (I, I, F)
+        (Ls, Xs, Rs), (Lt, Xt, Rt) = factors[SPACE], factors[TIME]
+        if any(n[KEY].endswith('dual') for KEY in SpaceTimeKey):
+            terms.append((kron(Ls, Lt, format='csr'), kron(Xs, Xt, format='csc'), kron(Rs, Rt, format='csr')))
+        else:
+            K = kron(Rs, Rt, format='csr') if K is None else K + kron(Rs, Rt, format='csr')
+    if K is None:
+        K = csr_array((terms[0][0].shape[0],) * 2)
+    return SchurInnerProduct(K, terms, solver)

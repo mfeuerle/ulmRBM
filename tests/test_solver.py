@@ -271,6 +271,29 @@ class TestSolvableObject:
         np.testing.assert_allclose(obj.solve(0.5, b), np.linalg.solve(A_ref(0.5), b), rtol=TOL)
         assert solver.count == 3
 
+    def test_discard_all_factorizations(self, obj, solver, rng):
+        """Without mu all held factorizations are released, the one of the last solve only with last."""
+        b = rng.standard_normal(A0.shape[0])
+        obj.factorize(0.5)
+        obj.factorize(1.0)
+        obj.solve(1.5, b)
+        obj.discard_factorization()
+        obj.solve(1.5, b)
+        assert solver.count == 3
+        np.testing.assert_allclose(obj.solve(0.5, b), np.linalg.solve(A_ref(0.5), b), rtol=TOL)
+        obj.solve(1.0, b)
+        assert solver.count == 5
+
+    def test_discard_last(self, obj, solver, rng):
+        b = rng.standard_normal(A0.shape[0])
+        obj.solve(1.5, b)
+        obj.discard_factorization(0.5, last=True)   # other mu: the last one is kept
+        obj.solve(1.5, b)
+        assert solver.count == 1
+        obj.discard_factorization(last=True)
+        obj.solve(1.5, b)
+        assert solver.count == 2
+
     def test_constant_matrix_is_inverted_once(self, solver, rng):
         obj = _SolvableObject(A0, solver)
         x = rng.standard_normal(A0.shape[0])

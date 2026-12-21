@@ -21,6 +21,7 @@ Concrete inner product implementations.
     
      EuclideanInnerProduct
      MatrixInnerProduct
+     SchurInnerProduct
      OperatorInnerProduct
      
 Functions
@@ -40,6 +41,7 @@ __all__ = [
     'RestrictedInnerProduct',
     'EuclideanInnerProduct',
     'MatrixInnerProduct',
+    'SchurInnerProduct',
     'OperatorInnerProduct',
     'orthonormalize',
 ]
@@ -490,6 +492,86 @@ class MatrixInnerProduct(InnerProduct[Mu]):
             return MatrixInnerProduct(basis.T @ M @ basis)
         else:
             return super()._restrict(basis)
+
+
+class SchurInnerProduct(InnerProduct[Mu]):
+    r"""
+    Inner product whose matrix is the Schur complement
+
+    .. math::
+        M = K + \sum_{i=1}^m L_i X_i^{-1} R_i
+        \quad\text{of}\quad
+        A = \begin{bmatrix} K & L_1 & \cdots & L_m \\ -R_1 & X_1 & & \\ \vdots & & \ddots & \\ -R_m & & & X_m \end{bmatrix}.
+
+    :math:`M` is not assembled: :math:`M u` needs solves with the :math:`X_i`, and :math:`M^{-1} f` is the first block of :math:`A^{-1} (f, 0, \ldots, 0)`. For sparse :math:`K, L_i, X_i, R_i`, factorizations of sparse matrices give :math:`M` and :math:`M^{-1}` exactly, also if :math:`M` is dense.
+    """
+
+    def __init__(self,
+                 K: Matrix,
+                 terms: list[tuple[Matrix, Matrix, Matrix]],
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
+        r"""
+
+        Parameters
+        ----------
+        K
+            Matrix :math:`K` of shape ``(n, n)``.
+        terms
+            The triples :math:`(L_i, X_i, R_i)` of shapes ``(n, m_i)``, ``(m_i, m_i)`` and ``(m_i, n)``, with invertible :math:`X_i`; :math:`M` has to be symmetric positive definite.
+        solver
+            Optional, solver for the systems with :math:`X_i` and with :math:`A` (used for the dual inner product).
+        """
+        super().__init__(K.shape, False)
+        self._K: Matrix = K
+        r"""The matrix :math:`K`."""
+        self._terms: list[tuple[Matrix, Matrix, Matrix]] = list(terms)
+        r"""The triples :math:`(L_i, X_i, R_i)`."""
+        self._X: list[_SolvableObject[Mu]] = [_SolvableObject(X, solver) for _, X, _ in self._terms]
+        r"""Solvers of the systems with :math:`X_i`."""
+        if solver is not None:
+            self._inverse.set_solver(solver)
+
+    def riesz(self, mu: Mu, u: Vector) -> Vector:
+        result = self._K @ u
+        for (L, _, R), X in zip(self._terms, self._X):
+            result = result + L @ X.solve(NO_MU, R @ u)
+        return result
+
+    def _get_inverse(self) -> InnerProduct[Mu]:
+        return _InverseSchurInnerProduct(self)
+
+
+class _InverseSchurInnerProduct(InverseInnerProduct[Mu]):
+    r"""Inverse of a `SchurInnerProduct`: :math:`M^{-1} f` is the first block of :math:`A^{-1} (f, 0, \ldots, 0)`, solving the systems with :math:`A`."""
+
+    _ip: SchurInnerProduct[Mu]
+
+    def __init__(self,
+                 ip: SchurInnerProduct[Mu],
+                 solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None = None):
+        r"""
+
+        Parameters
+        ----------
+        ip
+            The `SchurInnerProduct` to invert.
+        solver
+            Optional, solver for the systems with :math:`A`.
+        """
+        super().__init__(ip, solver)
+        m = len(ip._terms)
+        blocks = [[ip._K] + [L for L, _, _ in ip._terms]]
+        for i, (_, X, R) in enumerate(ip._terms):
+            row = [None] * (m + 1)
+            row[0], row[i + 1] = -R, X
+            blocks.append(row)
+        self._set_matrix(sp.sparse.block_array(blocks, format='csc'))
+
+    def riesz(self, mu: Mu, u: Vector) -> Vector:
+        n = self.shape[0]
+        b = np.zeros((self._matrix().shape[0], *u.shape[1:]))
+        b[:n] = u
+        return self.solve(mu, b)[:n]
 
 
 class OperatorInnerProduct(RestrictedInnerProduct[Mu]):

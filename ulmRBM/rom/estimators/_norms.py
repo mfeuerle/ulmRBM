@@ -295,12 +295,12 @@ class _TimeSteppingNormEvaluator(_BasisFollower[Mu]):
         """
         evaluator = _FullNormEvaluator if fom.W.is_parametric else _AffineNormEvaluator
         LI, LE = fom.LI.B, fom.LE.B
-        zero_I = sp.csr_matrix(LI.shape) if any(sp.issparse(d) for d in LI.data) else np.zeros(LI.shape)
-        zero_E = sp.csr_matrix(LE.shape) if any(sp.issparse(d) for d in LE.data) else np.zeros(LE.shape)
+        zero_I = sp.csr_array(LI.shape) if any(sp.issparse(d) for d in LI.data) else np.zeros(LI.shape)
+        zero_E = sp.csr_array(LE.shape) if any(sp.issparse(d) for d in LE.data) else np.zeros(LE.shape)
         A = AffineLinear([(theta, _hstack(LI_q, zero_E)) for theta, LI_q in LI] + [(theta, _hstack(zero_I, -LE_q)) for theta, LE_q in LE])
         self._residual: _NormEvaluator[Mu] = evaluator(fom.W.dual, fom.b, A)
         r"""Evaluator of the dual norms of the residuals for the block basis :math:`\tilde W`."""
-        self._initial: _NormEvaluator[Mu] = evaluator(fom.W, fom.u0, wrap_affinelinear(sp.identity(fom.n, format='csr')))
+        self._initial: _NormEvaluator[Mu] = evaluator(fom.W, fom.u0, wrap_affinelinear(sp.eye_array(fom.n, format='csr')))
         r"""Evaluator of the error of the initial value for the basis :math:`W`."""
         super().__init__()
     

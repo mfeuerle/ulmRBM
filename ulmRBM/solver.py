@@ -131,12 +131,23 @@ class DirectSolver(Solver):
     r"""
     Direct solver based on a factorization of the matrix.
 
-    - sparse square matrices: LU factorization :func:`scipy.sparse.linalg.splu`,
+    - sparse square matrices: LU factorization :func:`scipy.sparse.linalg.splu`, with the ordering ``'MMD_AT_PLUS_A'`` for matrices with a nearly symmetric pattern (as of finite elements) and threshold pivoting that prefers the diagonal,
     - dense square matrices: LU factorization :func:`scipy.linalg.lu_factor`,
     - rectangular matrices: QR factorization of the matrix or its transpose (whichever has more rows), giving the least-squares solution of the overdetermined system (sparse matrices are converted to dense ones).
 
     The factorization is used for the system and the transposed system. Implicitly given matrices (`LinearOperator`, Kronecker products) are assembled. A singular square matrix raises a :class:`numpy.linalg.LinAlgError`.
     """
+
+    def __init__(self, pivot_threshold: float = 0.1):
+        r"""
+
+        Parameters
+        ----------
+        pivot_threshold
+            Threshold of the sparse LU factorization: the diagonal entry is the pivot if its modulus is at least ``pivot_threshold`` times the largest one of its column, ``1`` is partial pivoting. Smaller values keep the ordering, e.g. of saddle point systems, at the risk of less stability.
+        """
+        self.pivot_threshold: float = pivot_threshold
+        r"""Threshold of the sparse LU factorization."""
 
     def _invert(self, A: Matrix) -> _Inverse:
         A = _assemble(A)
@@ -145,7 +156,8 @@ class DirectSolver(Solver):
         if sp.sparse.issparse(A):
             if square:
                 try:
-                    lu = splu(sp.sparse.csc_array(A))
+                    lu = splu(sp.sparse.csc_array(A), permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=self.pivot_threshold,
+                              options=dict(SymmetricMode=self.pivot_threshold < 1))
                 except RuntimeError as e:
                     raise np.linalg.LinAlgError(f"Singular matrix: {e}") from e
                 return lambda b, transpose, x0: lu.solve(b, trans='T' if transpose else 'N')
@@ -332,6 +344,10 @@ def wrap_solver(solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]
     return solver
 
 
+_ALL = object()
+r"""Default of `_SolvableObject.discard_factorization`: all held factorizations (``None`` is a parameter value, `ulmRBM.core.NO_MU`)."""
+
+
 class _SolvableObject(Generic[Mu]):
     r"""
     Base class for objects that solve linear systems with a (parametric) matrix :math:`A(\mu)` of shape ``(m, n)``, ``m >= n``, by `solve`.
@@ -442,17 +458,24 @@ class _SolvableObject(Generic[Mu]):
             inverse = self._new_inverse(mu)  # first, as setting the default solver discards all factorizations
             self._held.append((_copy_mu(mu), inverse))
 
-    def discard_factorization(self, mu: Mu):
+    def discard_factorization(self, mu: Mu = _ALL, last: bool = False):
         r"""
-        Release a factorization held by `factorize`.
+        Release the factorization held by `factorize` for :math:`\mu`, or without ``mu`` all of them.
 
         Parameters
         ----------
         mu
-            Parameter value :math:`\mu`.
+            Optional, parameter value :math:`\mu`.
+        last
+            Whether to release also the factorization of the last solve (for :math:`\mu` if given).
         """
         if self._transposed is not None:
-            self._transposed.discard_factorization(mu)
+            self._transposed.discard_factorization(mu, last)
+            return
+        if last and self._last is not None and (mu is _ALL or self._matches(self._last[0], mu)):
+            self._last = None
+        if mu is _ALL:
+            self._held = []
             return
         self._held = [(other, inverse) for other, inverse in self._held if not self._matches(other, mu)]
 
