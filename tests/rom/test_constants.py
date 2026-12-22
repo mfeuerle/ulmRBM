@@ -5,6 +5,8 @@ analytically known constants (`tests.problems.StationaryProblem`). The affine te
 positive semi-definite with positive coefficients, which is the assumption of the Min/Max-Theta estimators.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 from scipy.linalg import block_diag
@@ -14,6 +16,7 @@ from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
 from ulmRBM.rom.estimators import StabilityEstimator, ContinuityEstimator, ExactStability, ExactContinuity, MinThetaStability, MaxThetaContinuity, SCMStability, SCMContinuity, greedy_estimator
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import EuclideanInnerProduct
+from ulmRBM.rom.estimators._constants import _scm
 from ulmRBM.rom.estimators._constants._scm import _solve_lp
 from ulmRBM.rom.estimators._mixins import _TwoSided
 from ulmRBM.rom.estimators._enrichable import _Enrichable
@@ -325,6 +328,7 @@ class TestSCMStability(OfflineEstimatorContract):
         """If the linear program cannot be solved, a warning is issued and the trivial bound is used."""
         estimator = self.make(operator)
         estimator.enrich(TRAIN[0])
+        monkeypatch.setattr('ulmRBM.rom.estimators._constants._scm.highspy', None)  # the scipy path
         monkeypatch.setattr('ulmRBM.rom.estimators._constants._scm.linprog', lambda *args, **kwargs: OptimizeResult(status=4, message='failed', fun=None))
         with pytest.warns(RuntimeWarning, match="linear program"):
             assert estimator(TEST[0]) == (0.0 if self.constant == 'stability' else np.inf)
@@ -362,6 +366,24 @@ def test_solve_lp_with_equality():
     no_ub = (np.zeros((0, 2)), np.zeros(0))
     assert _solve_lp(c, *no_ub, bounds) == pytest.approx(-1.0)
     assert _solve_lp(c, *no_ub, bounds, A_eq=np.array([[1.0, 1.0]]), b_eq=np.array([1.0])) == pytest.approx(0.0)
+
+
+@pytest.mark.skipif(_scm.highspy is None, reason="highspy is not installed")
+def test_solve_lp_highspy_matches_scipy(monkeypatch):
+    """highspy and scipy.optimize.linprog give the same minimum, also with equality constraints and infeasibility."""
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        k, m = int(rng.integers(2, 6)), int(rng.integers(0, 20))
+        args = (rng.standard_normal(k), -rng.random((m, k)), -0.1 * rng.random(m), np.tile([-5.0, 5.0], (k, 1)))
+        eq = (np.ones((1, k)), np.ones(1))
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            fast = [_solve_lp(*args), _solve_lp(*args, *eq)]
+            monkeypatch.setattr(_scm, 'highspy', None)
+            slow = [_solve_lp(*args), _solve_lp(*args, *eq)]
+            monkeypatch.undo()
+        for a, b in zip(fast, slow):
+            assert (a is None and b is None) or a == pytest.approx(b, abs=1e-10)
 
 
 @pytest.mark.parametrize("estimator_class, coercive, symmetric, expected", [

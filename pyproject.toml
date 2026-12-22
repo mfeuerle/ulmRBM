@@ -9,6 +9,10 @@ description = "Reduced Basis Methods for Parametrized Partial Differential Equat
 authors = [{ name = "Moritz Feuerle (Ulm University)" }]
 requires-python = ">=3.12"
 
+[project.optional-dependencies]
+# much faster linear programs of the (natural-norm) SCM, otherwise scipy.optimize.linprog
+scm = ["highspy"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["ulmRBM*"]

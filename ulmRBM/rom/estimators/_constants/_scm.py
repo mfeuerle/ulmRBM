@@ -16,6 +16,14 @@ import numpy as np
 from scipy.optimize import linprog
 from scipy.sparse.linalg import LinearOperator
 
+try:  # optional, much faster for the many small linear programs of the SCM than scipy.optimize.linprog
+    import highspy
+except ImportError:
+    highspy = None
+
+_highs = None
+r"""The `highspy` solver, created once and reused for all linear programs."""
+
 from ulmRBM.core import Mu, NO_MU, _warn_if_not_dense
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 from ulmRBM.solver import DirectSolver, _eigenvalues
@@ -114,12 +122,42 @@ def _solve_lp(c: np.ndarray, A_ub: np.ndarray, b_ub: np.ndarray, bounds: np.ndar
     Returns
     -------
     The minimum, ``None`` with a warning if the solver fails.
+    
+    .. note::
+        Solved by `highspy` if installed, otherwise by `scipy.optimize.linprog` (with the same solver, but a large
+        overhead for small programs).
     """
-    res = linprog(c, A_ub, b_ub, A_eq, b_eq, bounds=bounds)
-    if res.status != 0:
-        warn(f"The linear program of the SCM could not be solved, using a trivial bound instead: {res.message}", RuntimeWarning)
+    if highspy is None:
+        res = linprog(c, A_ub, b_ub, A_eq, b_eq, bounds=bounds)
+        if res.status != 0:
+            warn(f"The linear program of the SCM could not be solved, using a trivial bound instead: {res.message}", RuntimeWarning)
+            return None
+        return res.fun
+    
+    A = A_ub if A_eq is None else np.vstack([A_ub, A_eq])
+    lp = highspy.HighsLp()
+    lp.num_col_, lp.num_row_ = len(c), A.shape[0]
+    lp.col_cost_ = np.asarray(c, dtype=float)
+    lp.col_lower_, lp.col_upper_ = np.asarray(bounds[:, 0], dtype=float), np.asarray(bounds[:, 1], dtype=float)
+    lower = np.full(len(b_ub), -highspy.kHighsInf)
+    lp.row_lower_ = lower if A_eq is None else np.concatenate([lower, b_eq])
+    lp.row_upper_ = np.asarray(b_ub, dtype=float) if A_eq is None else np.concatenate([b_ub, b_eq]).astype(float)
+    lp.a_matrix_.format_ = highspy.MatrixFormat.kRowwise
+    lp.a_matrix_.start_ = np.arange(0, A.size + 1, A.shape[1], dtype=np.int32)
+    lp.a_matrix_.index_ = np.tile(np.arange(A.shape[1], dtype=np.int32), A.shape[0])
+    lp.a_matrix_.value_ = np.asarray(A, dtype=float).ravel()
+    global _highs
+    if _highs is None:
+        _highs = highspy.Highs()
+        _highs.setOptionValue('output_flag', False)
+    solver = _highs
+    solver.passModel(lp)
+    solver.run()
+    status = solver.getModelStatus()
+    if status != highspy.HighsModelStatus.kOptimal:
+        warn(f"The linear program of the SCM could not be solved, using a trivial bound instead: {solver.modelStatusToString(status)}", RuntimeWarning)
         return None
-    return res.fun
+    return solver.getInfo().objective_function_value
 
 
 class _SCMBase(_TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):

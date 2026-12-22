@@ -21,7 +21,7 @@ from ulmRBM.solver import _eigenvalues
 
 from .._mixins import _LowerBound, _TwoSided, _OperatorBased, _TrainableAnchor, _AnchorBased
 from ._interface import StabilityEstimator
-from ._scm import _solve_lp, _start_vector, _euclidean_distance, _nearest_neighbors
+from ._scm import _solve_lp, _start_vector, _euclidean_distance
 
 
 class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[Mu]):
@@ -113,6 +113,8 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
         r""":math:`\tau_{\bar\mu}(\mu')` of the samples :math:`\mu' \neq \bar\mu`."""
         self._Y: np.ndarray = np.zeros((0, Q))
         r""":math:`y(w)` of the received vectors :math:`w` as rows."""
+        self._lower_bounds: dict[bytes, float] = {}
+        r"""Lower bounds :math:`\tau^{\text{LB}}(\mu)` by :math:`\theta(\mu)`, valid until the next enrichment."""
 
         if box == 'exact':
             self._box: np.ndarray = self._exact_box(eigenvalues)
@@ -138,10 +140,13 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
 
     def _lower_bound(self, mu: Mu) -> float:
         theta = self._theta(mu)
-        val = _solve_lp(theta, -self._thetas, -self._taus, self._box, self._theta_bar.reshape(1, -1), np.ones(1))
-        if val is None:
-            val = np.sum(np.minimum(theta * self._box[:, 0], theta * self._box[:, 1]))
-        return val
+        key = theta.tobytes()
+        if key not in self._lower_bounds:
+            val = _solve_lp(theta, -self._thetas, -self._taus, self._box, self._theta_bar.reshape(1, -1), np.ones(1))
+            if val is None:
+                val = np.sum(np.minimum(theta * self._box[:, 0], theta * self._box[:, 1]))
+            self._lower_bounds[key] = val
+        return self._lower_bounds[key]
 
     def _upper_bound(self, mu: Mu) -> float:
         return np.min(self._Y @ self._theta(mu), initial=np.inf)
@@ -153,6 +158,7 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
         (tau,), (w,) = self._eigenpairs(self.B.B(mu), 'SA', self._tau_method, options)
         self._thetas = np.vstack([self._thetas, self._theta(mu)])
         self._taus = np.append(self._taus, tau)
+        self._lower_bounds.clear()
         self._tau_vectors = np.column_stack([self._tau_vectors, w])
         self._add_vectors(w.reshape(-1, 1))
 
@@ -279,7 +285,7 @@ class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
                  B: ParametricOperator[Mu],
                  M: int = 20,
                  Mmin: int | None = None,
-                 Mmax: int | None = None,
+                 Mmax: int | float = np.inf,
                  box: str | None = None,
                  eigenvalues: str = 'direct',
                  tau: str = 'direct',
@@ -296,7 +302,7 @@ class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
         Mmin
             Number of anchors with a positive lower bound of :math:`\tau_k(\mu)` searched for online: if less than ``Mmin`` of the ``M`` nearest anchors give one, further anchors are evaluated in the order of their distance to :math:`\mu`, up to ``Mmax``. Defaults to ``ceil(0.2 * M)``.
         Mmax
-            Optional, maximal number of anchors evaluated online, defaults to ``2 M``.
+            Maximal number of anchors evaluated online. By default all anchors, if necessary; with a limit, the bounds might be infinite although an anchor covers :math:`\mu`.
         box
             Optional, box of the linear programs (see `_NaturalNormAnchor`): ``'exact'``, the eigenvalues of :math:`\frac12 (B_q^T V^{-1} B(\bar\mu) + B(\bar\mu)^T V^{-1} B_q)` relative to :math:`B(\bar\mu)^T V^{-1} B(\bar\mu)`, or ``'bound'``, :math:`|y_q| \leq \gamma_q / \beta(\bar\mu)` with :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}`. Defaults to ``'bound'``, for parametric :math:`U` to ``'exact'``.
         eigenvalues
@@ -309,7 +315,6 @@ class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
             Optional, options for `scipy.sparse.linalg.eigsh`.
         """
         Mmin = int(np.ceil(0.2 * M)) if Mmin is None else Mmin
-        Mmax = 2 * M if Mmax is None else Mmax
         if not Mmin <= M <= Mmax:
             raise ValueError(f"Expected Mmin <= M <= Mmax, got Mmin={Mmin}, M={M}, Mmax={Mmax}.")
         if B.V.is_parametric:
@@ -334,7 +339,7 @@ class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
         self._dist = dist if dist is not None else _euclidean_distance
         self._M: int = M
         self._Mmin: int = Mmin
-        self._Mmax: int = Mmax
+        self._Mmax: int | float = Mmax
         self._gammas: np.ndarray | None = None
         r""":math:`\gamma_q` for ``'bound'`` and parameter-independent :math:`U`."""
         self._anchors: list[_NaturalNormAnchor[Mu]] = []
@@ -511,10 +516,12 @@ class _NaturalNormSCMEstimator(_AnchorBased[_NaturalNormAnchor[Mu]]):
         """
         core = self.core
         anchors = core.anchors
-        order = _nearest_neighbors(mu, [anchor.anchor for anchor in anchors], core._Mmax, core._dist)
         positive = []
+        if not anchors:
+            return positive
+        order = np.argsort(core._dist(mu, [anchor.anchor for anchor in anchors]))
         for i, k in enumerate(order):
-            if i >= core._M and len(positive) >= core._Mmin:
+            if i >= core._Mmax or (i >= core._M and len(positive) >= core._Mmin):
                 break
             tau = anchors[k](mu)
             if tau > 0:

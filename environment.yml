@@ -16,6 +16,8 @@ dependencies:
   # for space-time kronecker products (optional)
   - pip:
       - git+https://github.com/mfeuerle/kron
+  # for the many small linear programs of the (natural-norm) SCM (optional, otherwise scipy.optimize.linprog)
+  - highspy
   # for testing
   - pytest
   - pytest-cov

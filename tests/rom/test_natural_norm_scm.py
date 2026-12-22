@@ -283,6 +283,16 @@ def test_stability_anchor_search(problem, monkeypatch):
         assert len(stability._positive_anchors(mu)) == expected
 
 
+def test_stability_evaluates_nearest_anchors(problem, monkeypatch):
+    """The ``M`` nearest anchors are evaluated, not the first ones, and without ``Mmax`` all anchors if necessary."""
+    anchors = [np.array([0.5 + 0.25 * i, 1.0]) for i in range(6)]
+    stability = make_stability(problem, anchors=anchors, M=2, Mmin=1)
+    monkeypatch.setattr(_NaturalNormAnchor, '_lower_bound', lambda self, mu: 1.0)
+    assert {k for k, _ in stability._positive_anchors(anchors[-1])} == {4, 5}
+    monkeypatch.setattr(_NaturalNormAnchor, '_lower_bound', lambda self, mu: 1.0 if self.anchor[0] == 0.5 else -1.0)
+    assert [k for k, _ in stability._positive_anchors(anchors[-1])] == [0]
+
+
 def test_stability_nn_scm_output_bound():
     """NN-SCM: ``StabilityDualError`` with the natural-norm SCM bounds the dual norm :math:`\\|B(\\mu)^{-*} l(\\mu)\\|_V`."""
     problem = Problem(galerkin=False)
