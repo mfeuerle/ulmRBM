@@ -435,6 +435,22 @@ def test_joint_natural_norm_scm_greedy(problem):
         assert any(anchor.bounds(mu, lower=True) > 0 for anchor in core.anchors)
 
 
+@pytest.mark.parametrize("display", [True, False])
+def test_progress_output(problem, capsys, display):
+    """The algorithms print their progress (anchors, enrichments, rounds) only with ``display``."""
+    fom, _ = make_fom(problem)
+    mus = TRAIN[::8]
+    natural_norm_scm_greedy(NaturalNormSCMCore(fom, box='exact'), TRAIN, tol=0.2, phi=lambda mu, mu_bar: 0.9, display=display)
+    certified_natural_norm_scm_greedy(NaturalNormSCMStability(NaturalNormSCMCore(fom, box='exact')), mus, tol=0.2, max_rounds=1, display=display)
+    core = NaturalNormSCMCore(fom, box='exact')
+    joint_natural_norm_scm_greedy([NaturalNormSCMStability(core), NaturalNormDualError(core)], mus, tol=0.2, max_rounds=1, display=display)
+    out = capsys.readouterr().out
+    if not display:
+        assert out == ""
+        return
+    for text in ("adding anchor", "enriching at", "round 1", "estimator 1: ", "finished"):
+        assert text in out
+
 
 # --- NaturalNormDualError
 

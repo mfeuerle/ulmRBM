@@ -40,6 +40,28 @@ class AnchorBasedTrainableEstimator[Anchor: _TrainableAnchor](_Assessable, _Anch
 
 
 
+def _logger(display: bool, start_time: float | None = None) -> Callable[[str], None]:
+    r"""
+    Progress output with the elapsed time, printed at once (also into a pipe).
+
+    Parameters
+    ----------
+    display
+        Whether to print, otherwise the messages are discarded.
+    start_time
+        Optional, start of the time measurement (`time.time`), defaults to now.
+
+    Returns
+    -------
+    The function printing a message.
+    """
+    start_time = time.time() if start_time is None else start_time
+    def log(message: str):
+        if display:
+            print(f"{time.time() - start_time:7.1f}s: {message}", flush=True)
+    return log
+
+
 def _get_max_indicator(estimator: _Assessable, mu_train: np.ndarray) -> tuple[float, int]:
     r"""
     Largest indicator of ``estimator`` over ``mu_train``, see `_Assessable.indicator`.
@@ -69,7 +91,8 @@ def greedy_estimator(
     mu_train: list[Mu],
     N: int = 100,
     tol: float = 1e-1,
-    callback: Callable[[_Enrichable[Mu], Mu], None] | None = None
+    callback: Callable[[_Enrichable[Mu], Mu], None] | None = None,
+    display: bool = True,
 ) -> tuple[int, np.ndarray, np.ndarray]:
     r"""Greedy algorithm to train an estimator.
     
@@ -87,6 +110,8 @@ def greedy_estimator(
         Tolerance of the largest indicator for the stopping criterion.
     callback
         Optional, callback called after each enrichment with signature ``(estimator, mu)``, where ``mu`` is the parameter value of the last enrichment.
+    display
+        Whether to print the progress.
             
     Returns
     -------
@@ -100,8 +125,8 @@ def greedy_estimator(
     if not (isinstance(estimator, _Assessable) and isinstance(estimator, _Enrichable)):
         raise TypeError(f"{estimator.__class__.__name__} cannot be trained: it needs an indicator and an enrich method.")
     
-    print(f"Starting greedy for {estimator.__class__.__name__} estimator")
-    start_time = time.time()
+    log = _logger(display)
+    log(f"Greedy for {estimator.__class__.__name__}, {len(mu_train)} training points")
     
     mu_train = np.array(mu_train)
     
@@ -115,7 +140,7 @@ def greedy_estimator(
     if estimator.num_samples == 0:
         start = 1
     
-        print(f"{time.time() - start_time:6.1f}s: Iteration {0:3d}: initializing & enriching estimator at mu_train[{0}]...")
+        log(f"Iteration {0:3d}: initializing & enriching estimator at mu_train[{0}]...")
         estimator.enrich(mu_train[0])
         
         if callback is not None:
@@ -134,6 +159,7 @@ def greedy_estimator(
             flag = 2
             break
     
+        log(f"Iteration {n:3d}: evaluating the indicator on {len(mu_train)} points...")
         err, idx = _get_max_indicator(estimator, mu_train)
         err_decay.append(err)
         mu_idx = original_idx[idx]
@@ -142,7 +168,7 @@ def greedy_estimator(
             flag = 0
             break
         
-        print(f"{time.time() - start_time:6.1f}s: Iteration {n:3d}{f" (n={estimator.num_samples:3d})" if not start else ""}: max. error={err:.2e}, enriching estimator at mu_train[{mu_idx}]...")
+        log(f"Iteration {n:3d}{f" (n={estimator.num_samples:3d})" if not start else ""}: max. error={err:.2e}, enriching estimator at mu_train[{mu_idx}]...")
         
         estimator.enrich(mu_train[idx])
         
@@ -155,7 +181,7 @@ def greedy_estimator(
         
     codes= {0: "tolerance reached", 1: "Nmax reached", 2: "training set exhausted"}
         
-    print(f"{time.time() - start_time:6.1f}s: Iteration {len(selected_mu_idx):3d}{f" (n={estimator.num_samples:3d})" if not start else ""}: stopping due to {codes[flag]}, max. error={err:.2e}\n")
+    log(f"Iteration {len(selected_mu_idx):3d}{f" (n={estimator.num_samples:3d})" if not start else ""}: stopping due to {codes[flag]}, max. error={err:.2e}")
     
     if flag != 0:
         err_decay.append(np.nan)
@@ -241,6 +267,7 @@ def _decomposition_round(
     start: int,
     tol: float,
     phi: Callable[[Mu, Mu], float],
+    log: Callable[[str], None] = lambda message: None,
 ) -> tuple[list[int], list[float]]:
     r"""
     One decomposition of the training set :math:`\Xi` (Algorithm 1 of Chen 2016): starting with the control point ``mus[start]``, add the anchor, enrich it locally (see `_local_step`), remove the covered points from :math:`\Xi` and continue with the smallest lower bound of the last anchor over the rest, until :math:`\Xi` is empty.
@@ -257,6 +284,8 @@ def _decomposition_round(
         Tolerance of the local indicator.
     phi
         Threshold :math:`\varphi(\mu, \bar\mu)`, with :math:`\varphi(\bar\mu, \bar\mu) < 1`.
+    log
+        Optional, progress output, see `_logger`.
 
     Returns
     -------
@@ -269,6 +298,7 @@ def _decomposition_round(
     while idx:
         if phi(mus[ctrl], mus[ctrl]) >= 1:
             raise ValueError("phi(anchor, anchor) must be less than 1 to cover each control point.")
+        log(f"adding anchor {len(estimator.anchors)} at mu_train[{ctrl}], {len(idx)} points left...")
         k = estimator.add_anchor(mus[ctrl])
         controls.append(ctrl)
         anchor = estimator.anchors[k]
@@ -277,9 +307,11 @@ def _decomposition_round(
             lower, covered, quality, sample = _local_step(anchor, mus, idx, tol, phi, previous)
             if sample is None:
                 break
+            log(f"  anchor {k}: covers {len(covered)}/{len(idx)}, indicator={quality:.2e}, enriching at mu_train[{sample}]...")
             anchor.enrich(mus[sample])
             err.append(quality)
             previous = covered
+        log(f"  anchor {k}: covers {len(covered)}/{len(idx)} with {anchor.num_samples} samples")
         idx -= covered  # contains ctrl: tau(anchor) = 1 > phi
         if idx:
             ctrl = min(sorted(idx), key=lower.__getitem__)
@@ -307,6 +339,7 @@ def natural_norm_scm_greedy(
     mu_train: Sequence[Mu],
     tol: float = 1e-1,
     phi: Callable[[Mu, Mu], float] | None = None,
+    display: bool = True,
 ) -> tuple[int, np.ndarray, np.ndarray]:
     r"""Natural-norm SCM greedy algorithm (Algorithm 1 of Chen 2016).
 
@@ -326,6 +359,8 @@ def natural_norm_scm_greedy(
         Tolerance of the local indicator of the anchors.
     phi
         Optional threshold :math:`\varphi(\mu, \bar\mu) < 1` of the covered set, defaults to :math:`0`.
+    display
+        Whether to print the progress.
 
     Returns
     -------
@@ -337,7 +372,10 @@ def natural_norm_scm_greedy(
     """
     phi = (lambda mu, mu_bar: 0.0) if phi is None else phi
     _check_nn_scm(estimator, tol)
-    controls, err = _decomposition_round(estimator, list(mu_train), 0, tol, phi)
+    log = _logger(display)
+    log(f"Natural-norm SCM for {estimator.__class__.__name__}, {len(mu_train)} training points")
+    controls, err = _decomposition_round(estimator, list(mu_train), 0, tol, phi, log)
+    log(f"finished with {len(estimator.anchors)} anchors")
     return 0, np.array(err), np.array(controls, dtype=int)
 
 
@@ -348,6 +386,7 @@ def certified_natural_norm_scm_greedy(
     global_tol: float = 1e-1,
     phi: Callable[[Mu, Mu], float] | None = None,
     max_rounds: int | None = None,
+    display: bool = True,
 ) -> tuple[int, np.ndarray, np.ndarray]:
     r"""Certified natural-norm SCM greedy algorithm (Algorithm 2 of Chen 2016).
 
@@ -370,6 +409,8 @@ def certified_natural_norm_scm_greedy(
         Optional threshold :math:`\varphi(\mu, \bar\mu) < 1` of the covered set, defaults to :math:`0`.
     max_rounds
         Optional maximum number of decompositions.
+    display
+        Whether to print the progress.
 
     Returns
     -------
@@ -382,18 +423,20 @@ def certified_natural_norm_scm_greedy(
     phi = (lambda mu, mu_bar: 0.0) if phi is None else phi
     _check_nn_scm(estimator, tol, global_tol, max_rounds)
     mus = list(mu_train)
-    start_time = time.time()
-    print(f"Starting certified natural-norm SCM for {estimator.__class__.__name__} estimator")
+    log = _logger(display)
+    log(f"Certified natural-norm SCM for {estimator.__class__.__name__}, {len(mus)} training points")
 
     start = 0
     err: list[float] = []
     controls: list[int] = []
     for n in count(1):
         before = _training_state(estimator)
-        controls += _decomposition_round(estimator, mus, start, tol, phi)[0]
+        log(f"round {n}")
+        controls += _decomposition_round(estimator, mus, start, tol, phi, log)[0]
+        log(f"round {n}: evaluating the indicator on {len(mus)} points...")
         quality, start = _get_max_indicator(estimator, mus)
         err.append(quality)
-        print(f"{time.time() - start_time:6.1f}s: Round {n:3d} ({len(estimator.anchors)} anchors): max. indicator={quality:.2e}")
+        log(f"round {n} ({len(estimator.anchors)} anchors): max. indicator={quality:.2e}")
         if quality <= global_tol:
             flag = 0
         elif max_rounds is not None and n >= max_rounds:
@@ -412,6 +455,7 @@ def _certified_steps(
     global_tol: float,
     phi: Callable[[Mu, Mu], float],
     max_rounds: int | None,
+    log: Callable[[str], None] = lambda message: None,
 ) -> Generator[tuple, int | None, tuple[int, np.ndarray, np.ndarray]]:
     r"""
     `certified_natural_norm_scm_greedy` step by step: instead of changing the anchors, it yields each change,
@@ -425,6 +469,8 @@ def _certified_steps(
     ----------
     estimator, mus, tol, global_tol, phi, max_rounds
         See `certified_natural_norm_scm_greedy`.
+    log
+        Optional, progress output, see `_logger`.
 
     Returns
     -------
@@ -435,24 +481,30 @@ def _certified_steps(
     controls: list[int] = []
     for n in count(1):
         before = _training_state(estimator)
+        log(f"round {n}")
         idx = set(range(len(mus)))
         ctrl = start
         while idx:
             if phi(mus[ctrl], mus[ctrl]) >= 1:
                 raise ValueError("phi(anchor, anchor) must be less than 1 to cover each control point.")
+            log(f"adding anchor at mu_train[{ctrl}], {len(idx)} points left...")
             k = yield ('anchor', mus[ctrl])
             controls.append(ctrl)
             previous = None
             while True:
-                lower, covered, _, sample = _local_step(estimator.anchors[k], mus, idx, tol, phi, previous)
+                lower, covered, quality, sample = _local_step(estimator.anchors[k], mus, idx, tol, phi, previous)
                 if sample is None:
                     break
+                log(f"  anchor {k}: covers {len(covered)}/{len(idx)}, indicator={quality:.2e}, enriching at mu_train[{sample}]...")
                 yield ('enrich', k, mus[sample])
                 previous = covered
+            log(f"  anchor {k}: covers {len(covered)}/{len(idx)} with {estimator.anchors[k].num_samples} samples")
             idx -= covered
             if idx:
                 ctrl = min(sorted(idx), key=lower.__getitem__)
+        log(f"round {n}: evaluating the indicator on {len(mus)} points...")
         quality, start = _get_max_indicator(estimator, mus)
+        log(f"round {n} ({len(estimator.anchors)} anchors): max. indicator={quality:.2e}")
         err.append(quality)
         if quality <= global_tol:
             flag = 0
@@ -472,6 +524,7 @@ def joint_natural_norm_scm_greedy(
     global_tol: float | Sequence[float] = 1e-1,
     phi: Callable[[Mu, Mu], float] | None = None,
     max_rounds: int | None = None,
+    display: bool = True,
 ) -> tuple[list[tuple[int, np.ndarray, np.ndarray]], dict]:
     r"""Train several estimators on the same `NaturalNormSCMCore` by `certified_natural_norm_scm_greedy`, taking turns.
 
@@ -491,6 +544,8 @@ def joint_natural_norm_scm_greedy(
         See `certified_natural_norm_scm_greedy`.
     global_tol
         Tolerance of the indicator of each estimator, one for all or one per estimator.
+    display
+        Whether to print the progress, with the number of the estimator.
 
     Returns
     -------
@@ -508,9 +563,15 @@ def joint_natural_norm_scm_greedy(
         raise ValueError("All estimators must use the same core.")
     mus = list(mu_train)
 
+    log = _logger(display)
+    log(f"Joint natural-norm SCM for {n} estimators ({', '.join(f'{e}: {estimator.__class__.__name__}' for e, estimator in enumerate(estimators))}), "
+        f"{len(mus)} training points")
+    def prefixed(e: int) -> Callable[[str], None]:
+        return lambda message: log(f"estimator {e}: {message}")
+
     times = {'core': 0.0, 'assemble': np.zeros(n), 'select': np.zeros(n)}
     results: list = [None] * n
-    steps = [_certified_steps(estimators[e], mus, tol, global_tol[e], phi, max_rounds) for e in range(n)]
+    steps = [_certified_steps(estimators[e], mus, tol, global_tol[e], phi, max_rounds, prefixed(e)) for e in range(n)]
     answers: list[int | None] = [None] * n
     active = list(range(n))
     while active:
@@ -521,6 +582,8 @@ def joint_natural_norm_scm_greedy(
             except StopIteration as stop:
                 results[e] = stop.value
                 active.remove(e)
+                codes = {0: "tolerance reached", 1: "max_rounds reached", 2: "round without progress"}
+                prefixed(e)(f"finished ({codes[stop.value[0]]})")
                 continue
             finally:
                 times['select'][e] += time.perf_counter() - tic
@@ -542,4 +605,6 @@ def joint_natural_norm_scm_greedy(
         tic = time.perf_counter()
         estimators[f].assemble()
         times['assemble'][f] += time.perf_counter() - tic
+    log(f"finished with {len(core.anchors)} anchors; times: core {times['core']:.1f}s, "
+        f"assemble {np.round(times['assemble'], 1)}s, select {np.round(times['select'], 1)}s")
     return results, times
