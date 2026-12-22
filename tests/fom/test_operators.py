@@ -177,6 +177,18 @@ class OperatorContract:
         np.testing.assert_allclose(norm.dual.norm(MU, u), np.sqrt(np.einsum('ik,ij,jk->k', u, Minv_ref, u)), rtol=1e-8)
         assert norm.is_parametric
 
+    def test_natural_norm_assembles_once(self, case, rng, monkeypatch):
+        r"""The operator ``norm(mu)`` assembles :math:`B(\mu)` once, not in every application."""
+        op, problem = case
+        norm = op._natural_norm()
+        calls = []
+        call = type(op.B).__call__
+        monkeypatch.setattr(type(op.B), '__call__', lambda self, mu: calls.append(1) or call(self, mu))
+        A = norm(MU)
+        for _ in range(3):
+            A @ rng.standard_normal(problem.n)
+        assert len(calls) == 1
+
     @pytest.mark.parametrize('method', ['direct', 'iterative'])
     def test_constants_use_solver(self, problem, method):
         """The given solver is used for the constants, and calls are counted to check that it is really used."""

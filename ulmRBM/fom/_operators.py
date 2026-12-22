@@ -453,7 +453,13 @@ class _NaturalNorm(InnerProduct[Mu]):
         super().__init__((op.B.shape[1], op.B.shape[1]), op.B.is_parametric or op.V.is_parametric)
         self._op: ParametricOperator[Mu] = op
         r"""The operator :math:`B(\mu)`."""
-    
+
+    def __call__(self, mu: Mu) -> LinearOperator:
+        B = self._op.B(mu)
+        def matmat(u: Vector) -> Vector:
+            return B.T @ self._op.V.dual.riesz(mu, B @ u)
+        return LinearOperator(shape=self.shape, matvec=matmat, matmat=matmat, rmatvec=matmat, rmatmat=matmat, dtype=float)
+
     def riesz(self, mu: Mu, u: Vector) -> Vector:
         B = self._op.B(mu)
         return B.T @ self._op.V.dual.riesz(mu, B @ u)
