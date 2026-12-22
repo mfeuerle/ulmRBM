@@ -9,8 +9,6 @@ __all__ = [
     'MaxThetaContinuity',
 ]
 
-from collections.abc import Callable
-
 import numpy as np
 
 from ulmRBM.core import Mu

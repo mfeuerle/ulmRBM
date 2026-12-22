@@ -9,7 +9,7 @@ __all__ = [
 
 from abc import abstractmethod
 from collections.abc import Callable
-from typing import TYPE_CHECKING, override
+from typing import override
 
 import numpy as np
 

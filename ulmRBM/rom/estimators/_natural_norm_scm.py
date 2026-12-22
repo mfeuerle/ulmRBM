@@ -17,7 +17,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.linalg import LinearOperator
 
-from ulmRBM.core import Mu, Matrix, Vector, NO_MU, _copy_mu, _same_mu, _ensure_dense, _warn_if_not_dense
+from ulmRBM.core import Mu, Matrix, Vector, NO_MU, _copy_mu, _ensure_dense, _warn_if_not_dense
 from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
 from ulmRBM.products import MatrixInnerProduct

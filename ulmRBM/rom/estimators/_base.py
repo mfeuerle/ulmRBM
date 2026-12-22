@@ -22,8 +22,6 @@ import numpy as np
 from ulmRBM.core import Mu, Vector, _same_mu, _copy_mu
 from ulmRBM.fom import ParametricOperator, TimeSteppingSolution
 
-from .._utils import _quotient
-
 if TYPE_CHECKING:
     from ulmRBM.rom import ROM
 
