@@ -302,10 +302,6 @@ class ROMContract:
             rom.error_bound(mu)
         with pytest.raises(ValueError, match="No output estimator"):
             rom.output_error_bound(mu)
-        with pytest.raises(ValueError, match="No state estimator"):
-            rom.enrich_estimators(mu, state=True)
-        with pytest.raises(ValueError, match="No output estimator"):
-            rom.enrich_estimators(mu, output=True)
 
     def test_several_outputs(self, problem, mus):
         """For two outputs, output, output error and output bounds are given per output, and the bounds hold for each."""
@@ -341,12 +337,12 @@ class ROMContract:
 
     def test_one_residual_for_all_estimators(self, rom):
         residual = rom._residual
-        assert rom._state.rom is rom._output.rom is rom
+        assert rom.state_estimator.rom is rom.output_estimator.rom is rom
         assert [follower for follower in rom._followers[BasisKey.TRIAL] if follower is residual] == [residual]
         assert rom._residual is residual
 
     def test_bounds_computed_once(self, rom, mus):
-        upper, lower = count_calls(rom._state, '_upper_bound'), count_calls(rom._state, '_lower_bound')
+        upper, lower = count_calls(rom.state_estimator, '_upper_bound'), count_calls(rom.state_estimator, '_lower_bound')
         rom.error_bound(mus[0], aub=True, rub=True, alb=True, rlb=True)
         assert len(upper) == 1 and len(lower) == 1
 
@@ -406,12 +402,12 @@ class PrimalDualROMContract:
     def test_dual_rom(self, rom):
         assert rom.dual.fom is rom.fom.dual
         assert rom.dual.dual is rom
-        assert rom.dual._state.rom is rom.dual and rom._output.rom is rom
+        assert rom.dual.state_estimator.rom is rom.dual and rom.output_estimator.rom is rom
 
     def test_shared_stability_enriched_once(self, rom):
-        stability = rom._state._stability
-        rom.enrich_estimators(TEST_MUS[0], state=True, output=True)
-        rom.dual.enrich_estimators(TEST_MUS[0], state=True)
+        stability = rom.state_estimator._stability
+        for estimator in (rom.state_estimator, rom.output_estimator, rom.dual.state_estimator):
+            estimator.enrich(TEST_MUS[0])
         assert stability.num_samples == 1  # shared by primal and dual state and output estimator
 
     def test_dual_snapshots_are_reproduced(self, rom, problem):
@@ -605,7 +601,7 @@ class TestPrimalDualGalerkinROM(PrimalDualROMContract, TestGalerkinROM):
 
 
 class TestEnrichEstimators:
-    """`ROM.enrich_estimators` enriches the selected estimators and everything they are based on, shared estimators of constants once."""
+    """Enriching the estimators of a model enriches everything they are based on, shared estimators of constants once."""
 
     @pytest.fixture
     def fom(self):
@@ -615,15 +611,14 @@ class TestEnrichEstimators:
     def test_shared_stability_is_enriched_once(self, fom):
         stability, continuity = CountingStability(fom), CountingContinuity(fom)
         rom = GalerkinROM(fom, ResidualStateEstimator(stability, continuity), ResidualOutputEstimator(StabilityDualError(stability)))
-        rom.enrich_estimators(TEST_MUS[0], state=True, output=True)
+        rom.state_estimator.enrich(TEST_MUS[0])
+        rom.output_estimator.enrich(TEST_MUS[0])
         assert (stability.num_samples, continuity.num_samples) == (1, 1)
-        rom.enrich_estimators(TEST_MUS[1], output=True)
-        assert (stability.num_samples, continuity.num_samples) == (2, 1)
-        rom.enrich_estimators(TEST_MUS[2])
+        rom.output_estimator.enrich(TEST_MUS[1])
         assert (stability.num_samples, continuity.num_samples) == (2, 1)
 
     def test_exact_dual_error_has_nothing_to_enrich(self, fom):
         stability = ExactStability(fom)
         rom = GalerkinROM(fom, ResidualStateEstimator(stability), ResidualOutputEstimator(ExactDualError(fom)))
-        rom.enrich_estimators(TEST_MUS[0], output=True)
+        rom.output_estimator.enrich(TEST_MUS[0])
         assert stability.num_samples == 0

@@ -213,17 +213,6 @@ def test_missing_estimator(fom):
     rom.solve(MUS[0])
     with pytest.raises(ValueError, match="No state estimator"):
         rom.error_bound(MUS[0])
-    with pytest.raises(ValueError, match="No state estimator"):
-        rom.enrich_estimators(MUS[0], state=True)
-
-
-def test_enrich_estimators(fom):
-    stability, continuity = ExactStability(fom.LI), ExactContinuity(fom.LE)
-    rom = make_rom(fom, state=TimeSteppingResidualStateEstimator(stability, continuity))
-    rom.enrich_estimators(MUS[0])
-    assert stability.num_samples == continuity.num_samples == 0
-    rom.enrich_estimators(MUS[0], state=True)
-    assert stability.num_samples == continuity.num_samples == 1
 
 
 def test_relative_bounds(rom, fom, heat_problem):
@@ -316,7 +305,7 @@ class TestResidualTimeSteppingStateEstimator:
             delta = [np.sqrt(e0 @ M @ e0)]
             for r_k in r:
                 delta.append((fom.LE.continuity(mu) * delta[-1] + r_k) / fom.LI.stability(mu))
-            bound = rom._state(mu, rom.solve(mu))
+            bound = rom.state_estimator(mu, rom.solve(mu))
             assert bound.shape == (rom.K + 1,)
             np.testing.assert_allclose(bound, delta, rtol=1e-6)
             np.testing.assert_allclose(rom.error_bound(mu), bound, rtol=1e-12)
