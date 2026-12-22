@@ -39,8 +39,6 @@ def greedy_rbm(
     strong: bool | Sequence[Vector] = False,
     use_output: bool = False,
     ortho: bool | InnerProduct[Mu] | Matrix = True,
-    enrich_state: bool = False,
-    enrich_output: bool = False,
     display: bool = True,
     callback: Callable[[ROM[Mu], Mu, Vector], None] | None = None
 ) -> tuple[int, np.ndarray, np.ndarray]:
@@ -63,10 +61,6 @@ def greedy_rbm(
         Use output error (estimate) instead of state error (estimate).
     ortho
         If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product.
-    enrich_state
-        Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_estimator`, or should be enhanced further.
-    enrich_output
-        Whether to enrich the output estimator of the reduced model with the selected parameter in each iteration, see `ROM.enrich_estimators`. Estimators of constants shared with the state estimator are enriched only once.
     display
         Whether to print information during the greedy procedure.
     callback
@@ -131,10 +125,6 @@ def greedy_rbm(
         if ortho:
             if display: print(f"{time.time() - start_time:6.1f}s:\t orthonormalizing...")
             rom.orthonormalize(U_ortho)
-            
-        if enrich_state or enrich_output:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t enriching estimators...")
-            rom.enrich_estimators(mu_train[idx], state=enrich_state, output=enrich_output)
             
         if callback is not None:
             callback(rom, mu_train[idx], u_mu)
@@ -316,7 +306,6 @@ def pod_greedy_rbm(
     Npod: int = 1,
     strong: bool | Sequence[TimeSteppingSolution] = False,
     ortho: bool | InnerProduct[Mu] | Matrix = True,
-    enrich_state: bool = False,
     W: InnerProduct[Mu] | Matrix = None,
     display: bool = True,
     eig: str = "direct",
@@ -340,8 +329,6 @@ def pod_greedy_rbm(
         If True, use the true error (and thus compute the fom solutions for all parameters) (strong POD-greedy). If False, use the online-efficient error bound (weak POD-greedy). Alternatively, provide the fom solutions to perform a strong greedy, in this case ``strong[i]`` should be the fom solution for ``mu_train[i]``.
     ortho
         If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `StationaryTimeSteppingGalerkinROM.orthonormalize`, to orthonormalize the basis with respect to that product.
-    enrich_state
-        Whether to enrich the state estimator of the reduced model with the selected parameter in each iteration, see `StationaryTimeSteppingGalerkinROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_estimator`, or should be enhanced further.
     W
         Optional, inner product used for the POD. If None, uses ``rom.fom.W`` if it is parameter-independent, otherwise the Euclidean inner product.
     display
@@ -435,10 +422,6 @@ def pod_greedy_rbm(
             if display: print(f"{time.time() - start_time:6.1f}s:\t orthonormalizing...")
             rom.orthonormalize(U_ortho)
             
-        if enrich_state:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t enriching estimators...")
-            rom.enrich_estimators(mu_train[idx], state=True)
-            
         if callback is not None:
             callback(rom, mu_train[idx], u_mu)
         
@@ -504,8 +487,6 @@ def primaldual_greedy_rbm(
     tol: float = 1e-5,
     strong: bool | Sequence[Vector] = False,
     ortho: bool | InnerProduct[Mu] | Matrix = True,
-    enrich_state: bool = False,
-    enrich_output: bool = False,
     mu_select_mode: int = 0,
     display: bool = True,
     callback: Callable[[ROM[Mu], Mu, Vector], None] | None = None
@@ -529,10 +510,6 @@ def primaldual_greedy_rbm(
         If True, use the true error (and thus compute the primal and dual fom solutions for all parameters) (strong greedy). If False, use the online-efficient error bound (weak greedy). Alternatively, provide a tuple ``(u_fom, z_fom)`` of primal and dual fom solutions to perform a strong greedy, in this case ``u_fom[i]`` and ``z_fom[i]`` should be the primal and dual fom solution for ``mu_train[i]``. If ``z_fom`` is ``None``, the dual solutions are computed.
     ortho
         If True, orthonormalize the basis after each enrichment. Alternatively, provide a `InnerProduct` or matrix compatible with `ROM.orthonormalize`, to orthonormalize the basis with respect to that product.
-    enrich_state
-        Whether to enrich the state estimators of the primal and dual model in each iteration with their selected parameters, see `ROM.enrich_estimators`. This is useful if the estimators of the constants cannot be set up separately, e.g. using `greedy_estimator`, or should be enhanced further.
-    enrich_output
-        Whether to enrich the output estimator in each iteration with the parameter selected for the primal model, see `ROM.enrich_estimators`. Estimators of constants shared with the state estimators are enriched only once.
     mu_select_mode
         Mode for parameter selection in the greedy. 0 if parameters are to be chosen based on respective state error. 1 if primal and dual parameters are to be chosen based on output error.
     display
@@ -608,7 +585,7 @@ def primaldual_greedy_rbm(
 
     original_idx = np.arange(len(mu_train))
     
-    def _perform_iteration(idx, fom, rom, u_fom, enrich_output):
+    def _perform_iteration(idx, fom, rom, u_fom):
         nonlocal mu_train, original_idx
         
         if display: print(f"{time.time() - start_time:6.1f}s:\t\t computing snapshot...".expandtabs(n_disp_t))
@@ -620,10 +597,6 @@ def primaldual_greedy_rbm(
         if ortho:
             if display: print(f"{time.time() - start_time:6.1f}s:\t\t orthonormalizing...".expandtabs(n_disp_t))
             rom.orthonormalize(U_ortho)
-            
-        if enrich_state or enrich_output:
-            if display: print(f"{time.time() - start_time:6.1f}s:\t\t enriching estimators...".expandtabs(n_disp_t))
-            rom.enrich_estimators(mu_train[idx], state=enrich_state, output=enrich_output)
             
         if callback is not None:
             callback(rom, mu_train[idx], u_mu)
@@ -642,9 +615,9 @@ def primaldual_greedy_rbm(
         start = 1
         if display: print(f"{time.time() - start_time:6.1f}s: Iteration {0:3d}:")
         if display: print(f"{time.time() - start_time:6.1f}s:\t Primal:".expandtabs(n_disp_t))
-        _perform_iteration(0, fom, rom, u_fom, enrich_output)
+        _perform_iteration(0, fom, rom, u_fom)
         if display: print(f"{time.time() - start_time:6.1f}s:\t Dual:".expandtabs(n_disp_t))
-        _perform_iteration(0, fom.dual, rom.dual, u_fom_dual, False)
+        _perform_iteration(0, fom.dual, rom.dual, u_fom_dual)
     
     ########################
     # main loop
@@ -710,10 +683,10 @@ def primaldual_greedy_rbm(
             print(f"{time.time() - start_time:6.1f}s:\t Max. output error = {err_out:.2e} at mu_train[{original_idx[idx_out]}]".expandtabs(n_disp_t))
             print(f"{time.time() - start_time:6.1f}s:\t Primal:".expandtabs(n_disp_t))
         # Primal greedy iteration
-        _perform_iteration(selected_mu_idx[-1], fom, rom, u_fom, enrich_output)
+        _perform_iteration(selected_mu_idx[-1], fom, rom, u_fom)
         # Dual greedy iteration
         if display: print(f"{time.time() - start_time:6.1f}s:\t Dual:".expandtabs(n_disp_t))
-        _perform_iteration(selected_mu_idx_dual[-1], fom.dual, rom.dual, u_fom_dual, False)
+        _perform_iteration(selected_mu_idx_dual[-1], fom.dual, rom.dual, u_fom_dual)
     
     ########################
     # finishing up

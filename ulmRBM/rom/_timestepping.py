@@ -39,7 +39,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
     W_basis: Vector | None
     """:math:`(n,N)` trial space basis matrix, where :math:`N` is the dimension of the reduced trial space."""
     
-    _state: TimeSteppingStateEstimator[Mu] | None
+    state_estimator: TimeSteppingStateEstimator[Mu] | None
     r"""Estimator of the state errors, required for `error_bound`."""
     
     _need_assemble: bool = True
@@ -127,7 +127,7 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
             solver=solver if solver is not None else DirectSolver())
         r"""Reduced implicit operator, updated on changes of the basis."""
         _GalerkinBases.__init__(self, fom.W, fom.W)
-        self._state = _connect_estimator(self, state, 'state', TimeSteppingStateEstimator)
+        self.state_estimator = _connect_estimator(self, state, 'state', TimeSteppingStateEstimator)
         
     @override
     def _make_residual(self) -> _TimeSteppingNormEvaluator[Mu]:
@@ -180,24 +180,6 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
             self.u0 = None
             self.l = None
 
-    def enrich_estimators(self, mu: Mu, state: bool = False):
-        r"""
-        Enrich the selected estimators with the offline sample :math:`\mu`, see ``estimator.enrich``.
-        
-        Everything an estimator is based on is enriched as well; samples already used are skipped.
-        
-        Parameters
-        ----------
-        mu
-            Parameter value :math:`\mu`.
-        state
-            If ``True``, enrich the state estimator.
-        """
-        if state:
-            if self._state is None:
-                raise ValueError("No state estimator was given to the reduced-order model.")
-            self._state.enrich(mu)
-        
     def reconstruct(self, mu: Mu, u: TimeSteppingSolution = None) -> TimeSteppingSolution:
         r"""
         Reconstruct a full-order function from the reduced coefficients.
@@ -268,4 +250,4 @@ class StationaryTimeSteppingGalerkinROM(StationaryTimeSteppingGalerkinFOM[Mu], _
         if u is None: u = self.solve(mu)
         if (rub or rlb) and isinstance(self.W, RestrictedInnerProduct):
             OnlineEfficiencyWarning.issue("The relative error bound", "the inner product of W has no reduced matrix, so the norms of the reduced solution are evaluated in the full dimension")
-        return _bounds(self._state, 'state', lambda mu, u: self.W.norm(mu, u.u), (mu, u), aub, rub, alb, rlb)
+        return _bounds(self.state_estimator, 'state', lambda mu, u: self.W.norm(mu, u.u), (mu, u), aub, rub, alb, rlb)

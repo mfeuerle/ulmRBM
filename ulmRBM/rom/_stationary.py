@@ -65,9 +65,9 @@ class ROM(_Model[Mu], ParametricOperator[Mu], _TrialTestBases[Mu], _ResidualProv
     V_basis: AffineLinear[Mu, Vector] | None
     """:math:`(m,M)` test space basis matrix, where :math:`M` is the dimension of the reduced test space."""
     
-    _state: StateEstimator[Mu] | None
+    state_estimator: StateEstimator[Mu] | None
     r"""Estimator of the state error, required for `error_bound`."""
-    _output: OutputEstimator[Mu] | PrimalDualOutputEstimator[Mu] | None
+    output_estimator: OutputEstimator[Mu] | PrimalDualOutputEstimator[Mu] | None
     r"""Estimator of the output error, required for `output_error_bound`."""
     _trial2test_operator: Callable[[Vector], AffineLinear[Mu, Vector]] | None = None
     r"""Trial-to-test operator given by the user, ``None`` for the supremizer of the full-order model."""
@@ -142,8 +142,8 @@ class ROM(_Model[Mu], ParametricOperator[Mu], _TrialTestBases[Mu], _ResidualProv
         _Model.__init__(self, None)
         _TrialTestBases.__init__(self, fom.U, fom.V)
         
-        self._state = _connect_estimator(self, state, 'state', StateEstimator)
-        self._output = _connect_estimator(self, output, 'output', OutputEstimator)
+        self.state_estimator = _connect_estimator(self, state, 'state', StateEstimator)
+        self.output_estimator = _connect_estimator(self, output, 'output', OutputEstimator)
         
     
     def _init_operator(self, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector]):
@@ -222,27 +222,6 @@ class ROM(_Model[Mu], ParametricOperator[Mu], _TrialTestBases[Mu], _ResidualProv
         self._assemble_f()
         self._assemble_l()
         self._assemble_followers()
-    
-    def enrich_estimators(self, mu: Mu, state: bool = False, output: bool = False):
-        r"""
-        Enrich the selected estimators with the offline sample :math:`\mu`, see ``estimator.enrich``.
-        
-        Everything an estimator is based on is enriched as well. Samples already used are skipped, so estimators of constants shared by several estimators are enriched only once.
-        
-        Parameters
-        ----------
-        mu
-            Parameter value :math:`\mu`.
-        state
-            If ``True``, enrich the state estimator.
-        output
-            If ``True``, enrich the output estimator.
-        """
-        for name, selected, estimator in [('state', state, self._state), ('output', output, self._output)]:
-            if selected:
-                if estimator is None:
-                    raise ValueError(f"No {name} estimator was given to the reduced-order model.")
-                estimator.enrich(mu)
     
     def reconstruct(self, mu: Mu, u: Vector = None) -> Vector:
         r"""
@@ -327,7 +306,7 @@ class ROM(_Model[Mu], ParametricOperator[Mu], _TrialTestBases[Mu], _ResidualProv
         if u is None: u = self.solve(mu)
         if (rub or rlb) and isinstance(self.U, RestrictedInnerProduct):
             OnlineEfficiencyWarning.issue("The relative error bound", "the trial space inner product has no reduced matrix, so the norm of the reduced solution is evaluated in the full dimension")
-        return _bounds(self._state, 'state', self.U.norm, (mu, u), aub, rub, alb, rlb)
+        return _bounds(self.state_estimator, 'state', self.U.norm, (mu, u), aub, rub, alb, rlb)
 
         
     def output_error(self, mu: Mu, u: Vector = None, u_fom: Vector = None) -> float:
@@ -374,7 +353,7 @@ class ROM(_Model[Mu], ParametricOperator[Mu], _TrialTestBases[Mu], _ResidualProv
         The requested bound, or a dictionary of the requested bounds, see `error_bound`.
         """
         if u is None: u = self.solve(mu)
-        return _bounds(self._output, 'output', lambda mu, u: np.abs(self.output(mu, u)), (mu, u), aub, rub, alb, rlb)
+        return _bounds(self.output_estimator, 'output', lambda mu, u: np.abs(self.output(mu, u)), (mu, u), aub, rub, alb, rlb)
 
 
 class GalerkinROM(_GalerkinBases[Mu], ROM[Mu], ParametricGalerkinOperator[Mu]):
@@ -474,8 +453,8 @@ class PrimalDualROM(_PrimalDualModel[Mu], ROM[Mu]):
         
         ROM.__init__(self, fom, trial2test=primal_trial2test, solver=solver[0])
         _PrimalDualModel.__init__(self, _dual, state=dual_state, trial2test=dual_trial2test, solver=solver[1])
-        self._state = _connect_estimator(self, state, 'state', StateEstimator)
-        self._output = _connect_estimator(self, output, 'output', PrimalDualOutputEstimator)
+        self.state_estimator = _connect_estimator(self, state, 'state', StateEstimator)
+        self.output_estimator = _connect_estimator(self, output, 'output', PrimalDualOutputEstimator)
                 
     @override
     def _make_dual(self, state: StateEstimator[Mu] | None, trial2test: Callable[[Vector], AffineLinear[Mu, Vector]] | None,
@@ -554,7 +533,7 @@ class PrimalDualROM(_PrimalDualModel[Mu], ROM[Mu]):
         """
         if u is None: u = self.solve(mu)
         if z is None: z = self.dual.solve(mu)
-        return _bounds(self._output, 'output', lambda mu, u, z: np.abs(self.output(mu, u, z)), (mu, u, z), aub, rub, alb, rlb)
+        return _bounds(self.output_estimator, 'output', lambda mu, u, z: np.abs(self.output(mu, u, z)), (mu, u, z), aub, rub, alb, rlb)
 
 
 class PrimalDualGalerkinROM(GalerkinROM[Mu], PrimalDualROM[Mu]):
