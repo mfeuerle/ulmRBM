@@ -1,10 +1,16 @@
 r"""
-Mixins of the estimators. Each provides one capability; an estimator takes exactly the ones it needs.
+Base of the estimators: objects enriched with offline samples, the mixins of the estimators (each provides one capability; an estimator takes exactly the ones it needs), and the interfaces of the estimators of stability and continuity constants and of the error between a reduced-order model and its full-order model.
 """
 
 from __future__ import annotations
 
 __all__ = [
+    'StabilityEstimator',
+    'ContinuityEstimator',
+    'StateEstimator',
+    'OutputEstimator',
+    'PrimalDualOutputEstimator',
+    'TimeSteppingStateEstimator',
 ]
 
 from abc import abstractmethod
@@ -13,14 +19,82 @@ from typing import TYPE_CHECKING, Generic
 
 import numpy as np
 
-from ulmRBM.core import Mu, _same_mu
-from ulmRBM.fom import ParametricOperator
+from ulmRBM.core import Mu, Vector, _same_mu, _copy_mu
+from ulmRBM.fom import ParametricOperator, TimeSteppingSolution
 
 from .._utils import _quotient
-from ._enrichable import _Enrichable
 
 if TYPE_CHECKING:
     from ulmRBM.rom import ROM
+
+
+class _Enrichable(Generic[Mu]):
+    r"""
+    Base class for objects that are enriched with offline samples :math:`\mu` by :meth:`enrich`.
+    
+    A sample already used is skipped. Samples can be arbitrary objects and are recognized by `ulmRBM.core._same_mu`; arrays are stored as copies, other objects must not be changed in place.
+    
+    Subclasses implement ``_enrich`` and ``_initialize`` if needed.
+    """
+    
+    _samples: list[Mu] | None = None
+    r"""Samples already used by :meth:`enrich`, ``None`` before the first one."""
+    
+    @property
+    def num_samples(self) -> int:
+        r"""Number of offline samples used so far."""
+        return 0 if self._samples is None else len(self._samples)
+    
+    def enrich(self, mu: Mu):
+        r"""
+        Enrich with the offline sample :math:`\mu`. Does nothing if :math:`\mu` was already used.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        """
+        if self._has_sample(mu):
+            return
+        if self._samples is None:
+            self._initialize()
+            self._samples = []
+        self._samples.append(_copy_mu(mu))  # already counted in _enrich, removed again if it fails
+        try:
+            self._enrich(mu)
+        except BaseException:
+            self._samples.pop()
+            raise
+    
+    def _has_sample(self, mu: Mu) -> bool:
+        r"""
+        Whether :math:`\mu` was already used by :meth:`enrich`.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        
+        Returns
+        -------
+        ``True`` if :math:`\mu` was already used.
+        """
+        return any(_same_mu(other, mu) for other in self._samples or [])
+    
+    def _initialize(self):
+        r"""Setup before the first offline sample. Does nothing by default."""
+        pass
+    
+    def _enrich(self, mu: Mu):
+        r"""
+        Enrich with the new offline sample :math:`\mu`. Does nothing by default.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        """
+        pass
 
 
 class _Estimator(Generic[Mu]):
@@ -384,5 +458,131 @@ class _AnchorBased[Anchor: _Anchor]:
         ----------
         mu
             Parameter value :math:`\mu`.
+        """
+        ...
+
+
+class StabilityEstimator(_LowerBound[Mu], _OperatorBased[Mu]):
+    r"""
+    Lower bound :math:`\sigma_{\text{LB}}(\mu) \leq \sigma(\mu)` of the stability constant of a `ParametricOperator`, evaluated by ``estimator(mu)``,
+
+    .. math::
+        \sigma(\mu) = \inf_{u \in U \setminus \{0\}} \sup_{v \in V \setminus \{0\}}
+        \frac{|\langle B(\mu)u, v \rangle_{V'\times V}|}{\|u\|_U\,\|v\|_V}.
+
+    For Galerkin operators flagged ``coercive``, it is the coercivity constant instead, see `ParametricGalerkinOperator`.
+    """
+
+
+class ContinuityEstimator(_UpperBound[Mu], _OperatorBased[Mu]):
+    r"""
+    Upper bound :math:`\gamma_{\text{UB}}(\mu) \geq \gamma(\mu)` of the continuity constant of a `ParametricOperator`, evaluated by ``estimator(mu)``,
+
+    .. math::
+        \gamma(\mu) = \|B(\mu)\|_{\mathcal L(U,V')} =
+        \sup_{u \in U \setminus \{0\}}\sup_{v \in V \setminus \{0\}}
+        \frac{|\langle B(\mu)u, v \rangle_{V'\times V}|}{\|u\|_U\,\|v\|_V}.
+    """
+
+
+class StateEstimator(_UpperBound[Mu], _ROMBased[Mu]):
+    r"""
+    Upper bound of the state error :math:`\|u(\mu) - U_N u_N(\mu)\|_U`, evaluated by ``estimator(mu, u)``.
+    """
+
+    @abstractmethod
+    def _upper_bound(self, mu: Mu, u: Vector) -> float | np.ndarray:
+        r"""
+        Guaranteed upper bound of the state error.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        u
+            Reduced solution :math:`u_N(\mu)` of shape ``(N,)``, or ``(N, p)`` for several columns, e.g. the dual solution of a primal-dual model with :math:`p` outputs.
+
+        Returns
+        -------
+        The bound, scalar for ``u`` of shape ``(N,)``, otherwise an array of shape ``(p,)`` with the bound of each column.
+        """
+        ...
+
+
+class OutputEstimator(_UpperBound[Mu], _ROMBased[Mu]):
+    r"""
+    Upper bound of the output error :math:`|s(\mu) - s_N(\mu)|`, per output for several outputs, evaluated by ``estimator(mu, u)``.
+    """
+
+    @abstractmethod
+    def _upper_bound(self, mu: Mu, u: Vector) -> float | np.ndarray:
+        r"""
+        Guaranteed upper bound of the output error.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        u
+            Reduced solution :math:`u_N(\mu)` of shape ``(N,)``.
+
+        Returns
+        -------
+        The bound, scalar for a single output, otherwise an array of shape ``(p,)`` for the :math:`p` outputs.
+        """
+        ...
+
+
+class PrimalDualOutputEstimator(_UpperBound[Mu], _ROMBased[Mu]):
+    r"""
+    Upper bound of the output error :math:`|s(\mu) - s_N(\mu)|` of a primal-dual reduced-order model, see `PrimalDualROM`, evaluated by ``estimator(mu, u, z)``.
+    """
+
+    def _link_rom(self, rom: ROM[Mu]):
+        if getattr(rom, 'dual', None) is None:
+            raise ValueError(f"{self.__class__.__name__} requires a primal-dual reduced-order model.")
+        super()._link_rom(rom)
+
+    @abstractmethod
+    def _upper_bound(self, mu: Mu, u: Vector, z: Vector) -> float | np.ndarray:
+        r"""
+        Guaranteed upper bound of the output error.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        u
+            Reduced primal solution :math:`u_N(\mu)` of shape ``(N,)``.
+        z
+            Reduced dual solution :math:`z_N(\mu)` of shape ``(N_dual,)``, or ``(N_dual, p)`` for :math:`p` outputs.
+
+        Returns
+        -------
+        The bound, scalar for a single output, otherwise an array of shape ``(p,)`` for the :math:`p` outputs.
+        """
+        ...
+
+
+class TimeSteppingStateEstimator(_UpperBound[Mu], _ROMBased[Mu]):
+    r"""
+    Upper bounds :math:`\Delta_k(\mu)` of the state errors :math:`e_k(\mu) = \|u_k(\mu) - W u_{N,k}(\mu)\|_W` at all time points :math:`t_0, \ldots, t_K` of a reduced time-stepping model, see `StationaryTimeSteppingGalerkinROM`, evaluated by ``estimator(mu, u)``.
+    """
+
+    @abstractmethod
+    def _upper_bound(self, mu: Mu, u: TimeSteppingSolution) -> np.ndarray:
+        r"""
+        Guaranteed upper bounds of the state errors.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        u
+            Reduced solution, with the reduced coefficients ``u.u`` of shape ``(N, K+1)``.
+
+        Returns
+        -------
+        Array of shape ``(K+1,)`` with :math:`\Delta_0(\mu), \ldots, \Delta_K(\mu)`.
         """
         ...

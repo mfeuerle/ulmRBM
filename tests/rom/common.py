@@ -4,7 +4,7 @@ import numpy as np
 
 from ulmRBM.affine import AffineLinear
 from ulmRBM.rom.estimators import ExactStability, ExactContinuity
-from ulmRBM.rom._following import _BasisFollower
+from ulmRBM.rom._utils import _BasisFollower
 
 SNAPSHOT_MUS = np.array([[0.5, 0.5], [2.0, 1.0], [1.0, 2.0]])
 TEST_MUS = np.array([[0.8, 1.3], [1.7, 0.6], [1.2, 1.9], [0.6, 1.6]])

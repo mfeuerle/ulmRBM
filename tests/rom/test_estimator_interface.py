@@ -5,8 +5,7 @@ import pytest
 
 from ulmRBM.fom import ParametricGalerkinOperator
 from ulmRBM.rom.estimators import StabilityEstimator, ContinuityEstimator, StabilityDualError, ExactStability, greedy_estimator
-from ulmRBM.rom.estimators._enrichable import _Enrichable
-from ulmRBM.rom.estimators._mixins import _TwoSided, _Assessable
+from ulmRBM.rom.estimators._base import _Enrichable, _TwoSided, _Assessable
 from tests.problems import StationaryProblem
 
 

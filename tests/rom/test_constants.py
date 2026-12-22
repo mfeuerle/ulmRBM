@@ -16,10 +16,9 @@ from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
 from ulmRBM.rom.estimators import StabilityEstimator, ContinuityEstimator, ExactStability, ExactContinuity, MinThetaStability, MaxThetaContinuity, SCMStability, SCMContinuity, greedy_estimator
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import EuclideanInnerProduct
-from ulmRBM.rom.estimators._constants import _scm
-from ulmRBM.rom.estimators._constants._scm import _solve_lp
-from ulmRBM.rom.estimators._mixins import _TwoSided
-from ulmRBM.rom.estimators._enrichable import _Enrichable
+from ulmRBM.rom.estimators import _scm
+from ulmRBM.rom.estimators._scm import _solve_lp
+from ulmRBM.rom.estimators._base import _TwoSided, _Enrichable
 from tests.problems import StationaryProblem, parameter_grid, THETA
 
 TRAIN = parameter_grid(5)
@@ -328,8 +327,8 @@ class TestSCMStability(OfflineEstimatorContract):
         """If the linear program cannot be solved, a warning is issued and the trivial bound is used."""
         estimator = self.make(operator)
         estimator.enrich(TRAIN[0])
-        monkeypatch.setattr('ulmRBM.rom.estimators._constants._scm.highspy', None)  # the scipy path
-        monkeypatch.setattr('ulmRBM.rom.estimators._constants._scm.linprog', lambda *args, **kwargs: OptimizeResult(status=4, message='failed', fun=None))
+        monkeypatch.setattr('ulmRBM.rom.estimators._scm.highspy', None)  # the scipy path
+        monkeypatch.setattr('ulmRBM.rom.estimators._scm.linprog', lambda *args, **kwargs: OptimizeResult(status=4, message='failed', fun=None))
         with pytest.warns(RuntimeWarning, match="linear program"):
             assert estimator(TEST[0]) == (0.0 if self.constant == 'stability' else np.inf)
             estimator.enrich(TRAIN[1])

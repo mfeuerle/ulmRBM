@@ -19,10 +19,9 @@ from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import ParametricGalerkinOperator, TimeSteppingSolution, StationaryTimeSteppingGalerkinFOM
 from ulmRBM.products import RestrictedInnerProduct
 
-from ..estimators import TimeSteppingStateEstimator
-from ..estimators._norms import _TimeSteppingNormEvaluator
-from .._following import BasisKey
-from .._utils import OnlineEfficiencyWarning
+from .estimators import TimeSteppingStateEstimator
+from ._norms import _TimeSteppingNormEvaluator
+from ._utils import BasisKey, OnlineEfficiencyWarning
 from ._common import _GalerkinBases, _ResidualProvider, _bounds, _connect_estimator
 
 

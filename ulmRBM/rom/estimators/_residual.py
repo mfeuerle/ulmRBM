@@ -19,11 +19,8 @@ import numpy as np
 from ulmRBM.core import Mu, Vector
 from ulmRBM.fom import TimeSteppingSolution
 
-from .._following import BasisKey
-from .._utils import _quotient
-from ._enrichable import _Enrichable
-from ._mixins import _Assessable, _TwoSided, _ROMBased
-from ._interface import StateEstimator, OutputEstimator, PrimalDualOutputEstimator, TimeSteppingStateEstimator
+from .._utils import BasisKey, _quotient
+from ._base import _Enrichable, _Assessable, _TwoSided, _ROMBased, StateEstimator, OutputEstimator, PrimalDualOutputEstimator, TimeSteppingStateEstimator
 
 if TYPE_CHECKING:
     from ulmRBM.rom import ROM, StationaryTimeSteppingGalerkinROM

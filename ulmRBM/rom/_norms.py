@@ -17,7 +17,7 @@ from ulmRBM.core import NO_MU, Matrix, Mu, Vector
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 from ulmRBM.products import InnerProduct
 
-from .._following import _BasisFollower, _append_columns, _same_coefficient_functions
+from ._utils import _BasisFollower, _append_columns, _same_coefficient_functions
 
 if TYPE_CHECKING:
     from ulmRBM.fom import StationaryTimeSteppingGalerkinFOM

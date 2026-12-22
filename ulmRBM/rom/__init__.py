@@ -33,7 +33,8 @@ Warnings
     OnlineEfficiencyWarning
 """
 
-from ._models import *
+from ._stationary import *
+from ._timestepping import *
 from ._utils import *
 
 _submodules = [

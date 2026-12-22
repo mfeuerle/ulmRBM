@@ -5,9 +5,9 @@ import pytest
 
 from ulmRBM.rom import StationaryTimeSteppingGalerkinROM
 from ulmRBM.rom.estimators import ExactStability, ExactContinuity, TimeSteppingResidualStateEstimator, StabilityEstimator
-from ulmRBM.rom.estimators._norms import _TimeSteppingNormEvaluator
-from ulmRBM.rom.estimators._norms import _AffineNormEvaluator, _FullNormEvaluator
-from ulmRBM.rom._following import BasisKey
+from ulmRBM.rom._norms import _TimeSteppingNormEvaluator
+from ulmRBM.rom._norms import _AffineNormEvaluator, _FullNormEvaluator
+from ulmRBM.rom._utils import BasisKey
 from ulmRBM.fom import ParametricGalerkinOperator, StationaryTimeSteppingGalerkinFOM
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.affine import AffineLinear, wrap_affinelinear

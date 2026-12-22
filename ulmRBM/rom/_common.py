@@ -17,9 +17,8 @@ from ulmRBM.core import Mu, Matrix, Vector
 from ulmRBM.affine import AffineLinear
 from ulmRBM.products import InnerProduct, EuclideanInnerProduct, orthonormalize
 
-from .._following import BasisKey, _FollowableBasisProvider, _BasisFollower
-from .._utils import _quotient, OnlineEfficiencyWarning
-from ..estimators._mixins import _TwoSided, _ROMBased
+from ._utils import BasisKey, _FollowableBasisProvider, _BasisFollower, _quotient, OnlineEfficiencyWarning
+from .estimators._base import _TwoSided, _ROMBased
 
 
 def _bounds(estimator: _ROMBased | None, name: str, norm: Callable[..., float], args: tuple,

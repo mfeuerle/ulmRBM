@@ -17,8 +17,8 @@ from ulmRBM.solver import DirectSolver
 from ulmRBM.products import EuclideanInnerProduct
 from ulmRBM.affine import AffineLinear
 from tests.problems import StationaryProblem, as_dense
-from ulmRBM.rom.estimators._norms import _AffineNormEvaluator, _FullNormEvaluator
-from ulmRBM.rom._following import BasisKey
+from ulmRBM.rom._norms import _AffineNormEvaluator, _FullNormEvaluator
+from ulmRBM.rom._utils import BasisKey
 from tests.rom.common import SNAPSHOT_MUS, TEST_MUS, count_calls, CountingStability, CountingContinuity, BasisRecorder
 
 

@@ -20,9 +20,8 @@ import numpy as np
 
 from ulmRBM.core import Mu
 
-from ._enrichable import _Enrichable
-from ._mixins import _Assessable, _TwoSided, _AnchorBased, _TrainableAnchor
-from ._constants._natural_norm_scm import _NaturalNormSCMEstimator
+from ._base import _Enrichable, _Assessable, _TwoSided, _AnchorBased, _TrainableAnchor
+from ._natural_norm_scm import _NaturalNormSCMEstimator
 
 
 class TrainableEstimator(_Assessable, _Enrichable[Mu]):

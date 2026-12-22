@@ -16,9 +16,7 @@ import numpy as np
 from ulmRBM.core import Mu
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 
-from .._enrichable import _Enrichable
-from .._mixins import _TwoSided, _OperatorBased
-from ._interface import StabilityEstimator, ContinuityEstimator
+from ._base import _Enrichable, _TwoSided, _OperatorBased, StabilityEstimator, ContinuityEstimator
 
 
 class _MinThetaBase(_TwoSided, _Enrichable[Mu], _OperatorBased[Mu]):

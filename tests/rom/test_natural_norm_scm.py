@@ -9,8 +9,8 @@ from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import ParametricOperator
 from ulmRBM.products import MatrixInnerProduct
 from ulmRBM.solver import DirectSolver, _mumps_available
-from ulmRBM.rom.estimators._constants import _natural_norm_scm
-from ulmRBM.rom.estimators._constants._natural_norm_scm import _NaturalNormAnchor, NaturalNormSCMCore, NaturalNormSCMStability
+from ulmRBM.rom.estimators import _natural_norm_scm
+from ulmRBM.rom.estimators._natural_norm_scm import _NaturalNormAnchor, NaturalNormSCMCore, NaturalNormSCMStability
 from ulmRBM.rom.estimators import (
     StabilityDualError,
     NaturalNormDualError,
@@ -18,9 +18,9 @@ from ulmRBM.rom.estimators import (
     natural_norm_scm_greedy,
     joint_natural_norm_scm_greedy,
 )
-from ulmRBM.rom._following import _FollowableBasisProvider, BasisKey
+from ulmRBM.rom._utils import _FollowableBasisProvider, BasisKey
 from ulmRBM.fom import FOM
-from ulmRBM.rom.estimators._constants._scm import _euclidean_distance
+from ulmRBM.rom.estimators._scm import _euclidean_distance
 from tests.problems import StationaryProblem, CountingSolver, parameter_grid, THETA
 
 TRAIN = parameter_grid(5)

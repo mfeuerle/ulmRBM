@@ -23,10 +23,9 @@ from ulmRBM.fom._models import _Model, _PrimalDualModel
 from ulmRBM.products import RestrictedInnerProduct
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
 
-from ..estimators._norms import _NormEvaluator, _AffineNormEvaluator, _FullNormEvaluator
-from .._following import BasisKey
-from .._utils import OnlineEfficiencyWarning
-from ..estimators import StateEstimator, OutputEstimator, PrimalDualOutputEstimator
+from ._norms import _NormEvaluator, _AffineNormEvaluator, _FullNormEvaluator
+from ._utils import BasisKey, OnlineEfficiencyWarning
+from .estimators import StateEstimator, OutputEstimator, PrimalDualOutputEstimator
 from ._common import _TrialTestBases, _GalerkinBases, _ResidualProvider, _bounds, _connect_estimator
 
 

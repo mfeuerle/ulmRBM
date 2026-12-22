@@ -1,5 +1,5 @@
 """
-Exact stability and continuity constants.
+Exact stability and continuity constants and the exact dual error.
 """
 
 from __future__ import annotations
@@ -7,14 +7,24 @@ from __future__ import annotations
 __all__ = [
     'ExactStability',
     'ExactContinuity',
+    'ExactDualError',
 ]
 
-from ulmRBM.core import Mu
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from ulmRBM.core import Mu, Vector
+from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import ParametricOperator
 
-from ..._utils import OnlineEfficiencyWarning
-from .._mixins import _Exact
-from ._interface import StabilityEstimator, ContinuityEstimator
+from .._utils import OnlineEfficiencyWarning
+from .._norms import _NormEvaluator, _FullNormEvaluator
+from ._base import _Exact, StabilityEstimator, ContinuityEstimator
+from ._dual_errors import DualErrorEstimator
+
+if TYPE_CHECKING:
+    from ulmRBM.fom import FOM
 
 
 def _warn_if_eigenvalue_problem(estimator: _Exact, B: ParametricOperator, constant: str):
@@ -79,3 +89,34 @@ class ExactContinuity(_Exact, ContinuityEstimator[Mu]):
 
     def _exact(self, mu: Mu) -> float:
         return self.B.continuity(mu)
+
+
+class ExactDualError(_Exact, DualErrorEstimator[Mu]):
+    r"""
+    The exact value of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`, computed in each evaluation with a solve with :math:`B(\mu)^*` by the full-order model (see `ParametricOperator.solve`). Not online-efficient, mainly a reference.
+    """
+
+    def __init__(self, fom: FOM[Mu]):
+        r"""
+
+        Parameters
+        ----------
+        fom
+            Full-order model, needs an output functional ``fom.l``.
+        """
+        super().__init__(fom)
+        OnlineEfficiencyWarning.issue("ExactDualError", "it solves a full-order system in each evaluation")
+        self._norm: _NormEvaluator[Mu] = _FullNormEvaluator(fom._natural_norm().dual, fom.l, fom.B.T)
+        r"""Evaluator of :math:`\|B(\mu)^{-*} l(\mu) - W v\|_V`."""
+
+    def _reset_basis(self):
+        self._norm.reset_basis()
+
+    def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
+        self._norm.add_basis(basis)
+
+    def _rotate_basis(self, rotation: np.ndarray):
+        self._norm.rotate_basis(rotation)
+
+    def _exact(self, mu: Mu, v: Vector | int | str = 0) -> float | np.ndarray:
+        return self._norm(mu, self._coefficients(v))

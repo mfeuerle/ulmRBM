@@ -28,9 +28,7 @@ from ulmRBM.core import Mu, NO_MU, _warn_if_not_dense
 from ulmRBM.fom import ParametricGalerkinOperator, ParametricOperator
 from ulmRBM.solver import DirectSolver, _eigenvalues
 
-from .._enrichable import _Enrichable
-from .._mixins import _TwoSided, _OperatorBased
-from ._interface import StabilityEstimator, ContinuityEstimator
+from ._base import _Enrichable, _TwoSided, _OperatorBased, StabilityEstimator, ContinuityEstimator
 
 
 def _euclidean_distance(mu: Mu, mus: list[Mu]) -> np.ndarray:

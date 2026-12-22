@@ -152,10 +152,13 @@ Anchors and their offline samples of `NaturalNormSCMStability` and `NaturalNormD
 
 """
 
-from ._interface import *
+from ._base import *
 from ._algorithms import *
 from ._residual import *
 from ._dual_errors import *
-from ._constants import *
+from ._exact import *
+from ._theta import *
+from ._scm import *
+from ._natural_norm_scm import *
 
 __all__ = [s for s in dir() if not s.startswith('_')]
