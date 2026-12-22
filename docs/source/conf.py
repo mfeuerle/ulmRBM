@@ -121,13 +121,14 @@ intersphinx_mapping = {
     'scipy': ('http://docs.scipy.org/doc/scipy/reference', None),
     'kron': ('https://mfeuerle.github.io/kron/', None),
     'dolfinx': ('https://docs.fenicsproject.org/dolfinx/v0.10.0/python/', None),
-    'ufl': ('https://docs.fenicsproject.org/ufl/2025.2.1', None),
+    'ufl': ('https://docs.fenicsproject.org/ufl/main', None),  # no versioned inventory online
 }
 
 
 # -----------------------------------------------------------------------------
 # NumPy-style Returns sections without a type
 # -----------------------------------------------------------------------------
+import inspect
 import re
 
 _UNDERLINE = re.compile(r'^\s*-{3,}\s*$')
@@ -161,6 +162,88 @@ def _untyped_numpy_returns(app, what, name, obj, options, lines):
             i += 1
 
 
+# -----------------------------------------------------------------------------
+# Members inherited from built-in types
+# -----------------------------------------------------------------------------
+def _defining_module(obj):
+    """Module of the class that defines the member ``obj``, ``''`` if unknown."""
+    obj = getattr(obj, 'fget', obj)
+    cls = getattr(obj, '__objclass__', None)
+    if cls is not None:
+        return cls.__module__
+    return getattr(obj, '__module__', '') if inspect.isroutine(obj) else ''
+
+
+def _skip_builtin_members(app, what, name, obj, skip, options):
+    """Skip the members inherited from built-in types and `enum`, e.g. the methods of `int` in an `enum.IntEnum`."""
+    if _defining_module(obj) in (None, 'builtins', 'enum'):
+        return True
+    return None
+
+
+# -----------------------------------------------------------------------------
+# Tree of the public subclasses, used by the class template
+# -----------------------------------------------------------------------------
+import importlib
+
+from docutils import nodes
+from docutils.statemachine import StringList
+from sphinx.util.docutils import SphinxDirective
+
+
+def _public_name(cls):
+    """Documented name of ``cls``, i.e. without the private modules, ``None`` for a private class or one outside ulmRBM."""
+    parts = cls.__module__.split('.')
+    if parts[0] != 'ulmRBM' or cls.__name__.startswith('_'):
+        return None
+    while parts[-1].startswith('_'):
+        parts.pop()
+    module = '.'.join(parts)
+    try:
+        public = getattr(importlib.import_module(module), cls.__name__, None)
+    except ImportError:
+        return None
+    return f'{module}.{cls.__name__}' if public is cls else None
+
+
+def _public_subclasses(cls):
+    """The nearest public subclasses of ``cls``, skipping private ones, in definition order."""
+    found = {}
+    for sub in cls.__subclasses__():
+        name = _public_name(sub)
+        if name is None:
+            found.update(_public_subclasses(sub))
+        else:
+            found[name] = sub
+    return found
+
+
+def _subclass_lines(cls, indent=''):
+    """Nested bullet list of the public subclasses of ``cls``."""
+    lines = []
+    for name, sub in _public_subclasses(cls).items():
+        lines += [f'{indent}- :class:`~{name}`', '']
+        lines += _subclass_lines(sub, indent + '  ')
+    return lines
+
+
+class SubclassTree(SphinxDirective):
+    """``.. subclass-tree:: module.Class``: rubric "Subclasses" with the tree of the public subclasses, nothing if there are none."""
+
+    required_arguments = 1
+
+    def run(self):
+        module, name = self.arguments[0].rsplit('.', 1)
+        lines = _subclass_lines(getattr(importlib.import_module(module), name))
+        if not lines:
+            return []
+        node = nodes.container()
+        self.state.nested_parse(StringList(['.. rubric:: Subclasses', ''] + lines), self.content_offset, node)
+        return node.children
+
+
 def setup(app):
+    app.add_directive('subclass-tree', SubclassTree)
+    app.connect('autodoc-skip-member', _skip_builtin_members)
     # priority below napoleon's 500: runs before napoleon parses the docstring
     app.connect('autodoc-process-docstring', _untyped_numpy_returns, priority=400)

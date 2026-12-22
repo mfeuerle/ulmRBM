@@ -95,7 +95,7 @@ def greedy_estimator(
 ) -> tuple[int, np.ndarray, np.ndarray]:
     r"""Greedy algorithm to train an estimator.
     
-    Iteratively enriches the estimator using the parameter in ``mu_train`` with the largest indicator, see `_Assessable.indicator`.
+    Iteratively enriches the estimator using the parameter in ``mu_train`` with the largest ``indicator``, see the common interface in `ulmRBM.rom.estimators`.
     
     Parameters
     ----------
