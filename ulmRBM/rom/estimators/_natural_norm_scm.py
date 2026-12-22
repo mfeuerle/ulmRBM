@@ -347,14 +347,15 @@ class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
     Core of the natural-norm SCM: anchors :math:`\bar\mu_k` with SCM bounds of
     
     .. math::
-        \tau_k(\mu) = \inf_{u \in U} \frac{\langle B(\mu) u, V^{-1} B(\bar\mu_k) u \rangle}{\|B(\bar\mu_k) u\|_{V'}^2},
+        \tau_k(\mu) = \inf_{u \in U} \frac{\langle B(\mu) u, V^{-1} B(\bar\mu_k) u \rangle}{\|B(\bar\mu_k) u\|_{V'}^2} = \inf_{u \in U} \theta(\mu) \cdot y(u),
+        \qquad y_q(u) = \frac{\langle B_q u, V^{-1} B(\bar\mu_k) u \rangle}{\|B(\bar\mu_k) u\|_{V'}^2},
     
     and a common pool of vectors :math:`w` with their Gram matrices
     
     .. math::
         G_w = \big[\langle B_q w, V^{-1} B_{q'} w \rangle\big]_{q,q'}, \qquad \|B(\mu) w\|_{V'}^2 = \theta(\mu)^T G_w \theta(\mu),
     
-    shared by all anchors for their upper bounds. Each anchor gives :math:`\|B(\mu) u\|_{V'} \geq \tau_k(\mu) \|B(\bar\mu_k) u\|_{V'}`.
+    shared by all anchors for their upper bounds. The lower bound is the linear program :math:`\min \theta(\mu) \cdot y` over the box :math:`y \in \mathcal B`, subject to :math:`\theta(\bar\mu_k) \cdot y = 1` and :math:`\theta(\mu') \cdot y \geq \tau_k(\mu')` for the samples :math:`\mu'` of the anchor; the upper bound is :math:`\min_w \theta(\mu) \cdot y(w)`. Each anchor gives :math:`\|B(\mu) u\|_{V'} \geq \tau_k(\mu) \|B(\bar\mu_k) u\|_{V'}`.
     
     See
         D. Huynh, D. Knezevic, Y. Chen, J. Hesthaven, and A. Patera. A natural-norm Successive Constraint Method for inf-sup lower bounds. Computer Methods in Applied Mechanics and Engineering 199 (2010), pp. 1963-1975.
@@ -383,7 +384,7 @@ class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
         Mmax
             Maximal number of anchors evaluated online. By default all anchors, if necessary; with a limit, the bounds might be infinite although an anchor covers :math:`\mu`.
         box
-            Optional, box of the linear programs (see `_NaturalNormAnchor`): ``'exact'``, the eigenvalues of :math:`\frac12 (B_q^T V^{-1} B(\bar\mu) + B(\bar\mu)^T V^{-1} B_q)` relative to :math:`B(\bar\mu)^T V^{-1} B(\bar\mu)`, or ``'bound'``, :math:`|y_q| \leq \gamma_q / \beta(\bar\mu)` with :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}`. Defaults to ``'bound'``, for parametric :math:`U` to ``'exact'``.
+            Optional, box :math:`\mathcal B` of the linear programs: ``'exact'``, the eigenvalues of :math:`\frac12 (B_q^T V^{-1} B(\bar\mu) + B(\bar\mu)^T V^{-1} B_q)` relative to :math:`B(\bar\mu)^T V^{-1} B(\bar\mu)`, or ``'bound'``, :math:`|y_q| \leq \gamma_q / \beta(\bar\mu)` with :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}`. Defaults to ``'bound'``, for parametric :math:`U` to ``'exact'``.
         eigenvalues
             How the eigenvalues of the box are computed: ``'direct'``, ``'iterative'`` or ``'estimate'``.
         tau

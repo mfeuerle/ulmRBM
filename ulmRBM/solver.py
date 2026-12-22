@@ -13,7 +13,12 @@ Classes
 
 Global Settings
 ---------------
-``settings``: the `SolverSettings` of the package, e.g. ``from ulmRBM.solver import settings; settings.direct_backend = 'superlu'``. Before each new factorization, the memory is checked and factorizations are released if it gets short (``settings.memory_guard``).
+.. autosummary::
+   :toctree: generated/
+
+    settings
+
+`settings`: the `SolverSettings` of the package, e.g. ``from ulmRBM.solver import settings; settings.direct_backend = 'superlu'``. Before each new factorization, the memory is checked and factorizations are released if it gets short (``settings.memory_guard``).
 
 Wrapper Utilities
 -----------------
@@ -64,13 +69,13 @@ class SolverSettings:
     r"""Backend of `DirectSolver` for sparse square matrices: ``'mumps'``, ``'superlu'``, or ``None`` for MUMPS if available (petsc4py with MUMPS), otherwise SuperLU."""
 
     hold_factorizations: bool = True
-    r"""Whether `_SolvableObject.factorize` holds factorizations."""
+    r"""Whether factorizations are held on explicit request, e.g. by `ParametricOperator.factorize` until `ParametricOperator.discard_factorization`."""
 
     keep_last_factorization: bool = True
-    r"""Whether a `_SolvableObject` keeps the factorization of its last solve, for further solves at the same parameter."""
+    r"""Whether the factorization of the last solve is kept, for further solves at the same parameter."""
 
     memory_guard: bool = True
-    r"""Whether to check the memory before each new factorization, see `_guard_memory`."""
+    r"""Whether to check the memory before each new factorization. If less than `memory_margin` of the memory limit is available or the swap of the process grew since the last check, the held factorizations are released and `hold_factorizations` is switched off, or, if it is already off, the factorizations of the last solves are released and `keep_last_factorization` is switched off, with a warning. Only objects following the global switches are affected."""
 
     memory_margin: float = 0.1
     r"""Fraction of the memory limit that has to stay available for the `memory_guard`."""
@@ -256,7 +261,7 @@ class DirectSolver(Solver):
     - dense square matrices: LU factorization :func:`scipy.linalg.lu_factor`,
     - rectangular matrices: QR factorization of the matrix or its transpose (whichever has more rows), giving the least-squares solution of the overdetermined system (sparse matrices are converted to dense ones).
 
-    The factorization is used for the system and the transposed system. Implicitly given matrices (`LinearOperator`, Kronecker products) are assembled. A singular square matrix raises a :class:`numpy.linalg.LinAlgError`.
+    The factorization is used for the system and the transposed system. Implicitly given matrices (:class:`~scipy.sparse.linalg.LinearOperator`, Kronecker products) are assembled. A singular square matrix raises a :class:`numpy.linalg.LinAlgError`.
     """
 
     def __init__(self, pivot_threshold: float = 0.1, backend: str | None = None):

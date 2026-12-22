@@ -65,3 +65,5 @@
 
    {% endif %}
   {% endblock %}
+
+.. subclass-tree:: {{ fullname }}
