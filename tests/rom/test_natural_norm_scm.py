@@ -8,7 +8,8 @@ from scipy.linalg import eigh
 from ulmRBM.affine import AffineLinear
 from ulmRBM.fom import ParametricOperator
 from ulmRBM.products import MatrixInnerProduct
-from ulmRBM.solver import DirectSolver
+from ulmRBM.solver import DirectSolver, _mumps_available
+from ulmRBM.rom.estimators._constants import _natural_norm_scm
 from ulmRBM.rom.estimators._constants._natural_norm_scm import _NaturalNormAnchor, NaturalNormSCMCore, NaturalNormSCMStability
 from ulmRBM.rom.estimators import (
     StabilityDualError,
@@ -167,6 +168,48 @@ def test_invalid_options(problem):
     for box, eigenvalues, tau in (('foo', 'direct', 'direct'), ('exact', 'foo', 'direct'), ('exact', 'direct', 'estimate'), ('bound', 'direct', 'direct')):
         with pytest.raises(ValueError):
             _NaturalNormAnchor(op, MU_BAR, box, eigenvalues, tau, {}, _euclidean_distance, None, None, lambda sender, W: problem.grams(W))
+
+
+def sparse_operator(problem) -> ParametricOperator:
+    return ParametricOperator(AffineLinear(THETA, [sp.sparse.csr_array(B_q) for B_q in problem.terms]), MatrixInnerProduct(problem.MU),
+                              MatrixInnerProduct(sp.sparse.csr_array(problem.MV)), stability='direct', continuity='direct', solver=DirectSolver())
+
+
+def make_shift_invert(problem):
+    return _NaturalNormAnchor(sparse_operator(problem), MU_BAR, 'exact', 'direct', 'shift-invert', {'rng': 0}, _euclidean_distance,
+                              None, None, lambda sender, W: problem.grams(W))
+
+
+@pytest.mark.skipif(not _mumps_available(), reason="MUMPS not available")
+def test_shift_invert_tau(problem):
+    """``tau='shift-invert'`` gives the exact :math:`\\tau`, and the bounds enclose it."""
+    anchor = make_shift_invert(problem)
+    train(anchor, problem)
+    np.testing.assert_allclose(anchor._taus, [problem.tau(mu) for mu in TRAIN[::4]], rtol=RTOL, atol=RTOL)
+    for mu in TEST:
+        exact = problem.tau(mu)
+        assert anchor._lower_bound(mu) <= exact + RTOL and exact <= anchor._upper_bound(mu) + RTOL
+
+
+@pytest.mark.skipif(not _mumps_available(), reason="MUMPS not available")
+def test_shift_invert_lowers_shift(problem, monkeypatch):
+    """A shift above :math:`\\tau` is detected by the inertia, and a lower one is tried."""
+    anchor = make_shift_invert(problem)
+    mu = TRAIN[7]
+    exact = problem.tau(mu)
+    monkeypatch.setattr(_NaturalNormAnchor, '_upper_bound', lambda self, mu: exact + 3.0)
+    counts = []
+    inertia = _natural_norm_scm._inertia_inverse
+    monkeypatch.setattr(_natural_norm_scm, '_inertia_inverse', lambda K: counts.append(1) or inertia(K))
+    anchor.enrich(mu)
+    assert len(counts) == 2
+    np.testing.assert_allclose(anchor._taus[-1], exact, rtol=RTOL, atol=RTOL)
+
+
+def test_shift_invert_requires_sparse(problem):
+    anchor = make(problem, tau='shift-invert')
+    with pytest.raises(ValueError, match="sparse"):
+        anchor.enrich(TRAIN[3])
 
 
 # --- NaturalNormSCMCore
