@@ -13,7 +13,8 @@ import scipy as sp
 import pytest
 
 from ulmRBM.affine import AffineLinear
-from ulmRBM.solver import Solver, DirectSolver, IterativeSolver, wrap_solver, _SolvableObject, _eigenvalues
+import ulmRBM.solver
+from ulmRBM.solver import Solver, DirectSolver, IterativeSolver, wrap_solver, settings, _SolvableObject, _eigenvalues, _mumps_available, _inertia_inverse
 from tests.problems import to_format, CountingSolver
 
 TOL = 1e-8
@@ -121,10 +122,13 @@ class LeastSquaresContract:
 
 
 class TestDirectSolver(SolverContract, LeastSquaresContract):
+    """Both backends for sparse matrices; MUMPS only if available."""
 
-    @pytest.fixture
-    def solver(self):
-        return DirectSolver()
+    @pytest.fixture(params=['superlu', 'mumps'])
+    def solver(self, request):
+        if request.param == 'mumps' and not _mumps_available():
+            pytest.skip("MUMPS not available")
+        return DirectSolver(backend=request.param)
 
 
     @pytest.mark.parametrize('fmt', ['dense', 'sparse'])
@@ -132,6 +136,57 @@ class TestDirectSolver(SolverContract, LeastSquaresContract):
         A = np.ones((3, 3))
         with pytest.raises(np.linalg.LinAlgError):
             solver.invert(to_format(A, fmt))
+
+
+class TestDirectSolverBackend:
+    """Choice of the backend of `DirectSolver`: local, global, by availability."""
+
+    def test_invalid_backend_raises(self):
+        with pytest.raises(ValueError):
+            DirectSolver(backend='umfpack')
+
+    def test_default_is_mumps_if_available(self, monkeypatch):
+        monkeypatch.setattr(settings, 'direct_backend', None)
+        assert DirectSolver()._backend() == ('mumps' if _mumps_available() else 'superlu')
+
+    def test_global_setting(self, monkeypatch):
+        monkeypatch.setattr(settings, 'direct_backend', 'superlu')
+        assert DirectSolver()._backend() == 'superlu'
+
+    def test_local_overrides_global(self, monkeypatch):
+        monkeypatch.setattr(ulmRBM.solver, '_mumps_available', lambda: True)
+        monkeypatch.setattr(settings, 'direct_backend', 'superlu')
+        assert DirectSolver(backend='mumps')._backend() == 'mumps'
+
+    def test_without_mumps(self, monkeypatch):
+        monkeypatch.setattr(ulmRBM.solver, '_mumps_available', lambda: False)
+        monkeypatch.setattr(settings, 'direct_backend', None)
+        assert DirectSolver()._backend() == 'superlu'
+        with pytest.raises(ImportError):
+            DirectSolver(backend='mumps')._backend()
+
+    @pytest.mark.skipif(not _mumps_available(), reason="MUMPS not available")
+    def test_backends_agree(self, rng):
+        A = sp.sparse.random(50, 50, density=0.1, random_state=2, format='csr') + 10 * sp.sparse.eye_array(50)
+        b = rng.standard_normal((50, 3))
+        for transpose in (False, True):
+            np.testing.assert_allclose(DirectSolver(backend='mumps').invert(A)(b, transpose),
+                                       DirectSolver(backend='superlu').invert(A)(b, transpose), rtol=TOL)
+
+    @pytest.mark.skipif(not _mumps_available(), reason="MUMPS not available")
+    def test_inertia(self, rng):
+        """The symmetric indefinite factorization solves and counts the negative eigenvalues."""
+        A = sp.sparse.random_array((60, 60), density=0.1, rng=2)
+        A = (A + A.T + sp.sparse.diags_array(rng.standard_normal(60))).tocsr()
+        inverse, negative = _inertia_inverse(A)
+        assert negative == np.sum(np.linalg.eigvalsh(A.toarray()) < 0)
+        b = rng.standard_normal((60, 2))
+        np.testing.assert_allclose(A @ inverse(b, False, None), b, atol=1e-8)
+
+    def test_inertia_without_mumps(self, monkeypatch):
+        monkeypatch.setattr(ulmRBM.solver, '_mumps_available', lambda: False)
+        with pytest.raises(ImportError):
+            _inertia_inverse(sp.sparse.eye_array(3, format='csr'))
 
 
 class TestGMRES(SolverContract, LeastSquaresContract):
@@ -248,6 +303,50 @@ class TestSolvableObject:
         for mu in [0.5, 1.5, 0.5, 1.5]:
             np.testing.assert_allclose(obj.solve(mu, b), np.linalg.solve(A_ref(mu), b), rtol=TOL)
         assert solver.count == 2
+
+    def test_hold_off_locally(self, obj, solver, rng):
+        """Without holding, factorize does nothing; the last factorization is still kept."""
+        b = rng.standard_normal(A0.shape[0])
+        obj.hold_factorizations = False
+        obj.factorize(0.5)
+        assert solver.count == 0
+        obj.solve(0.5, b)
+        obj.solve(1.5, b)
+        obj.solve(0.5, b)
+        assert solver.count == 3
+
+    def test_hold_off_globally(self, obj, solver, monkeypatch):
+        monkeypatch.setattr(settings, 'hold_factorizations', False)
+        obj.factorize(0.5)
+        assert solver.count == 0
+
+    def test_hold_locally_overrides_global(self, obj, solver, rng, monkeypatch):
+        monkeypatch.setattr(settings, 'hold_factorizations', False)
+        obj.hold_factorizations = True
+        obj.factorize(0.5)
+        obj.solve(1.5, rng.standard_normal(A0.shape[0]))
+        obj.solve(0.5, rng.standard_normal(A0.shape[0]))
+        assert solver.count == 2
+
+    def test_keep_last_off(self, obj, solver, rng, monkeypatch):
+        """Without keeping the last one, each solve factorizes; held factorizations are not affected."""
+        monkeypatch.setattr(settings, 'keep_last_factorization', False)
+        b = rng.standard_normal(A0.shape[0])
+        obj.solve(1.5, b)
+        obj.solve(1.5, b)
+        assert solver.count == 2
+        obj.factorize(0.5)
+        obj.solve(0.5, b)
+        obj.solve(0.5, b)
+        assert solver.count == 3
+
+    def test_keep_last_locally_overrides_global(self, obj, solver, rng, monkeypatch):
+        monkeypatch.setattr(settings, 'keep_last_factorization', False)
+        obj.keep_last_factorization = True
+        b = rng.standard_normal(A0.shape[0])
+        obj.solve(1.5, b)
+        obj.solve(1.5, b)
+        assert solver.count == 1
 
     def test_held_factorization_does_not_replace_last(self, obj, solver, rng):
         b = rng.standard_normal(A0.shape[0])
@@ -452,3 +551,66 @@ class TestEigenvalues:
             _eigenvalues(A, M, 'LA', 'iterative', 'definite')
         with pytest.raises(ValueError):
             _eigenvalues(A, M, 'XX', 'direct', 'definite')
+
+
+class TestMemoryGuard:
+    """Release of factorizations before a new one if the memory gets short; only objects following the global switches."""
+
+    @pytest.fixture(autouse=True)
+    def restore(self, monkeypatch):
+        for name in ('hold_factorizations', 'keep_last_factorization'):
+            monkeypatch.setattr(settings, name, getattr(settings, name))
+        monkeypatch.setattr(settings, 'memory_guard', True)
+        monkeypatch.setattr(ulmRBM.solver, '_last_swap', [None])
+
+    @staticmethod
+    def memory(monkeypatch, available, swap=0.0):
+        monkeypatch.setattr(ulmRBM.solver, '_memory_state', lambda: (available, 1.0, swap))
+
+    def test_memory_state(self):
+        available, limit, swap = ulmRBM.solver._memory_state()
+        assert 0 < available <= limit and swap >= 0
+
+    def test_enough_memory_changes_nothing(self, monkeypatch):
+        self.memory(monkeypatch, 1.0)
+        obj = _SolvableObject(parametric_matrix(), CountingSolver())
+        obj.factorize(0.5)
+        obj.factorize(1.5)
+        assert len(obj._held) == 2 and settings.hold_factorizations and settings.keep_last_factorization
+
+    def test_stages(self, monkeypatch, rng):
+        b = rng.standard_normal(A0.shape[0])
+        obj = _SolvableObject(parametric_matrix(), CountingSolver())
+        local = _SolvableObject(parametric_matrix(), CountingSolver())
+        local.hold_factorizations = local.keep_last_factorization = True
+        obj.factorize(0.5)
+        local.factorize(0.5)
+        local.solve(1.0, b)
+        self.memory(monkeypatch, 0.0)
+        with pytest.warns(RuntimeWarning, match="held factorizations"):
+            np.testing.assert_allclose(obj.solve(1.5, b), np.linalg.solve(A_ref(1.5), b), rtol=TOL)
+        assert obj._held == [] and len(local._held) == 1 and not settings.hold_factorizations
+        assert obj._last is not None
+        with pytest.warns(RuntimeWarning, match="last solves"):
+            obj.solve(0.7, b)
+        assert obj._last is None and local._last is not None and not settings.keep_last_factorization
+        with warnings.catch_warnings():   # nothing left to release
+            warnings.simplefilter('error')
+            obj.solve(0.8, b)
+
+    def test_growing_swap(self, monkeypatch):
+        obj = _SolvableObject(parametric_matrix(), CountingSolver())
+        self.memory(monkeypatch, 1.0, swap=5.0)
+        obj.factorize(0.5)   # the first check only records the swap
+        assert settings.hold_factorizations
+        self.memory(monkeypatch, 1.0, swap=6.0)
+        with pytest.warns(RuntimeWarning, match="swapping"):
+            obj.factorize(1.5)
+        assert not settings.hold_factorizations
+
+    def test_switched_off(self, monkeypatch):
+        monkeypatch.setattr(settings, 'memory_guard', False)
+        self.memory(monkeypatch, 0.0)
+        obj = _SolvableObject(parametric_matrix(), CountingSolver())
+        obj.factorize(0.5)
+        assert len(obj._held) == 1 and settings.hold_factorizations

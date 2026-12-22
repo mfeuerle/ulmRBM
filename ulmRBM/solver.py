@@ -9,6 +9,11 @@ Classes
     Solver
     DirectSolver
     IterativeSolver
+    SolverSettings
+
+Global Settings
+---------------
+``settings``: the `SolverSettings` of the package, e.g. ``from ulmRBM.solver import settings; settings.direct_backend = 'superlu'``. Before each new factorization, the memory is checked and factorizations are released if it gets short (``settings.memory_guard``).
 
 Wrapper Utilities
 -----------------
@@ -24,12 +29,18 @@ __all__ = [
     'Solver',
     'DirectSolver',
     'IterativeSolver',
+    'SolverSettings',
+    'settings',
     'wrap_solver',
 ]
 
+import gc
 import warnings
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from functools import cache
+from pathlib import Path
 from typing import Generic
 from warnings import warn
 
@@ -44,6 +55,112 @@ from ulmRBM.core import Matrix, Vector, Mu, ParametricLinear, TrivialParametric,
 
 _Inverse = Callable[[Vector, bool, Vector | None], Vector]
 r"""Type of the callable ``inv(b, transpose=False, x0=None)`` returned by `Solver.invert`."""
+
+
+class SolverSettings:
+    r"""Global settings of the solvers; the instance `settings` is used. Local settings of solvers and objects take precedence."""
+
+    direct_backend: str | None = None
+    r"""Backend of `DirectSolver` for sparse square matrices: ``'mumps'``, ``'superlu'``, or ``None`` for MUMPS if available (petsc4py with MUMPS), otherwise SuperLU."""
+
+    hold_factorizations: bool = True
+    r"""Whether `_SolvableObject.factorize` holds factorizations."""
+
+    keep_last_factorization: bool = True
+    r"""Whether a `_SolvableObject` keeps the factorization of its last solve, for further solves at the same parameter."""
+
+    memory_guard: bool = True
+    r"""Whether to check the memory before each new factorization, see `_guard_memory`."""
+
+    memory_margin: float = 0.1
+    r"""Fraction of the memory limit that has to stay available for the `memory_guard`."""
+
+
+settings = SolverSettings()
+r"""The global `SolverSettings`."""
+
+
+@cache
+def _mumps_available() -> bool:
+    r"""
+    Whether MUMPS can be used, i.e. petsc4py is installed and PETSc is built with MUMPS.
+
+    Returns
+    -------
+    Availability of MUMPS.
+    """
+    try:
+        from petsc4py import PETSc
+    except ImportError:
+        return False
+    return bool(PETSc.Sys.hasExternalPackage('mumps'))
+
+
+def _memory_state() -> tuple[float, float, float]:
+    r"""
+    Memory of this process (Linux): the system memory and the limits of its control groups (cgroup v2, e.g. of ``systemd-run``).
+
+    Returns
+    -------
+    Available bytes, the limit in bytes (total memory or the smallest cgroup limit) and the swap used by the cgroup of the process in bytes (``0`` if unknown).
+    """
+    info = {}
+    with open('/proc/meminfo') as file:
+        for line in file:
+            key, value = line.split(':')
+            info[key] = int(value.split()[0]) * 1024
+    available, limit, swap = info['MemAvailable'], info['MemTotal'], 0
+    try:
+        group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::')[-1]).relative_to('/')
+        swap = int((group / 'memory.swap.current').read_text())
+        while group != Path('/sys/fs/cgroup'):
+            maximum = (group / 'memory.max').read_text().strip()
+            if maximum != 'max':
+                used = int((group / 'memory.current').read_text())
+                limit, available = min(limit, int(maximum)), min(available, int(maximum) - used)
+            group = group.parent
+    except (OSError, ValueError):
+        pass
+    return available, limit, swap
+
+
+_last_swap: list[float | None] = [None]
+r"""Swap of the cgroup at the last check of `_guard_memory`, ``None`` before the first one."""
+
+
+def _guard_memory():
+    r"""
+    Release factorizations if the memory gets short, i.e. less than `SolverSettings.memory_margin` of the limit is available or the swap of the process grew since the last check (see `_memory_state`), with a warning:
+
+    - while `SolverSettings.hold_factorizations` is on: release the held factorizations and switch it off,
+    - otherwise, while `SolverSettings.keep_last_factorization` is on: release the factorizations of the last solves and switch it off.
+
+    Only objects following the global switches (local switch ``None``) are affected.
+    """
+    if not settings.memory_guard or not (settings.hold_factorizations or settings.keep_last_factorization):
+        return
+    available, limit, swap = _memory_state()
+    swapping = _last_swap[0] is not None and swap > _last_swap[0]
+    _last_swap[0] = swap
+    if available >= settings.memory_margin * limit and not swapping:
+        return
+    state = f"{available / 2**30:.1f} of {limit / 2**30:.1f} GiB available" + (", swapping" if swapping else "")
+    objects = [obj for obj in list(_SolvableObject._instances) if obj._transposed is None]
+    if settings.hold_factorizations:
+        for obj in objects:
+            if obj.hold_factorizations is None:
+                obj._held = []
+        settings.hold_factorizations = False
+        warn(f"Memory is short ({state}): held factorizations are released and no longer held "
+             "(ulmRBM.solver.settings.hold_factorizations = False).", RuntimeWarning)
+    else:
+        for obj in objects:
+            if obj.keep_last_factorization is None:
+                obj._last = None
+        settings.keep_last_factorization = False
+        warn(f"Memory is short ({state}): the factorizations of the last solves are released and no longer kept "
+             "(ulmRBM.solver.settings.keep_last_factorization = False).", RuntimeWarning)
+    gc.collect()
 
 
 class Solver(ABC):
@@ -131,23 +248,46 @@ class DirectSolver(Solver):
     r"""
     Direct solver based on a factorization of the matrix.
 
-    - sparse square matrices: LU factorization :func:`scipy.sparse.linalg.splu`, with the ordering ``'MMD_AT_PLUS_A'`` for matrices with a nearly symmetric pattern (as of finite elements) and threshold pivoting that prefers the diagonal,
+    - sparse square matrices: sparse LU factorization with threshold pivoting that prefers the diagonal, by
+
+      - MUMPS (via petsc4py), with its default ordering,
+      - SuperLU (:func:`scipy.sparse.linalg.splu`), with the ordering ``'MMD_AT_PLUS_A'`` for matrices with a nearly symmetric pattern (as of finite elements),
+
     - dense square matrices: LU factorization :func:`scipy.linalg.lu_factor`,
     - rectangular matrices: QR factorization of the matrix or its transpose (whichever has more rows), giving the least-squares solution of the overdetermined system (sparse matrices are converted to dense ones).
 
     The factorization is used for the system and the transposed system. Implicitly given matrices (`LinearOperator`, Kronecker products) are assembled. A singular square matrix raises a :class:`numpy.linalg.LinAlgError`.
     """
 
-    def __init__(self, pivot_threshold: float = 0.1):
+    def __init__(self, pivot_threshold: float = 0.1, backend: str | None = None):
         r"""
 
         Parameters
         ----------
         pivot_threshold
             Threshold of the sparse LU factorization: the diagonal entry is the pivot if its modulus is at least ``pivot_threshold`` times the largest one of its column, ``1`` is partial pivoting. Smaller values keep the ordering, e.g. of saddle point systems, at the risk of less stability.
+        backend
+            Optional, ``'mumps'`` or ``'superlu'`` for sparse square matrices; ``None`` for `SolverSettings.direct_backend`.
         """
+        if backend not in (None, 'mumps', 'superlu'):
+            raise ValueError(f"Invalid backend '{backend}'. Expected 'mumps', 'superlu' or None.")
         self.pivot_threshold: float = pivot_threshold
         r"""Threshold of the sparse LU factorization."""
+        self.backend: str | None = backend
+        r"""Backend for sparse square matrices, ``None`` for `SolverSettings.direct_backend`."""
+
+    def _backend(self) -> str:
+        r"""
+        The backend for sparse square matrices, from `backend`, `SolverSettings.direct_backend` or the availability of MUMPS.
+
+        Returns
+        -------
+        ``'mumps'`` or ``'superlu'``.
+        """
+        backend = self.backend or settings.direct_backend or ('mumps' if _mumps_available() else 'superlu')
+        if backend == 'mumps' and not _mumps_available():
+            raise ImportError("The backend 'mumps' requires petsc4py with a PETSc built with MUMPS.")
+        return backend
 
     def _invert(self, A: Matrix) -> _Inverse:
         A = _assemble(A)
@@ -155,12 +295,9 @@ class DirectSolver(Solver):
 
         if sp.sparse.issparse(A):
             if square:
-                try:
-                    lu = splu(sp.sparse.csc_array(A), permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=self.pivot_threshold,
-                              options=dict(SymmetricMode=self.pivot_threshold < 1))
-                except RuntimeError as e:
-                    raise np.linalg.LinAlgError(f"Singular matrix: {e}") from e
-                return lambda b, transpose, x0: lu.solve(b, trans='T' if transpose else 'N')
+                if self._backend() == 'mumps':
+                    return _mumps(A, self.pivot_threshold)[0]
+                return _superlu(A, self.pivot_threshold)
             A = _ensure_dense(A, "a direct solver (no sparse factorization of rectangular matrices)")
 
         if square:
@@ -174,6 +311,113 @@ class DirectSolver(Solver):
         # the overdetermined system is A x = b for a tall A and A^T x = b for a wide A
         Q, R = np.linalg.qr(A if A.shape[0] > A.shape[1] else A.T, mode='reduced')
         return lambda b, transpose, x0: solve_triangular(R, Q.T @ b, lower=False)
+
+
+def _superlu(A: sp.sparse.sparray, pivot_threshold: float) -> _Inverse:
+    r"""
+    Sparse LU factorization by SuperLU, see `DirectSolver`.
+
+    Parameters
+    ----------
+    A
+        Sparse square matrix.
+    pivot_threshold
+        See `DirectSolver`.
+
+    Returns
+    -------
+    The inverse, see `Solver._invert`.
+    """
+    try:
+        lu = splu(sp.sparse.csc_array(A), permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=pivot_threshold,
+                  options=dict(SymmetricMode=pivot_threshold < 1))
+    except RuntimeError as e:
+        raise np.linalg.LinAlgError(f"Singular matrix: {e}") from e
+    return lambda b, transpose, x0: lu.solve(b, trans='T' if transpose else 'N')
+
+
+def _mumps(A: sp.sparse.sparray, pivot_threshold: float, symmetric: bool = False) -> tuple[_Inverse, int]:
+    r"""
+    Sparse factorization by MUMPS via petsc4py: :math:`A = LU`, or :math:`A = L D L^T` for a symmetric (indefinite) :math:`A`.
+
+    Parameters
+    ----------
+    A
+        Sparse square matrix.
+    pivot_threshold
+        See `DirectSolver`, the relative pivoting threshold ``CNTL(1)`` of MUMPS.
+    symmetric
+        Whether :math:`A` is symmetric, for the :math:`L D L^T` factorization.
+
+    Returns
+    -------
+    The inverse, see `Solver._invert`, and for ``symmetric`` the number of negative eigenvalues of :math:`A` (the negative pivots of :math:`D`, ``INFOG(12)``), otherwise ``0``.
+    """
+    from petsc4py import PETSc
+    comm = PETSc.COMM_SELF
+    A = sp.sparse.csr_array(A)
+    M = PETSc.Mat().createAIJ(size=A.shape, comm=comm, csr=(A.indptr.astype(PETSc.IntType), A.indices.astype(PETSc.IntType),
+                                                            A.data.astype(PETSc.ScalarType)))
+    if symmetric:
+        M.setOption(PETSc.Mat.Option.SYMMETRIC, True)
+    pc = PETSc.PC().create(comm=comm)
+    pc.setOperators(M)
+    pc.setType('cholesky' if symmetric else 'lu')   # Cholesky by MUMPS is LDL^T for indefinite matrices
+    pc.setFactorSolverType('mumps')
+    pc.setFactorSetUpSolverType()
+    F = pc.getFactorMatrix()
+    F.setMumpsCntl(1, pivot_threshold)
+    if symmetric:
+        F.setMumpsIcntl(13, 1)   # no ScaLAPACK on the root node, so that the inertia is computed
+        F.setMumpsIcntl(6, 0)    # no maximum matching, much faster for saddle point matrices
+    try:
+        pc.setUp()
+    except PETSc.Error as e:
+        raise np.linalg.LinAlgError(f"Factorization failed: {e}") from e
+    info = F.getMumpsInfog(1)
+    if pc.getFailedReason() != 0 or info < 0:
+        reason = "singular matrix" if info == -10 else "see the MUMPS manual, e.g. -9: workspace too small (ICNTL(14))"
+        raise np.linalg.LinAlgError(f"MUMPS factorization failed with INFOG(1) = {info}: {reason}.")
+    x, y = F.createVecs()
+
+    def inverse(b: np.ndarray, transpose: bool, x0: np.ndarray | None) -> np.ndarray:
+        b = np.asarray(b, dtype=float)
+        if b.shape[1] > 1 and not transpose:   # several right-hand sides in one solve
+            B = PETSc.Mat().createDense(b.shape, array=np.asfortranarray(b), comm=comm)
+            X = PETSc.Mat().createDense(b.shape, comm=comm)
+            X.setUp()
+            F.matSolve(B, X)
+            return np.array(X.getDenseArray())
+        X = np.empty(b.shape)
+        for i in range(b.shape[1]):
+            y.setArray(b[:, i])
+            (F.solveTranspose if transpose else F.solve)(y, x)
+            X[:, i] = x.getArray()
+        return X
+
+    inverse._keep = (M, pc)   # the factorization lives as long as the inverse
+    return inverse, F.getMumpsInfog(12) if symmetric else 0
+
+
+def _inertia_inverse(A: Matrix, pivot_threshold: float = 0.01) -> tuple[_Inverse, int]:
+    r"""
+    Inverse of a sparse symmetric (indefinite) matrix :math:`A` by an :math:`L D L^T` factorization (MUMPS), with the number of negative eigenvalues of :math:`A` (Sylvester's law of inertia).
+
+    Parameters
+    ----------
+    A
+        Sparse symmetric matrix.
+    pivot_threshold
+        Relative pivoting threshold ``CNTL(1)`` of MUMPS.
+
+    Returns
+    -------
+    The inverse, see `Solver._invert`, and the number of negative eigenvalues of :math:`A`.
+    """
+    if not _mumps_available():
+        raise ImportError("The inertia of a matrix requires MUMPS, i.e. petsc4py with a PETSc built with MUMPS.")
+    _guard_memory()
+    return _mumps(_assemble(A), pivot_threshold, symmetric=True)
 
 
 class IterativeSolver(Solver):
@@ -354,8 +598,10 @@ class _SolvableObject(Generic[Mu]):
 
     The prepared inverse (e.g. a factorization) of :math:`A(\mu)` is cached on two tracks:
 
-    - lazily: the inverse at the last used :math:`\mu`, so that consecutive solves at the same :math:`\mu` reuse it,
-    - on explicit request: inverses held by `factorize` until `discard_factorization`.
+    - lazily: the inverse at the last used :math:`\mu`, so that consecutive solves at the same :math:`\mu` reuse it, if `keep_last_factorization` (locally or globally) allows it,
+    - on explicit request: inverses held by `factorize` until `discard_factorization`, if `hold_factorizations` (locally or globally) allows it.
+
+    Both switches are independent; for an object solving via its transpose (see `_solve_via_transpose`), the ones of the transpose count.
 
     For a parameter-independent matrix, one inverse serves all :math:`\mu`. Parameters are recognized by `ulmRBM.core._same_mu`; arrays are stored as copies, other parameter objects must not be changed in place.
 
@@ -364,6 +610,14 @@ class _SolvableObject(Generic[Mu]):
 
     default_solver: Solver = DirectSolver()
     r"""Solver used if no solver was set."""
+
+    hold_factorizations: bool | None = None
+    r"""Whether `factorize` holds factorizations, ``None`` for `SolverSettings.hold_factorizations`."""
+    keep_last_factorization: bool | None = None
+    r"""Whether the factorization of the last solve is kept, ``None`` for `SolverSettings.keep_last_factorization`."""
+
+    _instances: weakref.WeakSet[_SolvableObject] = weakref.WeakSet()
+    r"""All objects, for `_guard_memory`."""
 
     _solvable_matrix: ParametricLinear[Mu, Matrix] | None
     r"""The matrix :math:`A(\mu)`, ``None`` if not (yet) given."""
@@ -392,6 +646,7 @@ class _SolvableObject(Generic[Mu]):
         self._solver = None
         self._set_matrix(A)
         self.set_solver(solver)
+        _SolvableObject._instances.add(self)
 
     def set_solver(self, solver: Solver | Callable[[Matrix, Vector, Vector|None], Vector] | None):
         r"""
@@ -432,12 +687,13 @@ class _SolvableObject(Generic[Mu]):
         inverse = self._lookup(mu)
         if inverse is None:
             inverse = self._new_inverse(mu)
-            self._last = (_copy_mu(mu), inverse)
+            if self._setting('keep_last_factorization'):
+                self._last = (_copy_mu(mu), inverse)
         return inverse(b, transpose, x0)
 
     def factorize(self, mu: Mu):
         r"""
-        Hold the factorization of :math:`A(\mu)` until `discard_factorization`, e.g. to move its cost into the offline phase or to alternate between several :math:`\mu`.
+        Hold the factorization of :math:`A(\mu)` until `discard_factorization`, e.g. to move its cost into the offline phase or to alternate between several :math:`\mu`. Does nothing if `hold_factorizations` (locally or globally) is off, e.g. to save memory.
 
         .. note::
             Whether a factorization is computed depends on the solver: an iterative solver holds the matrix instead. Call it nonetheless wherever a factorization would pay off.
@@ -449,6 +705,8 @@ class _SolvableObject(Generic[Mu]):
         """
         if self._transposed is not None:
             self._transposed.factorize(mu)
+            return
+        if not self._setting('hold_factorizations'):
             return
         if any(self._matches(other, mu) for other, _ in self._held):
             return
@@ -478,6 +736,22 @@ class _SolvableObject(Generic[Mu]):
             self._held = []
             return
         self._held = [(other, inverse) for other, inverse in self._held if not self._matches(other, mu)]
+
+    def _setting(self, name: str) -> bool:
+        r"""
+        A switch of this object, or the global one of `settings` if it is ``None``.
+
+        Parameters
+        ----------
+        name
+            ``'hold_factorizations'`` or ``'keep_last_factorization'``.
+
+        Returns
+        -------
+        The value of the switch.
+        """
+        local = getattr(self, name)
+        return getattr(settings, name) if local is None else local
 
     def _matrix(self) -> ParametricLinear[Mu, Matrix] | None:
         r"""
@@ -576,6 +850,7 @@ class _SolvableObject(Generic[Mu]):
         if self._solver is None:
             warn(f"No solver specified; using default solver ({self.__class__.__name__}).", UserWarning)
             self.set_solver(self.default_solver)
+        _guard_memory()
         return self._solver.invert(A(mu))
 
 

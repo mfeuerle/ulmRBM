@@ -13,11 +13,12 @@ from collections.abc import Callable
 from warnings import warn
 
 import numpy as np
+import scipy.sparse as sp
 from scipy.sparse.linalg import LinearOperator
 
 from ulmRBM.core import Mu, Matrix, NO_MU, _copy_mu, _same_mu, _ensure_dense, _warn_if_not_dense
 from ulmRBM.fom import ParametricOperator, ParametricGalerkinOperator
-from ulmRBM.solver import _eigenvalues
+from ulmRBM.solver import _eigenvalues, _inertia_inverse
 
 from .._mixins import _LowerBound, _TwoSided, _OperatorBased, _TrainableAnchor, _AnchorBased
 from ._interface import StabilityEstimator
@@ -69,11 +70,11 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
         eigenvalues
             How the eigenvalues of ``'exact'`` are computed: ``'direct'``, ``'iterative'`` or ``'estimate'``, see `ulmRBM.solver._eigenvalues`.
         tau
-            How :math:`\tau_{\bar\mu}(\mu')` is computed: ``'direct'`` or ``'iterative'``.
+            How :math:`\tau_{\bar\mu}(\mu')` is computed: ``'direct'``, ``'iterative'`` (without shift) or ``'shift-invert'`` (see `_shift_invert_tau`).
         eigsh_options
             Options for `scipy.sparse.linalg.eigsh`.
         dist
-            Distance function, ``dist(mu, mus)[i]`` is the distance between ``mu`` and ``mus[i]``; the eigenvector of the nearest sample is the start vector for ``tau='iterative'``.
+            Distance function, ``dist(mu, mus)[i]`` is the distance between ``mu`` and ``mus[i]``; the eigenvector of the nearest sample is the start vector for ``tau='iterative'`` and ``'shift-invert'``.
         gammas
             :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}` for ``'bound'``, else ``None``.
         grams
@@ -86,8 +87,8 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
             raise ValueError(f"Invalid value '{box}' for 'box'. Expected 'exact' or 'bound'.")
         if eigenvalues not in ('direct', 'iterative', 'estimate'):
             raise ValueError(f"Invalid value '{eigenvalues}' for 'eigenvalues'. Expected 'direct', 'iterative' or 'estimate'.")
-        if tau not in ('direct', 'iterative'):
-            raise ValueError(f"Invalid value '{tau}' for 'tau'. Expected 'direct' or 'iterative'.")
+        if tau not in ('direct', 'iterative', 'shift-invert'):
+            raise ValueError(f"Invalid value '{tau}' for 'tau'. Expected 'direct', 'iterative' or 'shift-invert'.")
         if box == 'bound' and gammas is None:
             raise ValueError("The box 'bound' requires 'gammas'.")
 
@@ -153,9 +154,12 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
 
     def _enrich(self, mu: Mu):
         options = self._eigsh_options
-        if self._tau_method == 'iterative' and options.get('v0') is None:
+        if self._tau_method != 'direct' and options.get('v0') is None:
             options = options | {'v0': _start_vector(mu, self._samples[1:-1], self._tau_vectors, self._dist)}
-        (tau,), (w,) = self._eigenpairs(self.B.B(mu), 'SA', self._tau_method, options)
+        if self._tau_method == 'shift-invert':
+            tau, w = self._shift_invert_tau(mu, options)
+        else:
+            (tau,), (w,) = self._eigenpairs(self.B.B(mu), 'SA', self._tau_method, options)
         self._thetas = np.vstack([self._thetas, self._theta(mu)])
         self._taus = np.append(self._taus, tau)
         self._lower_bounds.clear()
@@ -231,14 +235,84 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
             A, M = 0.5 * (CZ + CZ.T), np.asarray(self._B_bar.T @ self._Z)
             return _eigenvalues(A, M, which, method, 'indefinite', None, None, True, eigsh_options)
         
+        return _eigenvalues(self._operator(C), norm(self.anchor), which, method, 'indefinite', None, norm.dual(self.anchor), True, eigsh_options)
+
+    def _operator(self, C: Matrix) -> LinearOperator:
+        r"""
+        The operator :math:`\frac12 (C^T V^{-1} B(\bar\mu) + B(\bar\mu)^T V^{-1} C)`.
+
+        Parameters
+        ----------
+        C
+            Matrix :math:`C` of the shape of :math:`B`.
+
+        Returns
+        -------
+        The operator.
+        """
         n = self.B.U.shape[0]
         def matmul(v: np.ndarray) -> np.ndarray:
             V = v.reshape(n, -1)
             X = self.B.V.dual.riesz(self.anchor, np.hstack([np.asarray(self._B_bar @ V), np.asarray(C @ V)]))
             k = V.shape[1]
             return (0.5 * (C.T @ X[:, :k] + self._B_bar.T @ X[:, k:])).reshape(v.shape)
-        A = LinearOperator((n, n), matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=float)
-        return _eigenvalues(A, norm(self.anchor), which, method, 'indefinite', None, norm.dual(self.anchor), True, eigsh_options)
+        return LinearOperator((n, n), matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=float)
+
+    def _shift_invert_tau(self, mu: Mu, eigsh_options: dict, attempts: int = 8) -> tuple[float, np.ndarray]:
+        r"""
+        :math:`\tau_{\bar\mu}(\mu)`, the smallest eigenvalue of :math:`A x = \lambda M x` with :math:`A = \frac12 (C^T V^{-1} \bar B + \bar B^T V^{-1} C)`, :math:`M = \bar B^T V^{-1} \bar B`, :math:`C = B(\mu)`, :math:`\bar B = B(\bar\mu)`, by shift-invert at a shift :math:`\sigma` below it.
+
+        With :math:`G = [C; \bar B]`, :math:`S = \begin{bmatrix} 0 & 1/2 \\ 1/2 & -\sigma \end{bmatrix}` and :math:`X = S^{-1} \otimes V = \begin{bmatrix} 4 \sigma V & 2 V \\ 2 V & 0 \end{bmatrix}`,
+
+        .. math::
+            A - \sigma M = G^T X^{-1} G, \qquad
+            K = \begin{bmatrix} 0 & G^T \\ G & -X \end{bmatrix}, \qquad
+            (A - \sigma M)^{-1} r = \big[K^{-1} [r; 0]\big]_{1:n},
+
+        so that :math:`(A - \sigma M)^{-1}` is applied by one sparse :math:`L D L^T` factorization of :math:`K`. As :math:`-X` has :math:`m` negative eigenvalues (:math:`V \in \mathbb R^{m \times m}`), :math:`A - \sigma M` has :math:`\nu(K) - m` (Haynsworth), with :math:`\nu(K)` the negative eigenvalues of :math:`K` given by the factorization. The shift :math:`\sigma` is accepted only if this is :math:`0`, i.e. :math:`\sigma < \tau_{\bar\mu}(\mu)` is guaranteed; it starts at :math:`\tau^{\text{UB}}(\mu) - d` (or :math:`\tau^{\text{LB}}(\mu) - d` without upper bound), :math:`d = 0.1 \max(1, |\tau^{\text{UB}}(\mu)|)`, with :math:`d` multiplied by :math:`10` after each failure. The smallest eigenvalue :math:`\lambda` of the positive definite :math:`A - \sigma M` relative to :math:`M` is then computed by shift-invert at :math:`0`, and :math:`\tau_{\bar\mu}(\mu) = \sigma + \lambda`.
+
+        Parameters
+        ----------
+        mu
+            Parameter value :math:`\mu`.
+        eigsh_options
+            Options for `scipy.sparse.linalg.eigsh`.
+        attempts
+            Maximal number of shifts tried.
+
+        Returns
+        -------
+        :math:`\tau_{\bar\mu}(\mu)` and its eigenvector.
+        """
+        C, B_bar, V = self.B.B(mu), self._B_bar, self.B.V(self.anchor)
+        if not (sp.issparse(C) and sp.issparse(B_bar) and sp.issparse(V)):
+            raise ValueError("tau='shift-invert' requires sparse matrices B(mu) and V.")
+        n, m = C.shape[1], C.shape[0]
+        G = sp.vstack([C, B_bar], format='csr')
+        upper = self._upper_bound(mu)
+        start = upper if np.isfinite(upper) else self._lower_bound(mu)
+        step = 0.1 * max(1.0, abs(start))
+        for _ in range(attempts):
+            sigma = start - step
+            X = sp.block_array([[4 * sigma * V, 2 * V], [2 * V, None]])
+            K = sp.block_array([[None, G.T], [G, -X]], format='csr')
+            try:
+                inverse, negative = _inertia_inverse(K)
+            except np.linalg.LinAlgError:   # sigma is an eigenvalue
+                negative = None
+            if negative == m:
+                break
+            step *= 10
+        else:
+            raise RuntimeError(f"No shift below tau found for mu={mu} after {attempts} attempts.")
+
+        def solve(r: np.ndarray) -> np.ndarray:
+            R = np.asarray(r).reshape(n, -1)
+            return inverse(np.vstack([R, np.zeros((2 * m, R.shape[1]))]), False, None)[:n].reshape(np.shape(r))
+        shifted = self._operator(C) - sigma * self.B._natural_norm()(self.anchor)
+        Ainv = LinearOperator((n, n), matvec=solve, matmat=solve, rmatvec=solve, rmatmat=solve, dtype=float)
+        (lam,), (w,) = _eigenvalues(shifted, self.B._natural_norm()(self.anchor), 'SA', 'iterative', 'definite', Ainv, None, True, eigsh_options)
+        return sigma + lam, w
     
     def _exact_box(self, eigenvalues: str) -> np.ndarray:
         r"""
@@ -308,7 +382,7 @@ class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
         eigenvalues
             How the eigenvalues of the box are computed: ``'direct'``, ``'iterative'`` or ``'estimate'``.
         tau
-            How :math:`\tau_k(\mu')` is computed: ``'direct'`` or ``'iterative'``.
+            How :math:`\tau_k(\mu')` is computed: ``'direct'``, ``'iterative'`` (without shift) or ``'shift-invert'`` (with a shift below :math:`\tau_k(\mu')`, needs sparse matrices :math:`B(\mu)`, :math:`V` and MUMPS).
         dist
             Optional, distance function, ``dist(mu, mus)[i]`` is the distance between ``mu`` and ``mus[i]``. Defaults to the Euclidean distance.
         eigsh_options
@@ -325,8 +399,8 @@ class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
             raise ValueError(f"Invalid value '{box}' for 'box'. Expected 'exact' or 'bound'.")
         if eigenvalues not in ('direct', 'iterative', 'estimate'):
             raise ValueError(f"Invalid value '{eigenvalues}' for 'eigenvalues'. Expected 'direct', 'iterative' or 'estimate'.")
-        if tau not in ('direct', 'iterative'):
-            raise ValueError(f"Invalid value '{tau}' for 'tau'. Expected 'direct' or 'iterative'.")
+        if tau not in ('direct', 'iterative', 'shift-invert'):
+            raise ValueError(f"Invalid value '{tau}' for 'tau'. Expected 'direct', 'iterative' or 'shift-invert'.")
         if box == 'bound' and B.U.is_parametric:
             warn("The box 'bound' with a parametric inner product U needs gamma_q at each anchor; "
                  "'exact' gives a better box at practically the same cost.", UserWarning)
