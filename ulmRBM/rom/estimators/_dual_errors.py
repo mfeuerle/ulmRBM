@@ -126,6 +126,11 @@ class StabilityDualError(DualErrorEstimator[Mu], _Assessable, _Enrichable[Mu]):
     def _rotate_basis(self, rotation: np.ndarray):
         self._norm.rotate_basis(rotation)
 
+    def assemble(self):
+        r"""Perform the computations for all recorded changes of the basis."""
+        super().assemble()
+        self._norm.assemble()
+
     def _upper_bound(self, mu: Mu, v: Vector | int | str = 0) -> float | np.ndarray:
         return _quotient(self._norm(mu, self._coefficients(v)), self._stability(mu), np.inf)
 

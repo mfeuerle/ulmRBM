@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import scipy.sparse as sp
+from scipy.linalg import cho_factor, cho_solve
 
 from ulmRBM.core import NO_MU, Matrix, Mu, Vector
 from ulmRBM.affine import AffineLinear, wrap_affinelinear
@@ -144,101 +145,143 @@ class _FullNormEvaluator(_NormEvaluator[Mu]):
 
 
 class _AffineNormEvaluator(_NormEvaluator[Mu]):
-    r"""Evaluates the norm online-efficiently from precomputed inner products of the affine terms. Only applicable for parameter-independent inner products."""
+    r"""
+    Evaluates the norm online-efficiently from precomputed inner products of the affine terms. Only applicable for parameter-independent inner products.
+    
+    With :math:`A(\mu) W(\mu) = \sum_i \theta_i(\mu) C_i`, where the terms :math:`A_q W_r` with the same coefficient :math:`\theta^A_q \theta^W_r` are summed up in one :math:`C_i`, it is
+    
+    .. math::
+        \|g(\mu) - A(\mu) W(\mu) x\|^2 = \|g(\mu)\|^2 - 2\, b(\mu)^T x + x^T G(\mu) x, \qquad G(\mu) = \sum_{i \leq j} \theta_i(\mu) \theta_j(\mu) S_{ij},
+    
+    with :math:`b(\mu) = (A(\mu) W(\mu), g(\mu))` and the symmetrized Gram matrices :math:`S_{ij}` of :math:`C_i` and :math:`C_j`.
+    """
     
     online_efficient = True
     
-    _c: Vector
-    r"""Affine terms :math:`g_q` and :math:`A_q w_{j,r}` of :math:`W(\mu) = \sum_r \theta^W_r(\mu) W_r`, as columns: for each column :math:`j` of the basis, the terms ordered by :math:`(q, r)`."""
+    _W: AffineLinear[Mu, Vector] | None
+    r"""The basis :math:`W(\mu)` of the last :meth:`assemble`, ``None`` if empty; the one of the followed object if there is one, so that it is stored only once."""
     
-    _r: Vector
-    r"""Riesz representatives of the columns of :attr:`_c`."""
+    _gg: np.ndarray
+    r"""Gram matrix of the columns of :math:`g_1`, then of :math:`g_2`, ..."""
     
-    _R: np.ndarray
-    r"""Gram matrix of the affine terms."""
+    _b: np.ndarray
+    r"""Inner products of the columns of :math:`g_1, g_2, \ldots` and of :math:`C_i`, of shape ``(Qg * p, QC, N)``."""
     
-    _W_theta: list | None
-    r"""Coefficient functions :math:`\theta^W_r` of the basis, ``None`` if the basis is empty."""
+    _S: np.ndarray
+    r"""The matrices :math:`S_{ij}`, :math:`i \leq j`, of shape ``(QC (QC + 1) / 2, N, N)`` with the number ``QC`` of the :math:`C_i`."""
+    
+    _terms: list[list[tuple[int, int]]] | None
+    r"""The indices :math:`(q, r)` summed up in each :math:`C_i`, ``None`` if the basis is empty."""
     
     def __init__(self, ip: InnerProduct[Mu], g: AffineLinear[Mu, Vector], A: AffineLinear[Mu, Matrix]):
         if ip.is_parametric:
             raise ValueError("The affine evaluation of norms only supports parameter-independent inner products.")
         super().__init__(ip, g, A)
-        self._Qg: int = len(g)
-        r"""Number of affine terms of :math:`g`."""
-        self._QA: int = len(A)
-        r"""Number of affine terms of :math:`A`."""
         self._columns: int | None = None if np.ndim(g.data[0]) == 1 else np.shape(g.data[0])[1]
         r"""Number of columns of :math:`g(\mu)`, ``None`` if :math:`g(\mu)` is a vector."""
     
-    # the Gram matrix is the symmetrized pairing of c and riesz(c), which only solves if the norm requires it (e.g. for dual norms)
+    def assemble(self):
+        super().assemble()
+        if self._follows is not None:
+            provider, key = self._follows
+            basis = provider._basis(key)
+            self._W = None if basis is None else wrap_affinelinear(basis)
+    
+    # the inner products are pairings with riesz(.), which only solves if the norm requires it (e.g. for dual norms)
     def _reset_basis(self):
-        self._c = np.column_stack(self._g.data)  # columns of g_1, then of g_2, ...
-        self._r = self._ip.riesz(NO_MU, self._c)
-        R = self._c.T @ self._r
-        self._R = 0.5 * (R + R.T)
-        self._W_theta = None
+        self._g_columns = np.column_stack(self._g.data)
+        gg = self._g_columns.T @ self._ip.riesz(NO_MU, self._g_columns)
+        self._gg = 0.5 * (gg + gg.T)
+        self._W = None
+        self._terms = None
+        self._last = None
     
     def _add_basis(self, basis: Vector | AffineLinear[Mu, Vector]):
         basis = wrap_affinelinear(basis)
-        if self._W_theta is None:
+        A, AT = self._A, self._A.T
+        n, k = self._g_columns.shape[0], basis.shape[1]
+        if self._terms is None:
             self._W_theta = basis.theta
+            QA, QW = len(A), len(basis)
+            if QA > 1 and _same_coefficient_functions(A.theta, basis.theta):
+                self._terms = [[(q, r)] if q == r else [(q, r), (r, q)] for q in range(QA) for r in range(q, QW)]
+            else:
+                self._terms = [[(q, r)] for q in range(QA) for r in range(QW)]
+            QC = len(self._terms)
+            self._pairs = np.triu_indices(QC)
+            self._b = np.zeros((self._g_columns.shape[1], QC, 0))
+            self._S = np.zeros((len(self._pairs[0]), 0, 0))
         elif not _same_coefficient_functions(self._W_theta, basis.theta):
             raise ValueError("The new columns have other affine coefficient functions than the basis.")
-        AW = self._A @ basis  # terms A_q W_r, ordered by (q, r)
-        c_new = np.empty((self._c.shape[0], basis.shape[1], len(AW)))
-        for t, (_, AW_t) in enumerate(AW):
-            c_new[:,:,t] = AW_t
-        c_new = c_new.reshape((c_new.shape[0], -1))
-        r_new = self._ip.riesz(NO_MU, c_new)
+        QC, N = len(self._terms), self._S.shape[1]
         
-        R_old_new = 0.5 * (self._c.T @ r_new + self._r.T @ c_new)
-        R_new_new = c_new.T @ r_new
-        R_new_new = 0.5 * (R_new_new + R_new_new.T)
+        c = np.zeros((n, QC, k))
+        for i, terms in enumerate(self._terms):
+            for q, r in terms:
+                c[:, i] += np.asarray(A.data[q] @ basis.data[r])
+        c = c.reshape(n, QC * k)
+        riesz = np.asarray(self._ip.riesz(NO_MU, c))
         
-        self._c = np.hstack([self._c, c_new])
-        self._r = np.hstack([self._r, r_new])
-        self._R = np.block([[self._R,     R_old_new],
-                            [R_old_new.T, R_new_new]])
+        b = (self._g_columns.T @ riesz).reshape(-1, QC, k)
+        new = (c.T @ riesz).reshape(QC, k, QC, k).transpose(0, 2, 1, 3)
+        old = np.zeros((QC, QC, N, k))   # (C_i w_old, C_j w_new) = w_old^T C_i^T riesz(C_j w_new), without storing C_i w_old
+        if N:
+            AT_riesz = [np.asarray(AT_q @ riesz) for AT_q in AT.data]
+            for i, terms in enumerate(self._terms):
+                for q, r in terms:
+                    old[i] += (self._W.data[r].T @ AT_riesz[q]).reshape(N, QC, k).transpose(1, 0, 2)
+        
+        i, j = self._pairs
+        weight = np.where(i == j, 0.5, 1.0)[:, None, None]   # S_ij = X_ij + X_ij^T for i < j and S_ii = X_ii
+        S = np.empty((len(i), N + k, N + k))
+        S[:, :N, :N] = self._S
+        S[:, :N, N:] = weight * (old[i, j] + old[j, i])
+        S[:, N:, :N] = S[:, :N, N:].transpose(0, 2, 1)
+        S[:, N:, N:] = weight * (new[i, j] + new[i, j].transpose(0, 2, 1))
+        self._S = S
+        self._b = np.concatenate([self._b, b], axis=2)
+        self._last = None
+        if self._follows is None:
+            self._W = wrap_affinelinear(_append_columns(self._W, basis))
     
     def _rotate_basis(self, rotation: np.ndarray):
-        rotation = np.kron(rotation, np.eye(self._QA * (1 if self._W_theta is None else len(self._W_theta))))
-        Qg = self._Qg * (self._columns or 1)
-        self._c[:,Qg:] = self._c[:,Qg:] @ rotation
-        self._r[:,Qg:] = self._r[:,Qg:] @ rotation
-        self._R[Qg:,:] = rotation.T @ self._R[Qg:,:]
-        self._R[:,Qg:] = self._R[:,Qg:] @ rotation
+        if self._terms is None:
+            return
+        self._S = rotation.T @ self._S @ rotation
+        self._b = self._b @ rotation
+        self._last = None
+        if self._follows is None:
+            self._W = wrap_affinelinear(self._W @ rotation)
     
-    def _norm(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
-        theta_g = np.array([theta(mu) for theta in self._g.theta]).reshape(-1)
-        p = self._columns or 1
-        if x is not None:
-            theta_AW = self._theta_AW(mu)
-            x = np.reshape(x, (len(x), -1))
-        norms = np.empty(p)
-        for i in range(p):
-            idx = np.arange(self._Qg) * p + i  # rows of the terms of column i of g
-            theta = theta_g
-            if x is not None:
-                idx = np.concatenate((idx, np.arange(self._Qg * p, self._R.shape[0])))
-                theta = np.concatenate((theta_g, np.outer(-x[:, min(i, x.shape[1] - 1)], theta_AW).reshape(-1)))
-            norms[i] = np.sqrt(abs(theta @ self._R[np.ix_(idx, idx)] @ theta))
-        return norms if self._columns else norms[0]
-    
-    def _minimizer(self, mu: Mu) -> Vector:
-        # with K = I_N (x) theta_AW, the coefficients of the basis terms are -K x, so the normal equations read K^T R_AA K x = K^T R_Ag theta_g
-        theta_g = np.array([theta(mu) for theta in self._g.theta]).reshape(-1)
-        p = self._columns or 1
-        Qg = self._Qg * p
-        K = np.kron(np.eye(self._basis_size), self._theta_AW(mu)[:, None])
-        G = K.T @ self._R[Qg:, Qg:] @ K
-        b = K.T @ self._R[Qg:, :Qg] @ np.kron(theta_g[:, None], np.eye(p))  # column i of g has the rows q*p + i
-        x = np.linalg.lstsq(G, b, rcond=None)[0]
-        return x if self._columns else x[:, 0]
-    
-    def _theta_AW(self, mu: Mu) -> np.ndarray:
+    def _reduced(self, mu: Mu) -> tuple[np.ndarray, np.ndarray]:
         r"""
-        Coefficients of :math:`A(\mu) W(\mu) = \sum_{q,r} \theta^A_q(\mu)\, \theta^W_r(\mu)\, A_q W_r`.
+        The matrix :math:`G(\mu)` and the vectors :math:`b(\mu)`, for a non-empty basis. The last ones are kept, as `_minimizer` and `_norm` are evaluated at the same :math:`\mu`.
+        
+        Parameters
+        ----------
+        mu
+            Parameter value at which to evaluate.
+        
+        Returns
+        -------
+        :math:`G(\mu)` of shape ``(N, N)`` and :math:`b(\mu)` of shape ``(N, p)``, one column per column of :math:`g`.
+        """
+        theta_A = np.array([theta(mu) for theta in self._A.theta], dtype=float).reshape(-1)
+        theta_W = np.array([theta(mu) for theta in self._W_theta], dtype=float).reshape(-1)
+        theta_g = self._theta_g(mu)
+        key = (theta_A.tobytes(), theta_W.tobytes(), theta_g.tobytes())
+        if self._last is None or self._last[0] != key:
+            theta = np.array([theta_A[terms[0][0]] * theta_W[terms[0][1]] for terms in self._terms])
+            i, j = self._pairs
+            N = self._S.shape[1]
+            G = ((theta[i] * theta[j]) @ self._S.reshape(len(i), -1)).reshape(N, N)
+            b = np.einsum('q,i,qpin->np', theta_g, theta, self._b.reshape(len(theta_g), -1, len(theta), N))
+            self._last = (key, G, b)
+        return self._last[1:]
+    
+    def _theta_g(self, mu: Mu) -> np.ndarray:
+        r"""
+        Coefficients of :math:`g(\mu)`.
         
         Parameters
         ----------
@@ -247,12 +290,29 @@ class _AffineNormEvaluator(_NormEvaluator[Mu]):
         
         Returns
         -------
-        :math:`\theta^A(\mu) \otimes \theta^W(\mu)`, or :math:`\theta^A(\mu)` for an empty basis.
+        Array of shape ``(Qg,)``.
         """
-        theta_A = np.array([theta(mu) for theta in self._A.theta]).reshape(-1)
-        if self._W_theta is None:
-            return theta_A
-        return np.kron(theta_A, np.array([theta(mu) for theta in self._W_theta]).reshape(-1))
+        return np.array([theta(mu) for theta in self._g.theta], dtype=float).reshape(-1)
+    
+    def _norm(self, mu: Mu, x: Vector | None) -> float | np.ndarray:
+        theta_g = self._theta_g(mu)
+        p = self._columns or 1
+        gg = self._gg.reshape(len(theta_g), p, len(theta_g), p)
+        squares = np.einsum('q,qiri,r->i', theta_g, gg, theta_g)
+        if x is not None and self._terms is not None:
+            G, b = self._reduced(mu)
+            x = np.reshape(x, (len(x), -1))
+            squares = squares - 2 * np.sum(b * x, axis=0) + np.sum(x * (G @ x), axis=0)
+        norms = np.sqrt(np.abs(squares))
+        return norms if self._columns else norms[0]
+    
+    def _minimizer(self, mu: Mu) -> Vector:
+        G, b = self._reduced(mu)
+        try:
+            x = cho_solve(cho_factor(G), b)
+        except np.linalg.LinAlgError:   # numerically linearly dependent columns
+            x = np.linalg.lstsq(G, b, rcond=None)[0]
+        return x if self._columns else x[:, 0]
 
 
 def _hstack(left: Matrix, right: Matrix) -> Matrix:

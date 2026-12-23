@@ -365,21 +365,26 @@ def _mumps(A: sp.sparse.sparray, pivot_threshold: float, symmetric: bool = False
                                                             A.data.astype(PETSc.ScalarType)))
     if symmetric:
         M.setOption(PETSc.Mat.Option.SYMMETRIC, True)
-    pc = PETSc.PC().create(comm=comm)
-    pc.setOperators(M)
-    pc.setType('cholesky' if symmetric else 'lu')   # Cholesky by MUMPS is LDL^T for indefinite matrices
-    pc.setFactorSolverType('mumps')
-    pc.setFactorSetUpSolverType()
-    F = pc.getFactorMatrix()
-    F.setMumpsCntl(1, pivot_threshold)
-    if symmetric:
-        F.setMumpsIcntl(13, 1)   # no ScaLAPACK on the root node, so that the inertia is computed
-        F.setMumpsIcntl(6, 0)    # no maximum matching, much faster for saddle point matrices
-    try:
-        pc.setUp()
-    except PETSc.Error as e:
-        raise np.linalg.LinAlgError(f"Factorization failed: {e}") from e
-    info = F.getMumpsInfog(1)
+    for workspace in (None, 100, 400, 1600):   # ICNTL(14): increase of the estimated workspace in percent, pivoting may need more
+        pc = PETSc.PC().create(comm=comm)
+        pc.setOperators(M)
+        pc.setType('cholesky' if symmetric else 'lu')   # Cholesky by MUMPS is LDL^T for indefinite matrices
+        pc.setFactorSolverType('mumps')
+        pc.setFactorSetUpSolverType()
+        F = pc.getFactorMatrix()
+        F.setMumpsCntl(1, pivot_threshold)
+        if workspace is not None:
+            F.setMumpsIcntl(14, workspace)
+        if symmetric:
+            F.setMumpsIcntl(13, 1)   # no ScaLAPACK on the root node, so that the inertia is computed
+            F.setMumpsIcntl(6, 0)    # no maximum matching, much faster for saddle point matrices
+        try:
+            pc.setUp()
+        except PETSc.Error as e:
+            raise np.linalg.LinAlgError(f"Factorization failed: {e}") from e
+        info = F.getMumpsInfog(1)
+        if info not in (-8, -9):
+            break
     if pc.getFailedReason() != 0 or info < 0:
         reason = "singular matrix" if info == -10 else "see the MUMPS manual, e.g. -9: workspace too small (ICNTL(14))"
         raise np.linalg.LinAlgError(f"MUMPS factorization failed with INFOG(1) = {info}: {reason}.")
