@@ -1,0 +1,15 @@
+key value
+blocks_x 2
+blocks_y 2
+n_mu 4
+mu_min 0.1
+mu_max 10
+dt_inv 29
+hx_inv 29
+hy_inv 29
+N 25230
+fair_n_train 1296
+fair_n_test 100
+fair_n 100
+greedy_n_train 1296
+greedy_tol 0.01

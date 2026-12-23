@@ -1,7 +1,7 @@
 # Exports the results of fair_comparison.py (E1) and greedy_comparison.py (E2) as text tables for the paper, which
 # loads all its numbers, plots and tables from them:
-#   python export_paper_data.py <paper>/plots/data [<folder of E1> [<folder of E2>]]
-# The folders default to the one of this file.
+#   python export_paper_data.py [<output folder> [<folder of E1> [<folder of E2>]]]
+# The output folder defaults to paper_data/, the others to the folder of this file.
 # Only what the paper uses is exported; the bounds are named as in the paper (std-pr, pr, GO, std-du, du).
 #
 #   problem.dat                             key, value: problem, discretization, training and test sets, tolerance of E2
@@ -32,7 +32,7 @@ import numpy as np
 here = Path(__file__).parent
 fair_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else here
 greedy_dir = Path(sys.argv[3]) if len(sys.argv) > 3 else fair_dir
-out = Path(sys.argv[1])
+out = Path(sys.argv[1]) if len(sys.argv) > 1 else here / 'paper_data'
 out.mkdir(parents=True, exist_ok=True)
 
 name = {'std': 'std-pr', 'pr': 'pr', 'GO': 'GO', 'std-pd': 'std-du', 'du': 'du'}   # names of the bounds in the paper

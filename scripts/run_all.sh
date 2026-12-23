@@ -5,11 +5,9 @@
 #   ./run_all.sh
 # As a service of its own without swap, independent of the terminal:
 #   systemd-run --user --unit=onnscm --collect -p WorkingDirectory="$PWD" -p MemorySwapMax=0 ./run_all.sh
-# Export for the paper afterwards:
-#   python export_paper_data.py <paper>/plots/data
 
 cd "$(dirname "$0")"
-export PYTHONPATH="$PWD/../../.." OMP_NUM_THREADS=8
+export PYTHONPATH="$PWD/.." OMP_NUM_THREADS=8
 PYTHON=${PYTHON:-python}
 log() { echo "$(date '+%F %T') $*" | tee -a run_all.log; }
 for name in fair_comparison greedy_comparison; do

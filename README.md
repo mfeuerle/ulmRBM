@@ -1,5 +1,11 @@
 # ulmRBM
 
+This branch contains the code for the numerical experiments in
+
+> M. Feuerle and K. Urban, *An improved output error bound for the Reduced Basis Method*.
+
+The experiments, their results and how to repeat them are described in [`scripts`](scripts).
+
 The documentation can be found [here](https://mfeuerle.github.io/ulmRBM/).
 Was developed using `python=3.12.13`, `numpy=2.4.3`, `scipy=1.17.1` and `fenics-dolfinx=0.10` (optional for building full-order models)
 
@@ -30,14 +36,6 @@ pytest
 ```
 
 The tests for the optional FEniCSx and `kron` functionality are skipped if these packages are not installed. Known bugs are marked as expected failures (`xfail`), list them with `pytest -rx`. All tests run automatically on GitHub for each push to `main` and each pull request, once in the full conda environment (`environment.yml`) and once with only the required dependencies `numpy` and `scipy`.
-
-Additionally, `tests/test_scripts.py` runs every script in `scripts/` as a smoke test, to ensure the examples and exercises stay up to date. As this takes about 8 minutes, these tests are deselected by default; run them with
-
-```bash
-pytest -m scripts
-```
-
-Scripts using the modified Hilbert transform are skipped if Matlab is not available (or not licensed). On GitHub, the scripts run monthly if `main` changed within the last month, and on manual dispatch (workflow *Run Scripts*).
 
 ## Package structure
 
