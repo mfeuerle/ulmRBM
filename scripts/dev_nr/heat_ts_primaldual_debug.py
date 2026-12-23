@@ -8,6 +8,7 @@ from ulmRBM.fenicsx.problems import *
 from ulmRBM.solver import DirectSolver
 from ulmRBM.fom import *
 from ulmRBM.rom import *
+from ulmRBM.rom.estimators import *
 from ulmRBM.reductors import greedy_rbm, primaldual_pod_greedy_rbm
 
 #########################
@@ -32,12 +33,12 @@ N_test = 10
 LI, LE, b, u0, t, W_fnx, A, M, l, s0 = simple_heat_timestepping(K, nx, output_mode=output_mode, method=method)
 W = norms.h1(W_fnx, DirectSolver(factorize=True))
 L2 = norms.l2(W_fnx, DirectSolver(factorize=True))
-LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct')
-LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct')
+LI = ParametricGalerkinOperator(LI, W, stability='direct', continuity='direct', coercive=True)
+LE = ParametricGalerkinOperator(LE, W, stability='direct', continuity='direct', coercive=True)
 A_ = A
 M_ = wrap_affinelinear(M)
-A = ParametricGalerkinOperator(A, W, stability='direct', continuity='direct')
-M = ParametricGalerkinOperator(M, L2, stability='direct', continuity='direct')
+A = ParametricGalerkinOperator(A, W, stability='direct', continuity='direct', coercive=True)
+M = ParametricGalerkinOperator(M, L2, stability='direct', continuity='direct', coercive=True)
 
 fom_ts = PrimalDualStationaryTimeSteppingGalerkinFOM(LI, LE, b, u0, t, l, M, A)
 
