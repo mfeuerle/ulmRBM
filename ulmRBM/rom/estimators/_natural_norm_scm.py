@@ -73,9 +73,9 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
             - ``'exact'``: :math:`y_q \in [\lambda_{\min}, \lambda_{\max}]` of :math:`\frac12 (B_q^T V^{-1} B(\bar\mu) + B(\bar\mu)^T V^{-1} B_q) x = \lambda B(\bar\mu)^T V^{-1} B(\bar\mu) x`,
             - ``'bound'``: :math:`|y_q| \leq \gamma_q / \beta(\bar\mu)`.
         eigenvalues
-            How the eigenvalues of ``'exact'`` are computed: ``'direct'``, ``'iterative'`` or ``'estimate'``, see `ulmRBM.solver._eigenvalues`.
+            How the eigenvalues of ``'exact'`` are computed: ``'direct'``, ``'iterative'`` or ``'estimate'``, see `ulmRBM.solver._eigenvalues`, or ``'shift-invert'``, see `_shift_invert`.
         tau
-            How :math:`\tau_{\bar\mu}(\mu')` is computed: ``'direct'``, ``'iterative'`` (without shift) or ``'shift-invert'`` (see `_shift_invert_tau`).
+            How :math:`\tau_{\bar\mu}(\mu')` is computed: ``'direct'``, ``'iterative'`` (without shift) or ``'shift-invert'`` (see `_shift_invert`).
         eigsh_options
             Options for `scipy.sparse.linalg.eigsh`.
         dist
@@ -90,8 +90,8 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
         super().__init__(B)
         if box not in ('exact', 'bound'):
             raise ValueError(f"Invalid value '{box}' for 'box'. Expected 'exact' or 'bound'.")
-        if eigenvalues not in ('direct', 'iterative', 'estimate'):
-            raise ValueError(f"Invalid value '{eigenvalues}' for 'eigenvalues'. Expected 'direct', 'iterative' or 'estimate'.")
+        if eigenvalues not in ('direct', 'iterative', 'shift-invert', 'estimate'):
+            raise ValueError(f"Invalid value '{eigenvalues}' for 'eigenvalues'. Expected 'direct', 'iterative', 'shift-invert' or 'estimate'.")
         if tau not in ('direct', 'iterative', 'shift-invert'):
             raise ValueError(f"Invalid value '{tau}' for 'tau'. Expected 'direct', 'iterative' or 'shift-invert'.")
         if box == 'bound' and gammas is None:
@@ -122,13 +122,13 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
         self._lower_bounds: dict[bytes, float] = {}
         r"""Lower bounds :math:`\tau^{\text{LB}}(\mu)` by :math:`\theta(\mu)`, valid until the next enrichment."""
 
+        if grams is not None:
+            self._receive_grams(grams)
         if box == 'exact':
             self._box: np.ndarray = self._exact_box(eigenvalues)
         else:
             radius = np.asarray(gammas, dtype=float) / self.beta
             self._box = np.column_stack([-radius, radius])
-        if grams is not None:
-            self._receive_grams(grams)
 
     @property
     def anchor(self) -> Mu:
@@ -162,7 +162,8 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
         if self._tau_method != 'direct' and options.get('v0') is None:
             options = options | {'v0': _start_vector(mu, self._samples[1:-1], self._tau_vectors, self._dist)}
         if self._tau_method == 'shift-invert':
-            tau, w = self._shift_invert_tau(mu, options)
+            upper = self._upper_bound(mu)
+            tau, w = self._shift_invert(self.B.B(mu), upper if np.isfinite(upper) else self._lower_bound(mu), options)
         else:
             (tau,), (w,) = self._eigenpairs(self.B.B(mu), 'SA', self._tau_method, options)
         self._thetas = np.vstack([self._thetas, self._theta(mu)])
@@ -263,9 +264,9 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
             return (0.5 * (C.T @ X[:, :k] + self._B_bar.T @ X[:, k:])).reshape(v.shape)
         return LinearOperator((n, n), matvec=matmul, matmat=matmul, rmatvec=matmul, rmatmat=matmul, dtype=float)
 
-    def _shift_invert_tau(self, mu: Mu, eigsh_options: dict, attempts: int = 8) -> tuple[float, np.ndarray]:
+    def _shift_invert(self, C: Matrix, start: float, eigsh_options: dict, attempts: int = 8) -> tuple[float, np.ndarray]:
         r"""
-        :math:`\tau_{\bar\mu}(\mu)`, the smallest eigenvalue of :math:`A x = \lambda M x` with :math:`A = \frac12 (C^T V^{-1} \bar B + \bar B^T V^{-1} C)`, :math:`M = \bar B^T V^{-1} \bar B`, :math:`C = B(\mu)`, :math:`\bar B = B(\bar\mu)`, by shift-invert at a shift :math:`\sigma` below it.
+        The smallest eigenvalue :math:`\tau` of :math:`A x = \lambda M x` with :math:`A = \frac12 (C^T V^{-1} \bar B + \bar B^T V^{-1} C)`, :math:`M = \bar B^T V^{-1} \bar B`, :math:`\bar B = B(\bar\mu)`, by shift-invert at a shift :math:`\sigma` below it.
 
         With :math:`G = [C; \bar B]`, :math:`S = \begin{bmatrix} 0 & 1/2 \\ 1/2 & -\sigma \end{bmatrix}` and :math:`X = S^{-1} \otimes V = \begin{bmatrix} 4 \sigma V & 2 V \\ 2 V & 0 \end{bmatrix}`,
 
@@ -274,12 +275,14 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
             K = \begin{bmatrix} 0 & G^T \\ G & -X \end{bmatrix}, \qquad
             (A - \sigma M)^{-1} r = \big[K^{-1} [r; 0]\big]_{1:n},
 
-        so that :math:`(A - \sigma M)^{-1}` is applied by one sparse :math:`L D L^T` factorization of :math:`K`. As :math:`-X` has :math:`m` negative eigenvalues (:math:`V \in \mathbb R^{m \times m}`), :math:`A - \sigma M` has :math:`\nu(K) - m` (Haynsworth), with :math:`\nu(K)` the negative eigenvalues of :math:`K` given by the factorization. The shift :math:`\sigma` is accepted only if this is :math:`0`, i.e. :math:`\sigma < \tau_{\bar\mu}(\mu)` is guaranteed; it starts at :math:`\tau^{\text{UB}}(\mu) - d` (or :math:`\tau^{\text{LB}}(\mu) - d` without upper bound), :math:`d = 0.1 \max(1, |\tau^{\text{UB}}(\mu)|)`, with :math:`d` multiplied by :math:`10` after each failure. The smallest eigenvalue :math:`\lambda` of the positive definite :math:`A - \sigma M` relative to :math:`M` is then computed by shift-invert at :math:`0`, and :math:`\tau_{\bar\mu}(\mu) = \sigma + \lambda`.
+        so that :math:`(A - \sigma M)^{-1}` is applied by one sparse :math:`L D L^T` factorization of :math:`K`. As :math:`-X` has :math:`m` negative eigenvalues (:math:`V \in \mathbb R^{m \times m}`), :math:`A - \sigma M` has :math:`\nu(K) - m` (Haynsworth), with :math:`\nu(K)` the negative eigenvalues of :math:`K` given by the factorization. The shift :math:`\sigma` is accepted only if this is :math:`0`, i.e. :math:`\sigma < \tau` is guaranteed; it starts at :math:`s - d` with an estimate :math:`s` of :math:`\tau` and :math:`d = 0.1 \max(1, |s|)`, with :math:`d` multiplied by :math:`10` after each failure. The smallest eigenvalue :math:`\lambda` of the positive definite :math:`A - \sigma M` relative to :math:`M` is then computed by shift-invert at :math:`0`, and :math:`\tau = \sigma + \lambda`.
 
         Parameters
         ----------
-        mu
-            Parameter value :math:`\mu`.
+        C
+            Matrix :math:`C` of the shape of :math:`B`, e.g. :math:`B(\mu)`.
+        start
+            The estimate :math:`s`, best an upper bound of :math:`\tau`.
         eigsh_options
             Options for `scipy.sparse.linalg.eigsh`.
         attempts
@@ -287,15 +290,13 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
 
         Returns
         -------
-        :math:`\tau_{\bar\mu}(\mu)` and its eigenvector.
+        :math:`\tau` and its eigenvector.
         """
-        C, B_bar, V = self.B.B(mu), self._B_bar, self.B.V(self.anchor)
+        B_bar, V = self._B_bar, self.B.V(self.anchor)
         if not (sp.issparse(C) and sp.issparse(B_bar) and sp.issparse(V)):
-            raise ValueError("tau='shift-invert' requires sparse matrices B(mu) and V.")
+            raise ValueError("'shift-invert' requires sparse matrices B(mu), B_q and V.")
         n, m = C.shape[1], C.shape[0]
         G = sp.vstack([C, B_bar], format='csr')
-        upper = self._upper_bound(mu)
-        start = upper if np.isfinite(upper) else self._lower_bound(mu)
         step = 0.1 * max(1.0, abs(start))
         for _ in range(attempts):
             sigma = start - step
@@ -309,7 +310,7 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
                 break
             step *= 10
         else:
-            raise RuntimeError(f"No shift below tau found for mu={mu} after {attempts} attempts.")
+            raise RuntimeError(f"No shift below the smallest eigenvalue found after {attempts} attempts.")
 
         def solve(r: np.ndarray) -> np.ndarray:
             R = np.asarray(r).reshape(n, -1)
@@ -333,8 +334,14 @@ class _NaturalNormAnchor(_LowerBound[Mu], _TrainableAnchor[Mu], _OperatorBased[M
         Lower and upper bound of each :math:`y_q` as rows.
         """
         box = []
-        for B_q in self.B.B.data:
-            vals, vecs = self._eigenpairs(B_q, 'BE', eigenvalues, self._eigsh_options)
+        for q, B_q in enumerate(self.B.B.data):
+            if eigenvalues == 'shift-invert':
+                y = self._Y[:, q]
+                lower, w_lower = self._shift_invert(B_q, np.min(y, initial=0.0), self._eigsh_options)
+                upper, w_upper = self._shift_invert(-B_q, np.min(-y, initial=0.0), self._eigsh_options)
+                vals, vecs = [lower, -upper], [w_lower, w_upper]
+            else:
+                vals, vecs = self._eigenpairs(B_q, 'BE', eigenvalues, self._eigsh_options)
             box.append(vals)
             vecs = [w for w in vecs if w is not None]
             if vecs:
@@ -386,7 +393,7 @@ class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
         box
             Optional, box :math:`\mathcal B` of the linear programs: ``'exact'``, the eigenvalues of :math:`\frac12 (B_q^T V^{-1} B(\bar\mu) + B(\bar\mu)^T V^{-1} B_q)` relative to :math:`B(\bar\mu)^T V^{-1} B(\bar\mu)`, or ``'bound'``, :math:`|y_q| \leq \gamma_q / \beta(\bar\mu)` with :math:`\gamma_q = \|B_q\|_{\mathcal L(U, V')}`. Defaults to ``'bound'``, for parametric :math:`U` to ``'exact'``.
         eigenvalues
-            How the eigenvalues of the box are computed: ``'direct'``, ``'iterative'`` or ``'estimate'``.
+            How the eigenvalues of the box are computed: ``'direct'``, ``'iterative'``, ``'estimate'``, or ``'shift-invert'`` for ``'exact'`` (needs sparse matrices :math:`B_q`, :math:`V` and MUMPS).
         tau
             How :math:`\tau_k(\mu')` is computed: ``'direct'``, ``'iterative'`` (without shift) or ``'shift-invert'`` (with a shift below :math:`\tau_k(\mu')`, needs sparse matrices :math:`B(\mu)`, :math:`V` and MUMPS).
         dist
@@ -403,10 +410,12 @@ class NaturalNormSCMCore(_AnchorBased[_NaturalNormAnchor[Mu]]):
             box = 'exact' if B.U.is_parametric else 'bound'
         if box not in ('exact', 'bound'):
             raise ValueError(f"Invalid value '{box}' for 'box'. Expected 'exact' or 'bound'.")
-        if eigenvalues not in ('direct', 'iterative', 'estimate'):
-            raise ValueError(f"Invalid value '{eigenvalues}' for 'eigenvalues'. Expected 'direct', 'iterative' or 'estimate'.")
+        if eigenvalues not in ('direct', 'iterative', 'shift-invert', 'estimate'):
+            raise ValueError(f"Invalid value '{eigenvalues}' for 'eigenvalues'. Expected 'direct', 'iterative', 'shift-invert' or 'estimate'.")
         if tau not in ('direct', 'iterative', 'shift-invert'):
             raise ValueError(f"Invalid value '{tau}' for 'tau'. Expected 'direct', 'iterative' or 'shift-invert'.")
+        if box == 'bound' and eigenvalues == 'shift-invert':
+            raise ValueError("eigenvalues='shift-invert' is only available for the box 'exact'.")
         if box == 'bound' and B.U.is_parametric:
             warn("The box 'bound' with a parametric inner product U needs gamma_q at each anchor; "
                  "'exact' gives a better box at practically the same cost.", UserWarning)
