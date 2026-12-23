@@ -30,6 +30,24 @@ conda env create -f environment.yml
 conda activate ulmRBM
 ```
 
+The results were computed with
+
+| Package | Version |
+|---|---|
+| `python` | 3.12.13 |
+| `numpy` | 2.4.3 |
+| `scipy` | 1.17.1 |
+| `mkl` (BLAS/LAPACK) | 2025.3.1 |
+| `highspy` | 1.16.1 |
+| `petsc`, `petsc4py` | 3.25.0 |
+| `mumps-mpi` | 5.8.2 |
+| `mpich` | 5.0.0 |
+| `mpi4py` | 4.1.1 |
+| `fenics-dolfinx`, `fenics-basix` | 0.10.0 |
+| `fenics-ffcx` | 0.10.1 |
+| `fenics-ufl` | 2025.2.1 |
+| `matplotlib` | 3.10.8 |
+
 Run both experiments one after the other, which overwrites the `.dat` and `.log` files:
 
 ```bash
